@@ -401,12 +401,22 @@ export namespace storm::benchmark {
     using ValuesSpec = CappedFields<4>;
 
     // ========================================================================
-    // LimitSpec — LIMIT and/or OFFSET. `enabled` is true if either is set.
+    // LimitSpec — LIMIT and/or OFFSET. A key that is written is applied, whatever its value (#930):
+    // `value: 0` is LIMIT 0 (no rows), `offset: 0` is OFFSET 0. Leave a key out for no LIMIT / OFFSET.
     // ========================================================================
     struct LimitSpec {
-        bool enabled = false;
-        int  value   = 0; // 0 = no LIMIT
-        int  offset  = 0; // 0 = no OFFSET
+        bool enabled     = false; // `limit:` was written
+        bool has_value   = false;
+        bool has_offset  = false;
+        bool unknown_key = false; // a key other than value / offset, which nothing would read
+        int  value       = 0;
+        int  offset      = 0;
+
+        // A `limit:` with neither key would run unlimited, a misspelt key would be ignored, and a
+        // negative count is no row count: each is rejected rather than run as something the case did not say.
+        [[nodiscard]] constexpr auto within_limits() const -> bool {
+            return !enabled || ((has_value || has_offset) && !unknown_key && value >= 0 && offset >= 0);
+        }
     };
 
     // ========================================================================
@@ -624,9 +634,9 @@ export namespace storm::benchmark {
         // extra entries silently; the consumer (QueryBuilder) rejects the case at compile time.
         [[nodiscard]] constexpr auto within_limits() const -> bool {
             return where.within_limits() && order_by_count <= MAX_ORDER_BY && group_by.within_limits() &&
-                   distinct.within_limits() && values.within_limits() && join.within_limits() &&
-                   setop.within_limits() && aggregations_within_limits() && result_shape_count() <= 1 &&
-                   truncated_strings == 0;
+                   distinct.within_limits() && values.within_limits() && limit.within_limits() &&
+                   join.within_limits() && setop.within_limits() && aggregations_within_limits() &&
+                   result_shape_count() <= 1 && truncated_strings == 0;
         }
     };
 

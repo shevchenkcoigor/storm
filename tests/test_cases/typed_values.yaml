@@ -292,7 +292,6 @@
   query_type: select
   dataset: empty
   limit:
-    value: 0
     offset: 2
   expected_sql_sqlite: 'SELECT "id", "name", "value" FROM "simplerecord" LIMIT -1 OFFSET 2'
   expected_sql_pg: 'SELECT "id", "name", "value" FROM "simplerecord" LIMIT ALL OFFSET 2'

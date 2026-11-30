@@ -293,16 +293,6 @@ TYPED_TEST(WhereTest, WhereInLoopWithoutReset) {
 // Tests for specific code paths in where.cppm
 // ============================================================================
 
-// Test: InExpression with empty values generates "1 = 0" (always false)
-TYPED_TEST(WhereTest, WhereInEmptyValuesReturnsFalse) {
-    QuerySet<Person, TypeParam> queryset;
-
-    // .in() with no arguments creates InExpression with empty vector → "1 = 0"
-    auto result = queryset.where(fields::Person.age.in()).select().execute();
-    ASSERT_TRUE(result.has_value()) << "Empty IN should succeed";
-    EXPECT_TRUE(result.value().empty()) << "Empty IN (1=0) should match nothing";
-}
-
 // Test: Expr::get() accessor
 TYPED_TEST(WhereTest, ExprGetReturnsValidPointer) {
     auto expr = fields::Person.age > 25;

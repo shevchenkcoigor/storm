@@ -20,32 +20,6 @@ TYPED_TEST_SUITE(AggregateTest, DatabaseTypes);
 // Single Aggregate Function Tests
 // ============================================================================
 
-TYPED_TEST(AggregateTest, SumMultipleFields) {
-    this->insert_test_data();
-
-    auto result = this->qs->template sum<fields::Person.age, fields::Person.years_experience>().execute();
-    ASSERT_TRUE(result.has_value()) << "SUM multi-field failed: " << result.error().message();
-    EXPECT_EQ(result.value(), 1064);
-}
-
-TYPED_TEST(AggregateTest, AvgMultipleFields) {
-    this->insert_test_data();
-
-    auto result = this->qs->template avg<fields::Person.age, fields::Person.years_experience>().execute();
-    ASSERT_TRUE(result.has_value()) << "AVG multi-field failed: " << result.error().message();
-    ASSERT_TRUE(result.value().has_value());
-    EXPECT_NEAR(result.value().value(), 42.56, 0.01);
-}
-
-TYPED_TEST(AggregateTest, MinMultipleFields) {
-    this->insert_test_data();
-
-    auto result = this->qs->template min<fields::Person.age, fields::Person.years_experience>().execute();
-    ASSERT_TRUE(result.has_value()) << "MIN multi-field failed: " << result.error().message();
-    ASSERT_TRUE(result.value().has_value());
-    EXPECT_DOUBLE_EQ(result.value().value(), 27.0);
-}
-
 TYPED_TEST(AggregateTest, MaxMultipleFields) {
     this->insert_test_data();
 

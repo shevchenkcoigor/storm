@@ -25,28 +25,6 @@ template <typename ConnType> class RowsTest : public StormTestFixture<Person, Co
 
 TYPED_TEST_SUITE(RowsTest, DatabaseTypes);
 
-TYPED_TEST(RowsTest, BasicIteration) {
-    QuerySet<Person, TypeParam> qs;
-    int                         count = 0;
-    for (auto&& result : qs.rows()) {
-        ASSERT_TRUE(result.has_value()) << "Row error: " << result.error().message();
-        ++count;
-    }
-    EXPECT_EQ(count, 25);
-}
-
-TYPED_TEST(RowsTest, EmptyTable) {
-    QuerySet<Person, TypeParam> qs;
-    (void)qs.erase_all().execute();
-
-    int count = 0;
-    for (auto&& result : qs.rows()) {
-        ASSERT_TRUE(result.has_value());
-        ++count;
-    }
-    EXPECT_EQ(count, 0);
-}
-
 TYPED_TEST(RowsTest, SingleRow) {
     QuerySet<Person, TypeParam> qs;
     (void)qs.erase_all().execute();

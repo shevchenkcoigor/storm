@@ -584,12 +584,16 @@ export namespace storm::benchmark {
         LimitSpec lim;
         lim.enabled = true;
         parse_object(j, p, [&](const char* ptr, JsonKeyRef kr, std::string_view jj, std::size_t& pp) {
-            if (jkey_eq(ptr, kr, "value"))
-                lim.value = parse_int(jj, pp);
-            else if (jkey_eq(ptr, kr, "offset"))
-                lim.offset = parse_int(jj, pp);
-            else
+            if (jkey_eq(ptr, kr, "value")) {
+                lim.has_value = true;
+                lim.value     = parse_int(jj, pp);
+            } else if (jkey_eq(ptr, kr, "offset")) {
+                lim.has_offset = true;
+                lim.offset     = parse_int(jj, pp);
+            } else {
+                lim.unknown_key = true;
                 skip_value(jj, pp);
+            }
         });
         return lim;
     }

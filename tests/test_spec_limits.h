@@ -698,4 +698,38 @@ template <auto Parse> auto expect_setop_chain_is_parsed() -> void {
     EXPECT_TRUE(C::setop_where_after.within_limits()); // one WHERE form: the operands' do not count
 }
 
+// LIMIT / OFFSET (#930): a written key is applied whatever its value, so `value: 0` is LIMIT 0 and a
+// missing key is no LIMIT / OFFSET. A `limit:` with neither key, a misspelt key or a negative count
+// would run as something the case did not say, so each is out of limits.
+template <auto Parse> auto expect_limit_keys_are_read_by_presence() -> void {
+    constexpr auto zero = Parse(R"({"limit":{"value":0},"dataset_size":5})");
+    constexpr auto zero_offset = Parse(R"({"limit":{"value":0,"offset":0},"dataset_size":5})");
+    constexpr auto offset_only = Parse(R"({"limit":{"offset":3},"dataset_size":5})");
+    constexpr auto empty = Parse(R"({"limit":{},"dataset_size":5})");
+    constexpr auto misspelt = Parse(R"({"limit":{"value":2,"ofset":1},"dataset_size":5})");
+    constexpr auto negative = Parse(R"({"limit":{"value":-1},"dataset_size":5})");
+    constexpr auto negative_offset = Parse(R"({"limit":{"offset":-1},"dataset_size":5})");
+    constexpr auto absent = Parse(R"({"dataset_size":5})");
+
+    EXPECT_TRUE(zero.limit.has_value);
+    EXPECT_FALSE(zero.limit.has_offset);
+    EXPECT_EQ(zero.limit.value, 0);
+    EXPECT_TRUE(zero.within_limits());
+    EXPECT_TRUE(zero_offset.limit.has_value && zero_offset.limit.has_offset);
+    EXPECT_TRUE(zero_offset.within_limits());
+    EXPECT_FALSE(offset_only.limit.has_value);
+    EXPECT_TRUE(offset_only.limit.has_offset);
+    EXPECT_EQ(offset_only.limit.offset, 3);
+    EXPECT_EQ(offset_only.dataset_size, 5); // the key after limit is still read
+    EXPECT_FALSE(absent.limit.enabled);
+    EXPECT_TRUE(absent.within_limits());
+
+    EXPECT_TRUE(empty.limit.enabled);
+    EXPECT_FALSE(empty.within_limits());
+    EXPECT_TRUE(misspelt.limit.unknown_key);
+    EXPECT_FALSE(misspelt.within_limits());
+    EXPECT_FALSE(negative.within_limits());
+    EXPECT_FALSE(negative_offset.within_limits());
+}
+
 } // namespace storm::test::spec_limits

@@ -269,14 +269,13 @@ namespace storm::orm::query_builder {
             }
         }
 
+        // A written key is applied whatever its value (#930): `value: 0` is LIMIT 0, not "no limit".
         static auto apply_limit(auto qs) {
-            if constexpr (!spec.limit.enabled) {
-                return qs;
-            } else if constexpr (spec.limit.value > 0 && spec.limit.offset > 0) {
+            if constexpr (spec.limit.has_value && spec.limit.has_offset) {
                 return qs.limit(spec.limit.value).offset(spec.limit.offset);
-            } else if constexpr (spec.limit.value > 0) {
+            } else if constexpr (spec.limit.has_value) {
                 return qs.limit(spec.limit.value);
-            } else if constexpr (spec.limit.offset > 0) {
+            } else if constexpr (spec.limit.has_offset) {
                 return qs.offset(spec.limit.offset);
             } else {
                 return qs;

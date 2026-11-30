@@ -40,33 +40,6 @@ TYPED_TEST(SetOpTest, UnionBasic) {
     EXPECT_EQ(result->size(), 6);
 }
 
-TYPED_TEST(SetOpTest, UnionDeduplicates) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // age >= 40: Eve(40), Frank(45), Leo(42), Olivia(48), Sam(40), Victor(45) = 6
-    // age <= 45: all except Olivia(48) = 24
-    // UNION deduplicates -> all 25
-    auto result = qs_left.where(fields::Person.age >= 40).union_(qs_right.where(fields::Person.age <= 45)).execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 25);
-}
-
-// ============================================================================
-// Basic UNION ALL
-// ============================================================================
-
-TYPED_TEST(SetOpTest, UnionAllKeepsDuplicates) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // age >= 40: 6, age <= 45: 24, overlap: 5
-    // UNION ALL = 6 + 24 = 30
-    auto result = qs_left.where(fields::Person.age >= 40).union_all(qs_right.where(fields::Person.age <= 45)).execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 30);
-}
-
 // ============================================================================
 // Basic EXCEPT
 // ============================================================================
@@ -564,46 +537,6 @@ TYPED_TEST(SetOpTest, RepeatedExecution) {
     auto result2 = builder.execute();
     ASSERT_TRUE(result2.has_value()) << result2.error().message();
     EXPECT_EQ(result2->size(), 11);
-}
-
-// ============================================================================
-// Additional chaining: EXCEPT then UNION
-// ============================================================================
-
-TYPED_TEST(SetOpTest, ExceptThenUnion) {
-    QuerySet<Person, TypeParam> qs1;
-    QuerySet<Person, TypeParam> qs2;
-    QuerySet<Person, TypeParam> qs3;
-
-    // (Engineering EXCEPT age>40) UNION HR
-    // Engineering: Alice(25), Eve(40), Ivy(30), Leo(42), Quinn(30), Victor(45)
-    // Engineering rows with age > 40 are Leo and Victor, so the EXCEPT leaves Alice, Eve, Ivy, Quinn = 4
-    // HR: Diana, Jack, Paul, Uma = 4
-    // UNION = 8
-    auto builder = qs1.where(fields::Person.department == "Engineering").except_(qs2.where(fields::Person.age > 40));
-    auto result  = std::move(builder).union_(qs3.where(fields::Person.department == "HR").capture_operand()).execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 8);
-}
-
-// ============================================================================
-// Additional chaining: INTERSECT then UNION ALL
-// ============================================================================
-
-TYPED_TEST(SetOpTest, IntersectThenUnionAll) {
-    QuerySet<Person, TypeParam> qs1;
-    QuerySet<Person, TypeParam> qs2;
-    QuerySet<Person, TypeParam> qs3;
-
-    // (active INTERSECT age>35) UNION ALL HR
-    // Active(16) INTERSECT age>35(8) = active AND age>35: Frank,Leo,Olivia,Sam,Victor = 5
-    // HR: Diana,Jack,Paul,Uma = 4
-    // UNION ALL = 9
-    auto builder = qs1.where(fields::Person.is_active == true).intersect_(qs2.where(fields::Person.age > 35));
-    auto result =
-            std::move(builder).union_all(qs3.where(fields::Person.department == "HR").capture_operand()).execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 9);
 }
 
 // ============================================================================

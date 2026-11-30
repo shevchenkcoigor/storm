@@ -581,9 +581,10 @@ covers the common ones (not every operation uses every field):
     where_value_string: "pattern"
     where_in_values: [25, 30, 35]
 
-    # LIMIT/OFFSET
-    limit_value: 100
-    offset_value: 0
+    # LIMIT/OFFSET: a written key is applied whatever its value (value: 0 is LIMIT 0); omit a key for none (#930)
+    limit:
+        value: 100
+        offset: 20
 
     # ORDER BY
     order_by_field: salary
