@@ -1059,3 +1059,182 @@
     - name
   expected:
     count: 25
+# Moved from tests/query/test_aggregate_having_body.h (#930): group_by().having().count() with the
+# exact surviving groups. PEOPLE_25 head-count per age: 22:2 25:3 27:1 28:2 29:1 30:3 33:2 35:2
+# 36:1 38:2 40:2 42:1 45:2 48:1. Kept in C++: the having-after-aggregate position
+# (group_by().count().having()), a text group key, a nested HAVING tree, group order, and a
+# limit / offset without order_by (which groups survive is unspecified).
+- name: having_age_not_equal_30
+  model: person
+  query_type: group_count
+  dataset: main
+  group_by:
+    fields: [age]
+    having: {conditions: [{field: age, op: '!=', values: [30]}]}
+  expected:
+    count: 13
+    groups_count: 13
+    group_keys: [22, 25, 27, 28, 29, 33, 35, 36, 38, 40, 42, 45, 48]
+    group_agg_int: [2, 3, 1, 2, 1, 2, 2, 1, 2, 2, 1, 2, 1]
+- name: having_age_less_than_30
+  model: person
+  query_type: group_count
+  dataset: main
+  group_by:
+    fields: [age]
+    having: {conditions: [{field: age, op: <, values: [30]}]}
+  expected:
+    count: 5
+    groups_count: 5
+    group_keys: [22, 25, 27, 28, 29]
+    group_agg_int: [2, 3, 1, 2, 1]
+- name: having_age_less_equal_30
+  model: person
+  query_type: group_count
+  dataset: main
+  group_by:
+    fields: [age]
+    having: {conditions: [{field: age, op: <=, values: [30]}]}
+  expected:
+    count: 6
+    groups_count: 6
+    group_keys: [22, 25, 27, 28, 29, 30]
+    group_agg_int: [2, 3, 1, 2, 1, 3]
+- name: having_age_greater_equal_30
+  model: person
+  query_type: group_count
+  dataset: main
+  group_by:
+    fields: [age]
+    having: {conditions: [{field: age, op: '>=', values: [30]}]}
+  expected:
+    count: 9
+    groups_count: 9
+    group_keys: [30, 33, 35, 36, 38, 40, 42, 45, 48]
+    group_agg_int: [3, 2, 2, 1, 2, 2, 1, 2, 1]
+- name: having_age_in_list
+  model: person
+  query_type: group_count
+  dataset: main
+  group_by:
+    fields: [age]
+    having: {conditions: [{field: age, op: IN, values: [25, 30, 35]}]}
+  expected:
+    count: 3
+    groups_count: 3
+    group_keys: [25, 30, 35]
+    group_agg_int: [3, 3, 2]
+- name: having_age_between_25_35
+  model: person
+  query_type: group_count
+  dataset: main
+  group_by:
+    fields: [age]
+    having: {conditions: [{field: age, op: BETWEEN, values: [25, 35]}]}
+  expected:
+    count: 7
+    groups_count: 7
+    group_keys: [25, 27, 28, 29, 30, 33, 35]
+    group_agg_int: [3, 1, 2, 1, 3, 2, 2]
+- name: having_age_and_range
+  model: person
+  query_type: group_count
+  dataset: main
+  group_by:
+    fields: [age]
+    having:
+      conditions:
+      - {field: age, op: '>', values: [20]}
+      - {field: age, op: <, values: [40]}
+  expected:
+    count: 10
+    groups_count: 10
+    group_keys: [22, 25, 27, 28, 29, 30, 33, 35, 36, 38]
+    group_agg_int: [2, 3, 1, 2, 1, 3, 2, 2, 1, 2]
+- name: having_age_or_ends
+  model: person
+  query_type: group_count
+  dataset: main
+  group_by:
+    fields: [age]
+    having:
+      conditions:
+      - {field: age, op: <, values: [25]}
+      - {field: age, op: '>', values: [35]}
+      combine: or
+  expected:
+    count: 7
+    groups_count: 7
+    group_keys: [22, 36, 38, 40, 42, 45, 48]
+    group_agg_int: [2, 1, 2, 2, 1, 2, 1]
+- name: having_where_salary_gt50k_age_in_list
+  model: person
+  query_type: group_count
+  dataset: main
+  where: {conditions: [{field: salary, op: '>', values: [50000.0]}]}
+  group_by:
+    fields: [age]
+    having: {conditions: [{field: age, op: IN, values: [25, 30, 35]}]}
+  # Karen (25, salary exactly 50000) is filtered out by the WHERE: 25 -> 2, not 3.
+  expected:
+    count: 3
+    groups_count: 3
+    group_keys: [25, 30, 35]
+    group_agg_int: [2, 3, 2]
+- name: having_where_salary_gt30k_years_exp_between
+  model: person
+  query_type: group_count
+  dataset: main
+  where: {conditions: [{field: salary, op: '>', values: [30000.0]}]}
+  group_by:
+    fields: [years_experience]
+    having: {conditions: [{field: years_experience, op: BETWEEN, values: [3, 8]}]}
+  expected:
+    count: 1
+    groups_count: 1
+    group_keys: [5]
+    group_agg_int: [10]
+- name: having_where_salary_gt30k_age_and_range
+  model: person
+  query_type: group_count
+  dataset: main
+  where: {conditions: [{field: salary, op: '>', values: [30000.0]}]}
+  group_by:
+    fields: [age]
+    having:
+      conditions:
+      - {field: age, op: '>', values: [20]}
+      - {field: age, op: <, values: [40]}
+  expected:
+    count: 10
+    groups_count: 10
+    group_keys: [22, 25, 27, 28, 29, 30, 33, 35, 36, 38]
+    group_agg_int: [2, 3, 1, 2, 1, 3, 2, 2, 1, 2]
+# main_msg: eight messages, values 10..80, one per value, each joined to its sender.
+- name: having_join_message_value_gt30
+  model: message
+  query_type: group_count
+  dataset: main_msg
+  join: {type: inner, related: Person, fk: sender}
+  group_by:
+    fields: [value]
+    having: {conditions: [{field: value, op: '>', values: [30]}]}
+  expected:
+    count: 5
+    groups_count: 5
+    group_keys: [40, 50, 60, 70, 80]
+    group_agg_int: [1, 1, 1, 1, 1]
+- name: having_where_join_message_value
+  model: message
+  query_type: group_count
+  dataset: main_msg
+  where: {conditions: [{field: value, op: '>=', values: [20]}]}
+  join: {type: inner, related: Person, fk: sender}
+  group_by:
+    fields: [value]
+    having: {conditions: [{field: value, op: '>', values: [25]}]}
+  expected:
+    count: 6
+    groups_count: 6
+    group_keys: [30, 40, 50, 60, 70, 80]
+    group_agg_int: [1, 1, 1, 1, 1, 1]

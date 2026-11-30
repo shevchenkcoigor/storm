@@ -220,11 +220,68 @@ template <const auto &Tc, typename Model, typename ConnType> auto seed_custom_da
 // update_all:   update_all<set: keys...>(prototype)
 // erase_where:  base_query().erase()
 // Checked: before an update, no row equals `set:` (so `matching` counts exactly the rows written);
-// after it, `expected.matching` rows equal `set:`; after an erase, no row matches the where; and
+// after it, `expected.matching` rows equal `set:` and, on update_where, those rows are the ones
+// `expected.changed` names (#930); after an erase, no row matches the where; and
 // `expected.remaining` rows are in the table. write_shape_error() (asserted by the fixture body) has
 // already rejected a join / order_by / limit, which conditional writes ignore.
 // ---------------------------------------------------------------------------
 template <typename Model, typename ConnType> class ConditionalWriteRunner {
+    // `expected.changed` is listed in ascending order (#930), the order the runner sorts the written rows'
+    // values into; a text member's values are strings, an integer member's integers.
+    template <const auto &Tc> static consteval auto changed_values_ascending() -> bool {
+        constexpr auto &changed = Tc.expected.changed;
+        using Kind = typename std::remove_cvref_t<decltype(changed.values[0])>::Kind;
+        const auto as_int = [](const auto &v) { return v.kind == Kind::Int64 ? v.as_int64 : std::int64_t{v.as_int}; };
+        for (std::size_t i = 1; i < std::min(changed.value_count, changed.values.size()); ++i) {
+            const auto &prev = changed.values[i - 1];
+            const auto &next = changed.values[i];
+            if (prev.kind == Kind::String && next.kind == Kind::String) {
+                if (next.as_string.view() < prev.as_string.view())
+                    return false;
+            } else if (as_int(next) < as_int(prev)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // A member whose value identifies one row: a `storm::unique` column, or the primary key when it is a
+    // single column (one part of a composite key repeats across rows).
+    static consteval auto identifies_a_row(std::meta::info member) -> bool {
+        if (storm::meta::is_unique(member))
+            return true;
+        std::size_t key_parts = 0;
+        for (const std::meta::info m : storm::meta::data_members_of_v<Model>)
+            key_parts += storm::meta::is_primary_member(m) ? 1 : 0;
+        return storm::meta::is_primary_member(member) && key_parts == 1;
+    }
+
+    // The rows equal to `set:` after the write are the rows it wrote (none equalled it before): their
+    // `expected.changed` member, sorted, must be the listed values.
+    template <const auto &Tc> static auto expect_changed_rows() -> void {
+        constexpr auto &changed = Tc.expected.changed;
+        static_assert(storm::orm::query_builder::has_field<Model>(changed.field.view()),
+                      "expected.changed names a member the model lacks");
+        constexpr auto member = dispatch_field<Model>(changed.field.view());
+        using Member = typename[:std::meta::type_of(member):];
+        static_assert(std::is_same_v<Member, std::string> ||
+                          (std::is_integral_v<Member> && !std::is_same_v<Member, bool>),
+                      "expected.changed names a text or integer member, whose values identify the rows");
+        static_assert(identifies_a_row(member),
+                      "expected.changed names the single-column primary key or a storm::unique member: a "
+                      "non-unique member's values could name the right count of wrong rows");
+        static_assert(changed_values_ascending<Tc>(), "expected.changed lists its values in ascending order");
+        auto rows = set_match_query<Tc, Model, ConnType>().select().execute();
+        ASSERT_TRUE(rows.has_value()) << rows.error().message();
+        std::vector<Member> written;
+        for (const Model &m : rows.value()) // a plain loop: a splice in a lambda makes it an immediate call
+            written.emplace_back(m.[:member:]);
+        std::ranges::sort(written);
+        ASSERT_EQ(written.size(), changed.value_count) << "rows equal to set: after the write";
+        template for (constexpr std::size_t I : std::views::iota(0uz, changed.value_count))
+            ExpectedValue::expect_member_eq<changed.values[I]>(written[I]);
+    }
+
     template <const auto &Tc> static auto write(const Model &proto) {
         QuerySet<Model, ConnType, true> table;
         return [&]<std::size_t... Is>(std::index_sequence<Is...>) {
@@ -260,6 +317,8 @@ template <typename Model, typename ConnType> class ConditionalWriteRunner {
             ASSERT_TRUE(r.has_value()) << r.error().message();
             EXPECT_EQ(row_count_of(set_match_query<Tc, Model, ConnType>()), Tc.expected.matching)
                 << "rows equal to set: after the write";
+            if constexpr (Tc.expected.changed.written)
+                expect_changed_rows<Tc>();
         }
         EXPECT_EQ(row_count_of(table), Tc.expected.remaining) << "rows in the table after the write";
     }

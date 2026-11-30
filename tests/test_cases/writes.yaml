@@ -316,6 +316,11 @@
 # Conditional writes and upsert (#871). Each case checks the write's EFFECT, not that it ran:
 #   expected.remaining  rows in the table after the write
 #   expected.matching   rows equal to `set:` on every field it lists, after the write
+#   expected.changed    (update_where, required when matching > 0, #930) WHICH rows those are:
+#                       {member: [values...]}, its values in ascending order. The member must
+#                       identify one row: the single-column primary key or a storm::unique member
+#                       (e.g. Person `name`), of type std::string or a non-bool integer, and not
+#                       written by set:. Anything else is a compile error.
 # `set:` is the SET columns and their values (update_where / update_all) or the inserted row
 # (upsert_*; unlisted members keep their defaults). The runner first checks that NO row equals
 # `set:` before the write, so `matching` counts exactly the rows the write produced: pick values
@@ -329,14 +334,14 @@
   dataset: main
   where: {conditions: [{field: salary, op: '<', values: [50000.0]}]}
   set: {salary: 50500.5}
-  expected: {remaining: 25, matching: 5}
+  expected: {remaining: 25, matching: 5, changed: {name: [Diana, Mia, Paul, Tina, Yara]}}
 - name: update_where_two_columns_hr
   model: person
   query_type: update_where
   dataset: main
   where: {conditions: [{field: department, op: ==, values: [HR]}]}
   set: {salary: 12345.0, is_active: false}
-  expected: {remaining: 25, matching: 4}
+  expected: {remaining: 25, matching: 4, changed: {name: [Diana, Jack, Paul, Uma]}}
 - name: update_where_or_tree_age_extremes
   model: person
   query_type: update_where
@@ -346,35 +351,44 @@
     left: {field: age, op: '<', value_int: 23}
     right: {field: age, op: '>', value_int: 45}
   set: {years_experience: 99}
-  expected: {remaining: 25, matching: 3}
+  expected: {remaining: 25, matching: 3, changed: {name: [Olivia, Paul, Yara]}}
 - name: update_where_in_ages
   model: person
   query_type: update_where
   dataset: main
   where: {conditions: [{field: age, op: IN, values: [25, 30]}]}
   set: {department: Platform}
-  expected: {remaining: 25, matching: 6}
+  expected:
+    remaining: 25
+    matching: 6
+    changed: {name: [Alice, Bob, Grace, Ivy, Karen, Quinn]}
 - name: update_where_like_sets_text
   model: person
   query_type: update_where
   dataset: main
   where: {conditions: [{field: name, op: LIKE, values: ['A%']}]}
   set: {nickname: Ace}
-  expected: {remaining: 25, matching: 1}
+  expected: {remaining: 25, matching: 1, changed: {name: [Alice]}}
 - name: update_where_sets_null
   model: person
   query_type: update_where
   dataset: main
   where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
   set: {score: null, years_experience: 77}
-  expected: {remaining: 25, matching: 6}
+  expected:
+    remaining: 25
+    matching: 6
+    changed: {name: [Alice, Eve, Ivy, Leo, Quinn, Victor]}
 - name: update_where_bool_filter
   model: person
   query_type: update_where
   dataset: main
   where: {conditions: [{field: is_active, op: ==, values: [false]}]}
   set: {score: 1}
-  expected: {remaining: 25, matching: 9}
+  expected:
+    remaining: 25
+    matching: 9
+    changed: {name: [Charlie, Eve, Henry, Jack, Nick, Paul, Rachel, Uma, Xander]}
 - name: update_where_no_match
   model: person
   query_type: update_where
@@ -389,7 +403,8 @@
   init_dataset_size: 20
   where: {conditions: [{field: value, op: '>=', values: [15]}]}
   set: {name: tail, value: -1}
-  expected: {remaining: 20, matching: 5}
+  # make_record seeds value i as the (i+1)-th row, so the generated ids are value + 1.
+  expected: {remaining: 20, matching: 5, changed: {id: [16, 17, 18, 19, 20]}}
 - name: update_where_extended_typed_values
   model: extended
   query_type: update_where
@@ -400,14 +415,14 @@
     opt_double: null
     color: Blue
     date_field: '2030-03-03'
-  expected: {remaining: 3, matching: 1}
+  expected: {remaining: 3, matching: 1, changed: {id: [2]}}
 - name: update_where_extended_sets_uuid
   model: extended
   query_type: update_where
   dataset: extended
   where: {conditions: [{field: label, op: ==, values: [gamma]}]}
   set: {uuid_field: 00000000-0000-4000-8000-000000000001}
-  expected: {remaining: 3, matching: 1}
+  expected: {remaining: 3, matching: 1, changed: {id: [3]}}
 - name: update_all_person_department
   model: person
   query_type: update_all
@@ -538,3 +553,238 @@
   set: {name: Solo, age: 1}
   on_conflict: {target: [name]}
   expected: {remaining: 1, matching: 1}
+# ---------------------------------------------------------------------------------------------
+# Moved from tests/crud/test_conditional_erase.cpp (#930): one erase_where per comparison
+# operator, special expression and logical combination. A wrong row erased fails one of the two
+# checks: no row still matches the where, and `remaining` rows are left. Dataset `main` ages:
+# 22:2 25:3 27:1 28:2 29:1 30:3 33:2 35:2 36:1 38:2 40:2 42:1 45:2 48:1; 15 non-NULL scores;
+# Support: Henry, Nick, Rachel inactive. The empty-where refusal and to_sql() stay in C++.
+# ---------------------------------------------------------------------------------------------
+- name: erase_where_age_equal
+  model: person
+  query_type: erase_where
+  dataset: main
+  where: {conditions: [{field: age, op: ==, values: [30]}]}
+  expected: {remaining: 22}
+- name: erase_where_age_not_equal
+  model: person
+  query_type: erase_where
+  dataset: main
+  where: {conditions: [{field: age, op: '!=', values: [30]}]}
+  expected: {remaining: 3}
+- name: erase_where_age_greater
+  model: person
+  query_type: erase_where
+  dataset: main
+  where: {conditions: [{field: age, op: '>', values: [35]}]}
+  expected: {remaining: 16}
+- name: erase_where_age_greater_equal
+  model: person
+  query_type: erase_where
+  dataset: main
+  where: {conditions: [{field: age, op: '>=', values: [35]}]}
+  expected: {remaining: 14}
+- name: erase_where_age_less
+  model: person
+  query_type: erase_where
+  dataset: main
+  where: {conditions: [{field: age, op: <, values: [30]}]}
+  expected: {remaining: 16}
+- name: erase_where_age_less_equal
+  model: person
+  query_type: erase_where
+  dataset: main
+  where: {conditions: [{field: age, op: <=, values: [30]}]}
+  expected: {remaining: 13}
+- name: erase_where_age_in
+  model: person
+  query_type: erase_where
+  dataset: main
+  where: {conditions: [{field: age, op: IN, values: [25, 35, 45]}]}
+  expected: {remaining: 18}
+- name: erase_where_age_between
+  model: person
+  query_type: erase_where
+  dataset: main
+  where: {conditions: [{field: age, op: BETWEEN, values: [30, 40]}]}
+  expected: {remaining: 13}
+- name: erase_where_department_like
+  model: person
+  query_type: erase_where
+  dataset: main
+  where: {conditions: [{field: department, op: LIKE, values: ['Eng%']}]}
+  expected: {remaining: 19}
+- name: erase_where_score_not_null
+  model: person
+  query_type: erase_where
+  dataset: main
+  where: {conditions: [{field: score, op: '!=', values: [null]}]}
+  expected: {remaining: 10}
+- name: erase_where_name_equal
+  model: person
+  query_type: erase_where
+  dataset: main
+  where: {conditions: [{field: name, op: ==, values: [Alice]}]}
+  expected: {remaining: 24}
+- name: erase_where_salary_greater
+  model: person
+  query_type: erase_where
+  dataset: main
+  where: {conditions: [{field: salary, op: '>', values: [55000.0]}]}
+  expected: {remaining: 8}
+- name: erase_where_and_department_inactive
+  model: person
+  query_type: erase_where
+  dataset: main
+  where:
+    conditions:
+    - {field: department, op: ==, values: [Support]}
+    - {field: is_active, op: ==, values: [false]}
+  expected: {remaining: 22}
+- name: erase_where_or_age_ends
+  model: person
+  query_type: erase_where
+  dataset: main
+  where:
+    conditions:
+    - {field: age, op: <, values: [26]}
+    - {field: age, op: '>', values: [44]}
+    combine: or
+  expected: {remaining: 17}
+- name: erase_where_nested_tree
+  model: person
+  query_type: erase_where
+  dataset: main
+  where_expr:
+    op: OR
+    left:
+      op: AND
+      left: {field: department, op: ==, value: Engineering}
+      right: {field: age, op: <, value_int: 28}
+    right: {field: salary, op: '>', value_dbl: 75000.0}
+  expected: {remaining: 14}
+# 150 of 155 rows in one statement (make_record salaries are 1000, 2000, ..., 155000).
+- name: erase_where_large_result_set
+  model: person
+  query_type: erase_where
+  dataset: custom
+  init_dataset_size: 155
+  where: {conditions: [{field: salary, op: '>', values: [5000.0]}]}
+  expected: {remaining: 5}
+# ---------------------------------------------------------------------------------------------
+# Moved from tests/crud/test_conditional_update.cpp (#930): one update_where per SET shape and
+# WHERE operator, `expected.changed` naming the rows written. A result set larger than
+# ChangedSpec::MAX_VALUES (10) uses a narrower predicate of the same operator, or a smaller model.
+# A bool-only SET (every bool value is already held, so no row count can single out the write),
+# chained where(), the 150-row update, the refusals and to_sql() stay in C++.
+# ---------------------------------------------------------------------------------------------
+- name: update_where_age_equal_sets_salary
+  model: person
+  query_type: update_where
+  dataset: main
+  where: {conditions: [{field: age, op: ==, values: [30]}]}
+  set: {salary: 99000.0}
+  expected: {remaining: 25, matching: 3, changed: {name: [Bob, Ivy, Quinn]}}
+- name: update_where_name_sets_department
+  model: person
+  query_type: update_where
+  dataset: main
+  where: {conditions: [{field: name, op: ==, values: [Alice]}]}
+  set: {department: Relocated}
+  expected: {remaining: 25, matching: 1, changed: {name: [Alice]}}
+- name: update_where_age_equal_sets_age
+  model: person
+  query_type: update_where
+  dataset: main
+  where: {conditions: [{field: age, op: ==, values: [30]}]}
+  set: {age: 31}
+  expected: {remaining: 25, matching: 3, changed: {name: [Bob, Ivy, Quinn]}}
+- name: update_where_simple_not_equal
+  model: simple
+  query_type: update_where
+  dataset: custom
+  init_dataset_size: 10
+  where: {conditions: [{field: value, op: '!=', values: [3]}]}
+  set: {name: X}
+  expected: {remaining: 10, matching: 9, changed: {id: [1, 2, 3, 5, 6, 7, 8, 9, 10]}}
+- name: update_where_age_greater
+  model: person
+  query_type: update_where
+  dataset: main
+  where: {conditions: [{field: age, op: '>', values: [35]}]}
+  set: {salary: 1.5}
+  expected:
+    remaining: 25
+    matching: 9
+    changed: {name: [Eve, Frank, Jack, Leo, Olivia, Rachel, Sam, Victor, Xander]}
+- name: update_where_age_greater_equal
+  model: person
+  query_type: update_where
+  dataset: main
+  where: {conditions: [{field: age, op: '>=', values: [40]}]}
+  set: {age: 0}
+  expected: {remaining: 25, matching: 6, changed: {name: [Eve, Frank, Leo, Olivia, Sam, Victor]}}
+- name: update_where_age_less
+  model: person
+  query_type: update_where
+  dataset: main
+  where: {conditions: [{field: age, op: <, values: [30]}]}
+  set: {age: 1}
+  expected:
+    remaining: 25
+    matching: 9
+    changed: {name: [Alice, Diana, Grace, Karen, Mia, Paul, Tina, Wendy, Yara]}
+- name: update_where_age_less_equal
+  model: person
+  query_type: update_where
+  dataset: main
+  where: {conditions: [{field: age, op: <=, values: [25]}]}
+  set: {age: 2}
+  expected: {remaining: 25, matching: 5, changed: {name: [Alice, Grace, Karen, Paul, Yara]}}
+- name: update_where_age_between
+  model: person
+  query_type: update_where
+  dataset: main
+  where: {conditions: [{field: age, op: BETWEEN, values: [40, 45]}]}
+  set: {salary: 1.0}
+  expected: {remaining: 25, matching: 5, changed: {name: [Eve, Frank, Leo, Sam, Victor]}}
+- name: update_where_score_is_null
+  model: person
+  query_type: update_where
+  dataset: main
+  where: {conditions: [{field: score, op: ==, values: [null]}]}
+  set: {salary: 7.0}
+  expected:
+    remaining: 25
+    matching: 10
+    changed: {name: [Charlie, Eve, Henry, Jack, Mia, Olivia, Quinn, Sam, Victor, Xander]}
+- name: update_where_extended_not_null
+  model: extended
+  query_type: update_where
+  dataset: extended
+  where: {conditions: [{field: opt_double, op: '!=', values: [null]}]}
+  set: {big_num: 1}
+  expected: {remaining: 3, matching: 2, changed: {id: [2, 3]}}
+- name: update_where_and_department_inactive
+  model: person
+  query_type: update_where
+  dataset: main
+  where:
+    conditions:
+    - {field: department, op: ==, values: [Support]}
+    - {field: is_active, op: ==, values: [false]}
+  set: {age: 100}
+  expected: {remaining: 25, matching: 3, changed: {name: [Henry, Nick, Rachel]}}
+- name: update_where_nested_tree
+  model: person
+  query_type: update_where
+  dataset: main
+  where_expr:
+    op: OR
+    left:
+      op: AND
+      left: {field: department, op: ==, value: Engineering}
+      right: {field: age, op: <, value_int: 28}
+    right: {field: salary, op: '>', value_dbl: 90000.0}
+  set: {age: 9}
+  expected: {remaining: 25, matching: 5, changed: {name: [Alice, Eve, Leo, Olivia, Victor]}}

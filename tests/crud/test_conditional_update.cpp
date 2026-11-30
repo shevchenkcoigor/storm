@@ -16,6 +16,10 @@ using storm::QuerySet;
 // NOLINTBEGIN(readability-implicit-bool-conversion)
 
 // Conditional bulk UPDATE: qs.where(cond).update<members...>(proto)  (#403)
+// The per-operator, IN/BETWEEN/LIKE/NULL, AND/OR/nested and SET-shape cases are update_where cases
+// in tests/test_cases/writes.yaml, which also name the rows written (`expected.changed`, #930).
+// What stays here is what the YAML corpus cannot express: a bool-only SET, chained where(), a
+// result set past ChangedSpec::MAX_VALUES, the refusals, to_sql() and auto_update stamping.
 // Message (FK column) and TimestampedRecord (auto_update column) tables are created
 // alongside Person so the FK / auto_update to_sql() shape tests can prepare statements.
 template <typename ConnType>
@@ -52,40 +56,6 @@ class ConditionalUpdateTest : public StormTestFixture<Person, ConnType, Message,
 
 TYPED_TEST_SUITE(ConditionalUpdateTest, DatabaseTypes);
 
-// --- SET coverage: single column, multiple columns, each type --------------
-TYPED_TEST(ConditionalUpdateTest, SingleSetColumn) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.age == 30)
-                        .template update<fields::Person.salary>(Person{.salary = 99000.0})
-                        .execute()
-                        .has_value());
-    EXPECT_DOUBLE_EQ(this->getPerson(1).salary, 99000.0);
-    EXPECT_DOUBLE_EQ(this->getPerson(2).salary, 40000.0) << "unmatched row unchanged";
-}
-
-TYPED_TEST(ConditionalUpdateTest, MultipleSetColumns) {
-    QuerySet<Person, TypeParam> qs;
-    auto                        result = qs.where(fields::Person.department == "Eng")
-                          .template update<fields::Person.salary, fields::Person.is_active>(
-                                  Person{.salary = 12345.0, .is_active = true}
-                          )
-                          .execute();
-    ASSERT_TRUE(result.has_value());
-    EXPECT_DOUBLE_EQ(this->getPerson(1).salary, 12345.0);
-    EXPECT_DOUBLE_EQ(this->getPerson(2).salary, 12345.0);
-    EXPECT_TRUE(this->getPerson(2).is_active) << "Bob flipped to active";
-    EXPECT_DOUBLE_EQ(this->getPerson(3).salary, 60000.0) << "Sales row unchanged";
-}
-
-TYPED_TEST(ConditionalUpdateTest, SetStringColumn) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.id == 1)
-                        .template update<fields::Person.department>(Person{.department = "Relocated"})
-                        .execute()
-                        .has_value());
-    EXPECT_EQ(this->getPerson(1).department, "Relocated");
-}
-
 TYPED_TEST(ConditionalUpdateTest, SetBoolColumn) {
     QuerySet<Person, TypeParam> qs;
     ASSERT_TRUE(qs.where(fields::Person.id == 1)
@@ -93,155 +63,6 @@ TYPED_TEST(ConditionalUpdateTest, SetBoolColumn) {
                         .execute()
                         .has_value());
     EXPECT_FALSE(this->getPerson(1).is_active);
-}
-
-// --- WHERE coverage: 6 operators -------------------------------------------
-TYPED_TEST(ConditionalUpdateTest, WhereEqual) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.age == 30)
-                        .template update<fields::Person.age>(Person{.age = 31})
-                        .execute()
-                        .has_value());
-    EXPECT_EQ(this->getPerson(1).age, 31);
-}
-
-TYPED_TEST(ConditionalUpdateTest, WhereNotEqual) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.age != 30)
-                        .template update<fields::Person.department>(Person{.department = "X"})
-                        .execute()
-                        .has_value());
-    EXPECT_EQ(this->getPerson(1).department, "Eng") << "age==30 unchanged";
-    EXPECT_EQ(this->getPerson(2).department, "X");
-}
-
-TYPED_TEST(ConditionalUpdateTest, WhereGreater) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.age > 35)
-                        .template update<fields::Person.is_active>(Person{.is_active = false})
-                        .execute()
-                        .has_value());
-    EXPECT_FALSE(this->getPerson(4).is_active);
-    EXPECT_FALSE(this->getPerson(5).is_active);
-    EXPECT_TRUE(this->getPerson(3).is_active) << "age 35 not > 35";
-}
-
-TYPED_TEST(ConditionalUpdateTest, WhereGreaterEqual) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.age >= 35)
-                        .template update<fields::Person.age>(Person{.age = 0})
-                        .execute()
-                        .has_value());
-    EXPECT_EQ(this->getPerson(3).age, 0);
-    EXPECT_EQ(this->getPerson(1).age, 30) << "age 30 untouched";
-}
-
-TYPED_TEST(ConditionalUpdateTest, WhereLess) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.age < 30)
-                        .template update<fields::Person.age>(Person{.age = 1})
-                        .execute()
-                        .has_value());
-    EXPECT_EQ(this->getPerson(2).age, 1) << "Bob 25 updated";
-    EXPECT_EQ(this->getPerson(1).age, 30) << "age 30 untouched";
-}
-
-TYPED_TEST(ConditionalUpdateTest, WhereLessEqual) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.age <= 30)
-                        .template update<fields::Person.age>(Person{.age = 2})
-                        .execute()
-                        .has_value());
-    EXPECT_EQ(this->getPerson(1).age, 2);
-    EXPECT_EQ(this->getPerson(2).age, 2);
-    EXPECT_EQ(this->getPerson(3).age, 35) << "age 35 untouched";
-}
-
-// --- WHERE coverage: IN / BETWEEN / LIKE / NULL ----------------------------
-TYPED_TEST(ConditionalUpdateTest, WhereIn) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.age.in(25, 35))
-                        .template update<fields::Person.is_active>(Person{.is_active = false})
-                        .execute()
-                        .has_value());
-    EXPECT_FALSE(this->getPerson(2).is_active);
-    EXPECT_FALSE(this->getPerson(3).is_active);
-}
-
-TYPED_TEST(ConditionalUpdateTest, WhereBetween) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.age.between(30, 40))
-                        .template update<fields::Person.salary>(Person{.salary = 1.0})
-                        .execute()
-                        .has_value());
-    EXPECT_DOUBLE_EQ(this->getPerson(1).salary, 1.0);
-    EXPECT_DOUBLE_EQ(this->getPerson(4).salary, 1.0);
-    EXPECT_DOUBLE_EQ(this->getPerson(5).salary, 80000.0) << "age 45 untouched";
-}
-
-TYPED_TEST(ConditionalUpdateTest, WhereLike) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.department.like("Eng%"))
-                        .template update<fields::Person.salary>(Person{.salary = 5.0})
-                        .execute()
-                        .has_value());
-    EXPECT_DOUBLE_EQ(this->getPerson(1).salary, 5.0);
-    EXPECT_DOUBLE_EQ(this->getPerson(2).salary, 5.0);
-}
-
-TYPED_TEST(ConditionalUpdateTest, WhereIsNull) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.score.is_null())
-                        .template update<fields::Person.salary>(Person{.salary = 7.0})
-                        .execute()
-                        .has_value());
-    EXPECT_DOUBLE_EQ(this->getPerson(2).salary, 7.0) << "NULL-score row updated";
-    EXPECT_DOUBLE_EQ(this->getPerson(1).salary, 50000.0) << "non-NULL score untouched";
-}
-
-TYPED_TEST(ConditionalUpdateTest, WhereIsNotNull) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.score.is_not_null())
-                        .template update<fields::Person.salary>(Person{.salary = 8.0})
-                        .execute()
-                        .has_value());
-    EXPECT_DOUBLE_EQ(this->getPerson(1).salary, 8.0);
-    EXPECT_DOUBLE_EQ(this->getPerson(3).salary, 8.0);
-    EXPECT_DOUBLE_EQ(this->getPerson(2).salary, 40000.0) << "NULL score untouched";
-}
-
-// --- WHERE coverage: AND / OR / nested -------------------------------------
-TYPED_TEST(ConditionalUpdateTest, WhereAnd) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.department == "Sales" && fields::Person.is_active == false)
-                        .template update<fields::Person.age>(Person{.age = 100})
-                        .execute()
-                        .has_value());
-    EXPECT_EQ(this->getPerson(4).age, 100) << "Dave (Sales, inactive)";
-    EXPECT_EQ(this->getPerson(3).age, 35) << "Charlie (Sales, active) untouched";
-}
-
-TYPED_TEST(ConditionalUpdateTest, WhereOr) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where(fields::Person.age < 26 || fields::Person.age > 44)
-                        .template update<fields::Person.salary>(Person{.salary = 3.0})
-                        .execute()
-                        .has_value());
-    EXPECT_DOUBLE_EQ(this->getPerson(2).salary, 3.0);
-    EXPECT_DOUBLE_EQ(this->getPerson(5).salary, 3.0);
-    EXPECT_DOUBLE_EQ(this->getPerson(1).salary, 50000.0);
-}
-
-TYPED_TEST(ConditionalUpdateTest, WhereNested) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(qs.where((fields::Person.department == "Eng" && fields::Person.age < 28) ||
-                         fields::Person.salary > 75000.0)
-                        .template update<fields::Person.age>(Person{.age = 9})
-                        .execute()
-                        .has_value());
-    EXPECT_EQ(this->getPerson(2).age, 9) << "Bob (Eng, 25)";
-    EXPECT_EQ(this->getPerson(5).age, 9) << "Eve (salary 80k)";
-    EXPECT_EQ(this->getPerson(1).age, 30) << "Alice untouched";
 }
 
 // --- Chained where() (AND-combined) ----------------------------------------
@@ -254,18 +75,6 @@ TYPED_TEST(ConditionalUpdateTest, ChainedWhere) {
                         .has_value());
     EXPECT_EQ(this->getPerson(1).age, 88) << "Alice (Eng, active)";
     EXPECT_EQ(this->getPerson(2).age, 25) << "Bob (Eng, inactive) untouched";
-}
-
-// --- Result-set sizes ------------------------------------------------------
-TYPED_TEST(ConditionalUpdateTest, EmptyResultNoOp) {
-    QuerySet<Person, TypeParam> qs;
-    ASSERT_TRUE(
-            qs.where(fields::Person.age > 1000)
-                    .template update<fields::Person.age>(Person{.age = 1})
-                    .execute()
-                    .has_value()
-    ) << "Matching nothing is a successful no-op";
-    EXPECT_EQ(this->getPerson(1).age, 30) << "no rows changed";
 }
 
 TYPED_TEST(ConditionalUpdateTest, LargeResultSet) {

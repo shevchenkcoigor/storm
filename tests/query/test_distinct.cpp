@@ -21,6 +21,11 @@ template <typename ConnType> class DistinctTest : public StormTestFixture<Person
 
 TYPED_TEST_SUITE(DistinctTest, DatabaseTypes);
 
+// The cases whose rows the YAML corpus can list (at most 8, over PEOPLE_25, main_msg or a few
+// generated rows) are distinct cases in tests/test_cases/distinct.yaml with `expected.rows` (#930).
+// What stays here needs rows of its own (all-equal values, NULL mixes, 1000 rows), more than 8 result
+// rows, distinct() with no field, chained where(), statement reuse, return types or SQL text.
+
 namespace {
 
     using NameAge = std::tuple<std::string, int>;
@@ -51,24 +56,6 @@ namespace {
 // Single-field DISTINCT
 // ============================================================================
 
-TYPED_TEST(DistinctTest, DistinctAgeFieldWithDuplicates) {
-    seed<TypeParam>({{1, "Alice", 30}, {2, "Bob", 25}, {3, "Charlie", 30}, {4, "Dave", 25}, {5, "Eve", 35}});
-
-    auto result = QuerySet<Person, TypeParam>().template distinct<fields::Person.age>().execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(sorted_rows(*result), (std::vector<int>{25, 30, 35}));
-}
-
-TYPED_TEST(DistinctTest, DistinctNameFieldAllUnique) {
-    seed<TypeParam>({{1, "Alice", 30}, {2, "Bob", 25}, {3, "Charlie", 35}});
-
-    auto result = QuerySet<Person, TypeParam>().template distinct<fields::Person.name>().execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(sorted_rows(*result), (std::vector<std::string>{"Alice", "Bob", "Charlie"}));
-}
-
 // Every row shares one age, so DISTINCT collapses the table to a single value.
 TYPED_TEST(DistinctTest, DistinctSingleFieldAllDuplicates) {
     std::vector<Person> people;
@@ -91,15 +78,6 @@ TYPED_TEST(DistinctTest, DistinctDefaultsToPrimaryKey) {
     ASSERT_TRUE(result.has_value()) << result.error().message();
 
     EXPECT_EQ(sorted_rows(*result), (std::vector<int>{1, 2, 3}));
-}
-
-TYPED_TEST(DistinctTest, DistinctWithSingleRow) {
-    seed<TypeParam>({{.id = 0, .name = "Alice", .age = 30}});
-
-    auto result = QuerySet<Person, TypeParam>().template distinct<fields::Person.name>().execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(rows(*result), (std::vector<std::string>{"Alice"}));
 }
 
 // 1000 rows with unique names but only 10 ages (100 duplicates of each).
@@ -147,38 +125,9 @@ TYPED_TEST(DistinctTest, DistinctTwoFieldsDifferentOrder) {
     EXPECT_EQ(sorted_rows(*result), (std::vector<AgeName>{{25, "Bob"}, {25, "Dave"}, {30, "Alice"}, {30, "Charlie"}}));
 }
 
-TYPED_TEST(DistinctTest, DistinctTwoFieldsWithSingleRow) {
-    seed<TypeParam>({{.id = 0, .name = "Alice", .age = 30}});
-
-    auto result = QuerySet<Person, TypeParam>().template distinct<fields::Person.name, fields::Person.age>().execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(rows(*result), (std::vector<NameAge>{{"Alice", 30}}));
-}
-
 // ============================================================================
 // The same field named more than once — redundant, but valid SQL
 // ============================================================================
-
-TYPED_TEST(DistinctTest, DuplicateFieldSpecification) {
-    seed<TypeParam>({{1, "Alice", 30}, {2, "Bob", 25}, {3, "Charlie", 30}});
-
-    auto result = QuerySet<Person, TypeParam>().template distinct<fields::Person.age, fields::Person.age>().execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(sorted_rows(*result), (std::vector<std::tuple<int, int>>{{25, 25}, {30, 30}}));
-}
-
-TYPED_TEST(DistinctTest, TriplicateFieldSpecification) {
-    seed<TypeParam>({{1, "Alice", 30}, {2, "Bob", 25}});
-
-    auto result = QuerySet<Person, TypeParam>()
-                          .template distinct<fields::Person.age, fields::Person.age, fields::Person.age>()
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(sorted_rows(*result), (std::vector<std::tuple<int, int, int>>{{25, 25, 25}, {30, 30, 30}}));
-}
 
 TYPED_TEST(DistinctTest, MixedDuplicateFields) {
     seed<TypeParam>({{1, "Alice", 30}, {2, "Bob", 30}, {3, "Charlie", 25}});
@@ -228,77 +177,6 @@ TYPED_TEST(DistinctTest, ReturnTypes) {
 // DISTINCT + WHERE
 // ============================================================================
 
-TYPED_TEST(DistinctTest, DistinctWithWhereSingleField) {
-    seed<TypeParam>({
-            {0, "Alice", 25},
-            {0, "Bob", 25},
-            {0, "Charlie", 30},
-            {0, "Dave", 30},
-            {0, "Eve", 20}, // filtered out by WHERE
-            {0, "Frank", 20},
-            {0, "Grace", 35},
-    });
-
-    auto result = QuerySet<Person, TypeParam>()
-                          .where(fields::Person.age > 22)
-                          .template distinct<fields::Person.age>()
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(sorted_rows(*result), (std::vector<int>{25, 30, 35}));
-}
-
-TYPED_TEST(DistinctTest, DistinctWithWhereMultipleFields) {
-    seed<TypeParam>({
-            {0, "Alice", 25},
-            {0, "Bob", 25},
-            {0, "Charlie", 30},
-            {0, "Dave", 20}, // filtered out by WHERE
-            {0, "Eve", 15},  // filtered out by WHERE
-            {0, "Frank", 35},
-    });
-
-    auto result = QuerySet<Person, TypeParam>()
-                          .where(fields::Person.age > 22)
-                          .template distinct<fields::Person.name, fields::Person.age>()
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(sorted_rows(*result), (std::vector<NameAge>{{"Alice", 25}, {"Bob", 25}, {"Charlie", 30}, {"Frank", 35}}));
-}
-
-TYPED_TEST(DistinctTest, DistinctWithWhereNoResults) {
-    seed<TypeParam>({{0, "Alice", 25}, {0, "Bob", 30}});
-
-    auto result = QuerySet<Person, TypeParam>()
-                          .where(fields::Person.age > 100)
-                          .template distinct<fields::Person.name>()
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_TRUE(result->empty());
-}
-
-TYPED_TEST(DistinctTest, DistinctWithComplexWhere) {
-    seed<TypeParam>({
-            {0, "Alice", 25},
-            {0, "Bob", 25},
-            {0, "Charlie", 30},
-            {0, "Dave", 30},
-            {0, "Eve", 20}, // below the range
-            {0, "Frank", 35},
-            {0, "Grace", 40}, // above the range
-    });
-
-    auto result = QuerySet<Person, TypeParam>()
-                          .where(fields::Person.age.between(25, 35))
-                          .template distinct<fields::Person.age>()
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(sorted_rows(*result), (std::vector<int>{25, 30, 35}));
-}
-
 TYPED_TEST(DistinctTest, DistinctDefaultPKWithWhere) {
     seed<TypeParam>({{0, "Alice", 25}, {0, "Bob", 30}, {0, "Charlie", 20}});
 
@@ -325,27 +203,6 @@ TYPED_TEST(DistinctTest, MultipleWhereClausesWithDistinct) {
 // ============================================================================
 // DISTINCT + JOIN (populate_join_test_data: 3 persons, 5 messages)
 // ============================================================================
-
-TYPED_TEST(DistinctTest, DistinctOnBaseTableWithoutJoin) {
-    storm::test::populate_join_test_data<TypeParam>();
-
-    auto result = QuerySet<Message, TypeParam>().template distinct<fields::Message.content>().execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(sorted_rows(*result), (std::vector<std::string>{"Goodbye", "Hello", "Hi there", "Test", "World"}));
-}
-
-TYPED_TEST(DistinctTest, DistinctWithJoinSingleField) {
-    storm::test::populate_join_test_data<TypeParam>();
-
-    auto result = QuerySet<Message, TypeParam>()
-                          .template join<fields::Message.sender>()
-                          .template distinct<fields::Message.content>()
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(sorted_rows(*result), (std::vector<std::string>{"Goodbye", "Hello", "Hi there", "Test", "World"}));
-}
 
 // where() before join() and join() before where() return the same rows.
 TYPED_TEST(DistinctTest, WhereAndJoinChainInEitherOrder) {
@@ -436,46 +293,6 @@ TYPED_TEST(DistinctTest, DistinctMultiFieldWithOrderBy) {
     EXPECT_EQ(rows(*result), (std::vector<NameAge>{{"Alice", 25}, {"Bob", 25}, {"Charlie", 30}, {"Dave", 30}}));
 }
 
-TYPED_TEST(DistinctTest, DistinctWithOrderByAndLimit) {
-    seed<TypeParam>({{0, "Eve", 35}, {0, "Alice", 25}, {0, "Charlie", 30}, {0, "Bob", 28}, {0, "Dave", 40}});
-
-    auto result = QuerySet<Person, TypeParam>()
-                          .template order_by<fields::Person.name>()
-                          .limit(3)
-                          .template distinct<fields::Person.name>()
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(rows(*result), (std::vector<std::string>{"Alice", "Bob", "Charlie"}));
-}
-
-TYPED_TEST(DistinctTest, DistinctWithOrderByDescAndLimit) {
-    seed<TypeParam>({{0, "Alice", 25}, {0, "Bob", 28}, {0, "Charlie", 30}, {0, "Dave", 40}, {0, "Eve", 35}});
-
-    auto result = QuerySet<Person, TypeParam>()
-                          .template order_by<fields::Person.name, false>()
-                          .limit(2)
-                          .template distinct<fields::Person.name>()
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(rows(*result), (std::vector<std::string>{"Eve", "Dave"}));
-}
-
-TYPED_TEST(DistinctTest, DistinctWithOrderByLimitOffset) {
-    seed<TypeParam>({{0, "Alice", 25}, {0, "Bob", 28}, {0, "Charlie", 30}, {0, "Dave", 40}, {0, "Eve", 35}});
-
-    auto result = QuerySet<Person, TypeParam>()
-                          .template order_by<fields::Person.name>()
-                          .limit(2)
-                          .offset(2)
-                          .template distinct<fields::Person.name>()
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(rows(*result), (std::vector<std::string>{"Charlie", "Dave"})); // skipped Alice, Bob
-}
-
 // OFFSET with no LIMIT skips DISTINCT rows, not source rows: six rows hold four distinct ages,
 // and skipping one of those leaves three. An offset applied before deduplication would only
 // drop one of the two 25s and leave all four.
@@ -508,26 +325,6 @@ TYPED_TEST(DistinctTest, DistinctWithOffsetNoLimitNoOrderBy) {
     EXPECT_EQ(remaining.size(), 3U);
     EXPECT_EQ(std::ranges::adjacent_find(remaining), remaining.end()) << "duplicate age after DISTINCT + OFFSET";
     EXPECT_TRUE(std::ranges::includes(std::vector<int>{25, 30, 35, 40}, remaining));
-}
-
-TYPED_TEST(DistinctTest, DistinctWithWhereOrderByLimit) {
-    seed<TypeParam>({
-            {0, "Alice", 25}, // filtered out by WHERE
-            {0, "Bob", 35},
-            {0, "Charlie", 30},
-            {0, "Dave", 40},
-            {0, "Eve", 20}, // filtered out by WHERE
-    });
-
-    auto result = QuerySet<Person, TypeParam>()
-                          .where(fields::Person.age > 25)
-                          .template order_by<fields::Person.name>()
-                          .limit(2)
-                          .template distinct<fields::Person.name>()
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    EXPECT_EQ(rows(*result), (std::vector<std::string>{"Bob", "Charlie"}));
 }
 
 // ============================================================================

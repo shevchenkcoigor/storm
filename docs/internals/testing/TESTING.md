@@ -285,7 +285,13 @@ aggregate or field. Names in the YAML are resolved by reflection at compile time
   `expected.rows: [[a, b], ...]` lists every result row, one typed cell per field (each cell is checked like an
   `expected.first` value, so `null` and the #844 typed values work); it must agree with `count`, has at most 8 rows
   of 4 cells, and more than one row needs an `order_by` because rows are compared in result order. `where`,
-  `order_by`, `limit` / `offset` and `join` compose with it. `query_type: rows` iterates `rows()` (every row must
+  `order_by`, `limit` / `offset` and `join` compose with it. `query_type: distinct` reads `expected.rows` the
+  same way (#930, `ExpectedRows` in `tests/test_select_runner.h`, shared by both runners); there the row
+  order needs no `order_by`: without one, the runner sorts the result and the case lists its rows in
+  ascending order (a `limit` / `offset` without `order_by` keeps an unspecified subset, so `rows` there is a
+  compile error, and so is more than one row under an `order_by` that does not name every distinct field:
+  rows tied on the ordering come back in a backend-chosen order). `expected.first` on `values` / `distinct` is a compile error (it was silently unread on
+  `distinct` before #930). `query_type: rows` iterates `rows()` (every row must
   be `has_value()`, `count` is checked, `expected.first` is checked on the first row). `first` / `one` run on
   `select` shapes (where, order, offset, inner / left join); the projection, aggregate, group and set-op
   statements have no `first()` / `get()` in the API, so there is nothing to spell. A case names ONE result shape
@@ -335,7 +341,17 @@ aggregate or field. Names in the YAML are resolved by reflection at compile time
   `expected.matching` (every type but `erase_where`) the rows equal to `set:` on every field it lists, counted
   through the shared `QueryBuilder` with a WHERE built from `set:` (`set_match_spec`). Before the write the
   runner asserts that no row equals `set:` yet, so `matching` counts exactly the rows the write produced: pick
-  values no seeded row holds. `erase_where` also checks that no row matches its where afterwards. An upsert's
+  values no seeded row holds. `erase_where` also checks that no row matches its where afterwards.
+  **Which rows were written (#930):** an `update_where` that writes any row must name them in
+  `expected.changed: {member: [v1, v2, ...]}` with one value per row counted in `matching`, in ascending
+  order. The member must identify one row: the single-column primary key (`id`, by insertion order for a
+  DB-generated key) or a `storm::unique` member (Person `name`); its C++ type must be `std::string` or a
+  non-bool integer; and `set:` must not write it. A non-unique member is rejected because its values could
+  name the right count of wrong rows. The runner selects the rows equal to `set:`, sorts that member's
+  values and compares them in full, so a write that hit the right number of wrong rows fails. A missing,
+  malformed, wrongly sized or unsorted list, a non-identifying or wrongly typed member, a member in `set:`,
+  more than 10 values (`ChangedSpec::MAX_VALUES`) or the key on another query type is a compile error
+  (the parser rejects the shape; the runner, which knows the model, rejects the member). An upsert's
   returned id must be the key of the row whose `on_conflict.target` columns equal their `set:` values (DO UPDATE
   may leave the other `set:` columns as they were), and DO NOTHING must report an id exactly when the row
   count grew. A model whose key is not DB-generated returns `void` (#572), so it has no id to check.
@@ -356,6 +372,20 @@ aggregate or field. Names in the YAML are resolved by reflection at compile time
   `typed_value_as` moved from a `QueryBuilder` member to a free function in `query_builder_values.hpp` so the
   runners can build the prototype. The benchmarks do not run these writes through the spec yet. Compile
   time of the change was not measured.
+- **Moved to YAML (#930)** — the HAVING, set-op, conditional-erase, conditional-update and distinct C++
+  tests whose expectation a YAML case checks at least as strictly (same query shape, same or exact
+  expected result, both backends). 87 TYPED_TESTs (174 tests) became 78 cases (156 tests): 21 set-op
+  cases (`setop.yaml`), 13 HAVING cases (`group_by.yaml`, exact groups), 16 `erase_where` and 13
+  `update_where` (`writes.yaml`), 15 distinct cases with `expected.rows` (`distinct.yaml`); 9 C++ tests
+  that an existing case already covered were deleted outright. Each trimmed C++ file says in its header
+  what stays there and why (full row order, the having-after-aggregate position, nested HAVING / operand
+  trees, more than 4 operands, results past the row caps, refusals, `to_sql()`, statement reuse).
+  **Build cost** (Debug, `touch` + `ninja <obj>`, serial, min of 2-4 runs): yaml select 15.8 s → 17.1 s
+  (+21 cases), grouped 13.3 s → 15.8 s (+28), crud 8.7 s → 11.3 s (+29, with the `expected.changed`
+  runner); the trimmed C++ TUs together 27.3 s → 23.9 s (setop 3.4 → 3.0, having 3.5 / 3.6 → 3.1 / 3.1,
+  erase 3.3 → 2.4, distinct 6.4 → 5.7, update 4.0 → 3.5). Net about +3 s of serial compile for the
+  suite, roughly 60-90 ms per added YAML case; the YAML TUs stay the slowest in the suite, which is what
+  #854 is about, but this change did not need it first.
 - **`expected.first:`** keys are row **member names**. Each is compared according to the member's C++ type
   (string, bool, floating with a 0.01 tolerance, integer, and the typed values of #844 below). A key with no
   matching member, or a value that does not fit the member (`ExpectedValueFits`), is a compile error. Before

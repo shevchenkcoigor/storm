@@ -7,6 +7,7 @@
     - department
   expected:
     count: 5
+    rows: [[Engineering], [HR], [Marketing], [Sales], [Support]]
 - name: distinct_dept_order_limit2
   model: person
   query_type: distinct
@@ -21,6 +22,7 @@
     value: 2
   expected:
     count: 2
+    rows: [[Engineering], [HR]]
 - name: distinct_dept_order_limit2_offset1
   model: person
   query_type: distinct
@@ -36,6 +38,7 @@
     offset: 1
   expected:
     count: 2
+    rows: [[HR], [Marketing]]
 - name: distinct_dept_age_multi_order_limit5
   model: person
   query_type: distinct
@@ -189,6 +192,7 @@
     fk: sender
   expected:
     count: 4
+    rows: [[Goodbye], [Hello], [Quick note], [World]]
 - name: distinct_where_order_limit_all
   model: person
   query_type: distinct
@@ -224,3 +228,142 @@
     - name
   expected:
     count: 0
+# Moved from tests/query/test_distinct.cpp (#930): `expected.rows` lists the distinct rows, in
+# result order under an order_by and in ascending order otherwise. Dataset `main` is PEOPLE_25;
+# `init_dataset_size` alone seeds P1.., aged 21.. . A result of more than 8 rows (RowsSpec::MAX_ROWS),
+# a row set fixed only by custom rows (all-equal values, NULL mixes), distinct() with no field, and
+# chained where() / statement reuse stay in C++.
+- name: distinct_years_experience_duplicates
+  model: person
+  query_type: distinct
+  dataset: main
+  distinct: {fields: [years_experience]}
+  expected:
+    count: 3
+    rows: [[5], [10], [15]]
+- name: distinct_name_all_unique
+  model: person
+  query_type: distinct
+  init_dataset_size: 3
+  distinct: {fields: [name]}
+  expected:
+    count: 3
+    rows: [[P1], [P2], [P3]]
+- name: distinct_name_single_row
+  model: person
+  query_type: distinct
+  init_dataset_size: 1
+  distinct: {fields: [name]}
+  expected:
+    count: 1
+    rows: [[P1]]
+- name: distinct_name_age_single_row
+  model: person
+  query_type: distinct
+  init_dataset_size: 1
+  distinct: {fields: [name, age]}
+  expected:
+    count: 1
+    rows: [[P1, 21]]
+- name: distinct_same_field_twice
+  model: person
+  query_type: distinct
+  dataset: main
+  distinct: {fields: [years_experience, years_experience]}
+  expected:
+    count: 3
+    rows: [[5, 5], [10, 10], [15, 15]]
+- name: distinct_same_field_three_times
+  model: person
+  query_type: distinct
+  dataset: main
+  distinct: {fields: [years_experience, years_experience, years_experience]}
+  expected:
+    count: 3
+    rows: [[5, 5, 5], [10, 10, 10], [15, 15, 15]]
+- name: distinct_age_where_gt38
+  model: person
+  query_type: distinct
+  dataset: main
+  where: {conditions: [{field: age, op: '>', values: [38]}]}
+  distinct: {fields: [age]}
+  expected:
+    count: 4
+    rows: [[40], [42], [45], [48]]
+- name: distinct_age_where_between
+  model: person
+  query_type: distinct
+  dataset: main
+  where: {conditions: [{field: age, op: BETWEEN, values: [25, 35]}]}
+  distinct: {fields: [age]}
+  expected:
+    count: 7
+    rows: [[25], [27], [28], [29], [30], [33], [35]]
+- name: distinct_name_age_where_gt42
+  model: person
+  query_type: distinct
+  dataset: main
+  where: {conditions: [{field: age, op: '>', values: [42]}]}
+  distinct: {fields: [name, age]}
+  expected:
+    count: 3
+    rows: [[Frank, 45], [Olivia, 48], [Victor, 45]]
+- name: distinct_name_order_limit3
+  model: person
+  query_type: distinct
+  dataset: main
+  order_by: [{field: name, direction: ASC}]
+  distinct: {fields: [name]}
+  limit: {value: 3}
+  expected:
+    count: 3
+    rows: [[Alice], [Bob], [Charlie]]
+- name: distinct_name_order_desc_limit2
+  model: person
+  query_type: distinct
+  dataset: main
+  order_by: [{field: name, direction: DESC}]
+  distinct: {fields: [name]}
+  limit: {value: 2}
+  expected:
+    count: 2
+    rows: [[Yara], [Xander]]
+- name: distinct_name_order_limit2_offset2
+  model: person
+  query_type: distinct
+  dataset: main
+  order_by: [{field: name, direction: ASC}]
+  distinct: {fields: [name]}
+  limit: {value: 2, offset: 2}
+  expected:
+    count: 2
+    rows: [[Charlie], [Diana]]
+- name: distinct_name_where_order_limit2
+  model: person
+  query_type: distinct
+  dataset: main
+  where: {conditions: [{field: age, op: '>', values: [25]}]}
+  order_by: [{field: name, direction: ASC}]
+  distinct: {fields: [name]}
+  limit: {value: 2}
+  expected:
+    count: 2
+    rows: [[Bob], [Charlie]]
+# main_msg: eight messages with distinct contents.
+- name: distinct_message_content_no_join
+  model: message
+  query_type: distinct
+  dataset: main_msg
+  distinct: {fields: [content]}
+  expected:
+    count: 8
+    rows: [[Goodbye], [Greetings], [Hello], [Hi there], [Quick note], [Reply], [Testing], [World]]
+- name: distinct_message_content_join
+  model: message
+  query_type: distinct
+  dataset: main_msg
+  join: {type: inner, related: Person, fk: sender}
+  distinct: {fields: [content]}
+  expected:
+    count: 8
+    rows: [[Goodbye], [Greetings], [Hello], [Hi there], [Quick note], [Reply], [Testing], [World]]
