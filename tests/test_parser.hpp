@@ -116,10 +116,25 @@ namespace storm::test {
         constexpr RowsSpec()                                                = default;
     };
 
+    // `expected.changed: {member: [v1, ...]}` (#930): the rows an update_where wrote, named by one member's
+    // values. `value_count` counts past MAX_VALUES so an over-long list is rejected; `malformed` records a
+    // value that is not a mapping of exactly one member to a list, so it is rejected rather than half-read.
+    struct ChangedSpec {
+        static constexpr std::size_t       MAX_VALUES = 10; // the corpus lists at most 9
+        ConstexprString<32>                field;
+        std::array<TypedValue, MAX_VALUES> values{};
+        std::size_t                        value_count = 0;
+        bool                               written     = false;
+        bool                               malformed   = false;
+        constexpr ChangedSpec()                        = default;
+    };
+
     struct ExpectedSpec {
         int count = 0, int_val = -1, unchanged = -1, remaining = -1;
         // #871: rows equal to `set:` after an update_where / update_all / upsert_* write.
         int matching = -1;
+        // #930: which rows an update_where wrote.
+        ChangedSpec changed;
         // #871: whether `count` was written (its default 0 is a real value), so a write case that
         // would not read it can reject it.
         bool count_written = false;
@@ -187,7 +202,8 @@ namespace storm::test {
             for (const AggregationResult& r : results)
                 if (r.groups_count > ExpectedSpec::MAX_GROUPS)
                     return false;
-            return set.count <= SetSpec::MAX_FIELDS && on_conflict.within_limits() && bench.within_limits();
+            return set.count <= SetSpec::MAX_FIELDS && expected.changed.value_count <= ChangedSpec::MAX_VALUES &&
+                   on_conflict.within_limits() && bench.within_limits();
         }
 
         // #871: every conflict column has a `set:` value; otherwise the conflict would be decided by the
@@ -225,6 +241,7 @@ namespace storm::test {
             constexpr std::string_view matching_only =
                     "expected.matching is read by update_where / update_all / upsert_* only";
             constexpr std::string_view on_conflict_only = "on_conflict: is read by upsert_update / upsert_nothing only";
+            constexpr std::string_view changed_only     = "expected.changed is read by update_where only";
             if (set_not_mapping)
                 return "set: is a {member: value} mapping";
             if (!filtered && !sets) {
@@ -234,6 +251,8 @@ namespace storm::test {
                     return on_conflict_only;
                 if (expected.matching >= 0)
                     return matching_only;
+                if (expected.changed.written)
+                    return changed_only;
                 return {};
             }
             if (filtered != bench.where.enabled)
@@ -277,8 +296,30 @@ namespace storm::test {
                 if (!updates_in_set())
                     return "every on_conflict.update column needs its value in set:";
             }
+            if (const std::string_view changed = changed_error(qt == "update_where", changed_only); !changed.empty())
+                return changed;
             if (insert_count != 0 || update_count != 0 || erase_count != 0)
                 return "insert_count / update_count / erase_count belong to the batch query types";
+            return {};
+        }
+
+        // #930: `expected.changed` names the rows an update_where wrote: required there whenever a row was
+        // written, one value per `matching` row, and read by no other query type.
+        [[nodiscard]] constexpr auto changed_error(bool update_where, std::string_view changed_only) const
+                -> std::string_view {
+            const ChangedSpec& changed = expected.changed;
+            if (!update_where)
+                return changed.written ? changed_only : std::string_view{};
+            if (changed.malformed)
+                return "expected.changed is {member: [values...]}: one member and the list of its values";
+            if (!changed.written && expected.matching > 0)
+                return "update_where needs expected.changed: {member: [...]}, naming the rows it wrote";
+            if (changed.written && changed.value_count != static_cast<std::size_t>(expected.matching))
+                return "expected.changed lists one value per row counted in expected.matching";
+            for (std::size_t i = 0; changed.written && i < set.count && i < set.fields.size(); ++i)
+                if (set.fields[i].name.view() == changed.field.view())
+                    return "expected.changed names a member set: does not write: every written row holds the set: "
+                           "value";
             return {};
         }
 
@@ -430,6 +471,43 @@ namespace storm::test {
         return false;
     }
 
+    // `changed: {member: [v1, ...]}` (#930). A repeated key replaces the first (#843). A mapping of no member or
+    // of several, a value that is not a list, or a list element that is not a value is recorded as malformed.
+    constexpr void parse_changed_into(std::string_view j, std::size_t& p, ChangedSpec& c, std::size_t& truncated) {
+        c         = ChangedSpec{};
+        c.written = true;
+        if (!at_char(j, p, '{')) {
+            c.malformed = true;
+            skip_value(j, p);
+            return;
+        }
+        std::size_t members = 0;
+        parse_object(j, p, [&](const char* ptr, JsonKeyRef kr, std::string_view jj, std::size_t& pp) {
+            if (++members > 1 || !at_char(jj, pp, '[')) {
+                c.malformed = true;
+                skip_value(jj, pp);
+                return;
+            }
+            for (std::size_t i = 0; i < kr.len && i + 1 < c.field.data.size(); ++i)
+                c.field.data.data()[c.field.len++] = ptr[kr.start + i];
+            if (c.field.len < kr.len)
+                ++truncated; // a member name longer than the buffer (#845)
+            parse_array(jj, pp, [&](std::string_view jjj, std::size_t& ppp) {
+                const std::size_t before = ppp;
+                const TypedValue  value  = parse_typed_value(jjj, ppp, truncated);
+                if (ppp == before) {
+                    c.malformed = true;
+                    skip_or_step(jjj, ppp); // not a value: skip it, or parse_array would never leave
+                    return;
+                }
+                if (c.value_count < ChangedSpec::MAX_VALUES)
+                    c.values.data()[c.value_count] = value;
+                ++c.value_count;
+            });
+        });
+        c.malformed = c.malformed || members != 1;
+    }
+
     constexpr void parse_expected_into(std::string_view j, std::size_t& p, ExpectedSpec& e, std::size_t& truncated) {
         parse_object(j, p, [&](const char* ptr, JsonKeyRef kr, std::string_view jj, std::size_t& pp) {
             if (jkey_eq(ptr, kr, "count")) {
@@ -437,6 +515,8 @@ namespace storm::test {
                 e.count_written = true;
             } else if (jkey_eq(ptr, kr, "matching"))
                 e.matching = parse_int(jj, pp);
+            else if (jkey_eq(ptr, kr, "changed"))
+                parse_changed_into(jj, pp, e.changed, truncated);
             else if (jkey_eq(ptr, kr, "remaining"))
                 e.remaining = parse_int(jj, pp);
             else if (jkey_eq(ptr, kr, "first"))

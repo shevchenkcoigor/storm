@@ -73,10 +73,14 @@ template <typename K, typename V = std::int64_t> auto group_list_of(const auto &
     return out;
 }
 
-// Ages 20 < age < 40 — every group of PEOPLE_25 except 40/42/45/48.
-static auto check_age_between_20_40(const auto &result_set) -> void {
-    EXPECT_EQ(groups_of<int>(result_set),
-              (AgeCounts{{22, 2}, {25, 3}, {27, 1}, {28, 2}, {29, 1}, {30, 3}, {33, 2}, {35, 2}, {36, 1}, {38, 2}}));
+// `expected` PEOPLE_25 age groups above 25, each with its true head-count; which ones is unspecified.
+static auto check_age_groups_over_25(const auto &rows, std::size_t expected) -> void {
+    const auto groups = group_list_of<int>(rows);
+    EXPECT_EQ(groups.size(), expected);
+    for (const auto &[age, count] : groups) {
+        EXPECT_GT(age, 25);
+        EXPECT_EQ(count, kPeopleAgeCounts.at(age)) << "age " << age;
+    }
 }
 
 template <typename ConnType> auto insert_5_people_ye() -> void {
@@ -109,18 +113,6 @@ TYPED_TEST(AggregateTest, HavingOnAggregateStatement) {
     check_ye10_count3(result);
 }
 
-TYPED_TEST(AggregateTest, HavingWithJoin) {
-    this->insert_join_test_data();
-
-    auto result = this->msg_qs->template join<fields::Message.sender>()
-                      .template group_by<fields::Message.value>()
-                      .having(fields::Message.value > 30)
-                      .count()
-                      .execute();
-    ASSERT_TRUE(result.has_value()) << "HAVING + JOIN failed: " << result.error().message();
-    EXPECT_EQ(result.value().size(), 3);
-}
-
 TYPED_TEST(AggregateTest, HavingWithSum) {
     this->insert_test_data();
 
@@ -145,94 +137,14 @@ TYPED_TEST(AggregateTest, HavingWithSum) {
     EXPECT_EQ(std::get<1>(*again.value().begin()), 268);
 }
 
-TYPED_TEST(AggregateTest, HavingWithWhereAndJoin) {
-    ASSERT_TRUE((storm::test::batch_insert<Person, TypeParam>(std::vector<Person>{
-        {.name = "Alice", .age = 25},
-        {.name = "Bob", .age = 35},
-    })));
-    ASSERT_TRUE((storm::test::batch_insert<Message, TypeParam>(std::vector<Message>{
-        {.content = "A1", .value = 10, .sender = {.id = 1}},
-        {.content = "A2", .value = 20, .sender = {.id = 1}},
-        {.content = "A3", .value = 30, .sender = {.id = 1}},
-        {.content = "B1", .value = 50, .sender = {.id = 2}},
-        {.content = "B2", .value = 70, .sender = {.id = 2}},
-    })));
-
-    // WHERE value >= 20 + JOIN + GROUP BY value HAVING value > 25
-    // After WHERE: 20,30,50,70 → After HAVING > 25: 30,50,70 → 3 groups
-    auto result = this->msg_qs->where(fields::Message.value >= 20)
-                      .template join<fields::Message.sender>()
-                      .template group_by<fields::Message.value>()
-                      .having(fields::Message.value > 25)
-                      .count()
-                      .execute();
-    ASSERT_TRUE(result.has_value()) << "HAVING + WHERE + JOIN failed: " << result.error().message();
-    EXPECT_EQ(result.value().size(), 3);
-}
-
-// ----- HAVING with all ExpressionVariant types -----
-// Each test seeds PEOPLE_25 and asserts the exact surviving groups — an empty table (or a
-// predicate that filters nothing / everything) must fail, not pass vacuously.
+// ----- HAVING predicates the YAML corpus cannot spell -----
+// The comparison / IN / BETWEEN / AND / OR / WHERE+HAVING / JOIN+HAVING cases are YAML cases in
+// tests/test_cases/group_by.yaml (#930). These stay: a text group key, a nested HAVING tree, and
+// HAVING after the aggregate (group_by().count().having()). Each test seeds PEOPLE_25 and asserts
+// the exact surviving groups — an empty table (or a predicate that filters nothing / everything)
+// must fail, not pass vacuously.
 //
 // PEOPLE_25 age -> head-count: 22:2 25:3 27:1 28:2 29:1 30:3 33:2 35:2 36:1 38:2 40:2 42:1 45:2 48:1
-
-TYPED_TEST(AggregateTest, HavingWithNotEqual) {
-    this->insert_test_data();
-    auto result = this->qs->template group_by<fields::Person.age>().having(fields::Person.age != 30).count().execute();
-    ASSERT_TRUE(result.has_value()) << "HAVING != failed: " << result.error().message();
-    EXPECT_EQ(groups_of<int>(result.value()), (AgeCounts{{22, 2},
-                                                         {25, 3},
-                                                         {27, 1},
-                                                         {28, 2},
-                                                         {29, 1},
-                                                         {33, 2},
-                                                         {35, 2},
-                                                         {36, 1},
-                                                         {38, 2},
-                                                         {40, 2},
-                                                         {42, 1},
-                                                         {45, 2},
-                                                         {48, 1}}));
-}
-
-TYPED_TEST(AggregateTest, HavingWithLessThan) {
-    this->insert_test_data();
-    auto result = this->qs->template group_by<fields::Person.age>().having(fields::Person.age < 30).count().execute();
-    ASSERT_TRUE(result.has_value()) << "HAVING < failed: " << result.error().message();
-    EXPECT_EQ(groups_of<int>(result.value()), (AgeCounts{{22, 2}, {25, 3}, {27, 1}, {28, 2}, {29, 1}}));
-}
-
-TYPED_TEST(AggregateTest, HavingWithLessEqual) {
-    this->insert_test_data();
-    auto result = this->qs->template group_by<fields::Person.age>().having(fields::Person.age <= 30).count().execute();
-    ASSERT_TRUE(result.has_value()) << "HAVING <= failed: " << result.error().message();
-    EXPECT_EQ(groups_of<int>(result.value()), (AgeCounts{{22, 2}, {25, 3}, {27, 1}, {28, 2}, {29, 1}, {30, 3}}));
-}
-
-TYPED_TEST(AggregateTest, HavingWithGreaterEqual) {
-    this->insert_test_data();
-    auto result = this->qs->template group_by<fields::Person.age>().having(fields::Person.age >= 30).count().execute();
-    ASSERT_TRUE(result.has_value()) << "HAVING >= failed: " << result.error().message();
-    EXPECT_EQ(groups_of<int>(result.value()),
-              (AgeCounts{{30, 3}, {33, 2}, {35, 2}, {36, 1}, {38, 2}, {40, 2}, {42, 1}, {45, 2}, {48, 1}}));
-}
-
-TYPED_TEST(AggregateTest, HavingWithIn) {
-    this->insert_test_data();
-    auto result =
-        this->qs->template group_by<fields::Person.age>().having(fields::Person.age.in(25, 30, 35)).count().execute();
-    ASSERT_TRUE(result.has_value()) << "HAVING IN failed: " << result.error().message();
-    EXPECT_EQ(groups_of<int>(result.value()), (AgeCounts{{25, 3}, {30, 3}, {35, 2}}));
-}
-
-TYPED_TEST(AggregateTest, HavingWithBetween) {
-    this->insert_test_data();
-    auto result =
-        this->qs->template group_by<fields::Person.age>().having(fields::Person.age.between(25, 35)).count().execute();
-    ASSERT_TRUE(result.has_value()) << "HAVING BETWEEN failed: " << result.error().message();
-    EXPECT_EQ(groups_of<int>(result.value()),
-              (AgeCounts{{25, 3}, {27, 1}, {28, 2}, {29, 1}, {30, 3}, {33, 2}, {35, 2}}));
-}
 
 TYPED_TEST(AggregateTest, HavingWithLike) {
     this->insert_test_data();
@@ -240,27 +152,6 @@ TYPED_TEST(AggregateTest, HavingWithLike) {
         this->qs->template group_by<fields::Person.name>().having(fields::Person.name.like("A%")).count().execute();
     ASSERT_TRUE(result.has_value()) << "HAVING LIKE failed: " << result.error().message();
     EXPECT_EQ(groups_of<std::string>(result.value()), (std::map<std::string, std::int64_t>{{"Alice", 1}}));
-}
-
-TYPED_TEST(AggregateTest, HavingWithLogicalAnd) {
-    this->insert_test_data();
-    auto result = this->qs->template group_by<fields::Person.age>()
-                      .having(fields::Person.age > 20 && fields::Person.age < 40)
-                      .count()
-                      .execute();
-    ASSERT_TRUE(result.has_value()) << "HAVING AND failed: " << result.error().message();
-    check_age_between_20_40(result.value());
-}
-
-TYPED_TEST(AggregateTest, HavingWithLogicalOr) {
-    this->insert_test_data();
-    auto result = this->qs->template group_by<fields::Person.age>()
-                      .having(fields::Person.age < 25 || fields::Person.age > 35)
-                      .count()
-                      .execute();
-    ASSERT_TRUE(result.has_value()) << "HAVING OR failed: " << result.error().message();
-    EXPECT_EQ(groups_of<int>(result.value()),
-              (AgeCounts{{22, 2}, {36, 1}, {38, 2}, {40, 2}, {42, 1}, {45, 2}, {48, 1}}));
 }
 
 TYPED_TEST(AggregateTest, HavingWithComplexLogical) {
@@ -273,41 +164,6 @@ TYPED_TEST(AggregateTest, HavingWithComplexLogical) {
     ASSERT_TRUE(result.has_value()) << "HAVING complex logical failed: " << result.error().message();
     EXPECT_EQ(groups_of<int>(result.value()),
               (AgeCounts{{25, 3}, {27, 1}, {28, 2}, {29, 1}, {30, 3}, {33, 2}, {35, 2}}));
-}
-
-TYPED_TEST(AggregateTest, HavingWithWhereAndIn) {
-    this->insert_test_data();
-    // WHERE salary > 50000 drops Karen (age 25, salary exactly 50000): 25 -> 2, not 3.
-    auto result = this->qs->where(fields::Person.salary > 50000.0)
-                      .template group_by<fields::Person.age>()
-                      .having(fields::Person.age.in(25, 30, 35))
-                      .count()
-                      .execute();
-    ASSERT_TRUE(result.has_value()) << "WHERE + HAVING IN failed: " << result.error().message();
-    EXPECT_EQ(groups_of<int>(result.value()), (AgeCounts{{25, 2}, {30, 3}, {35, 2}}));
-}
-
-TYPED_TEST(AggregateTest, HavingWithWhereAndBetween) {
-    this->insert_test_data();
-    // Every salary is > 30000; only years_experience 5 falls in 3..8 (10 people).
-    auto result = this->qs->where(fields::Person.salary > 30000.0)
-                      .template group_by<fields::Person.years_experience>()
-                      .having(fields::Person.years_experience.between(3, 8))
-                      .count()
-                      .execute();
-    ASSERT_TRUE(result.has_value()) << "WHERE + HAVING BETWEEN failed: " << result.error().message();
-    EXPECT_EQ(groups_of<int>(result.value()), (AgeCounts{{5, 10}}));
-}
-
-TYPED_TEST(AggregateTest, HavingWithWhereAndLogicalAnd) {
-    this->insert_test_data();
-    auto result = this->qs->where(fields::Person.salary > 30000.0)
-                      .template group_by<fields::Person.age>()
-                      .having(fields::Person.age > 20 && fields::Person.age < 40)
-                      .count()
-                      .execute();
-    ASSERT_TRUE(result.has_value()) << "WHERE + HAVING AND failed: " << result.error().message();
-    check_age_between_20_40(result.value());
 }
 
 TYPED_TEST(AggregateTest, HavingInOnAggregateStatement) {
@@ -462,12 +318,7 @@ TYPED_TEST(AggregateTest, HavingWithLimitOnly) {
 
     // No ORDER BY, so which two of the 12 groups come back is unspecified — but there are exactly
     // two, each satisfies HAVING, and each carries its true head-count.
-    const auto groups = group_list_of<int>(result.value());
-    EXPECT_EQ(groups.size(), 2U);
-    for (const auto &[age, count] : groups) {
-        EXPECT_GT(age, 25);
-        EXPECT_EQ(count, kPeopleAgeCounts.at(age)) << "age " << age;
-    }
+    check_age_groups_over_25(result.value(), 2U);
 }
 
 TYPED_TEST(AggregateTest, HavingWithOffsetOnly) {
@@ -477,12 +328,7 @@ TYPED_TEST(AggregateTest, HavingWithOffsetOnly) {
     ASSERT_TRUE(result.has_value()) << "HAVING + OFFSET failed: " << result.error().message();
 
     // 12 groups survive HAVING; OFFSET 1 skips one (which one is unspecified without ORDER BY).
-    const auto groups = group_list_of<int>(result.value());
-    EXPECT_EQ(groups.size(), 11U);
-    for (const auto &[age, count] : groups) {
-        EXPECT_GT(age, 25);
-        EXPECT_EQ(count, kPeopleAgeCounts.at(age)) << "age " << age;
-    }
+    check_age_groups_over_25(result.value(), 11U);
 }
 
 // NOLINTEND(misc-use-anonymous-namespace)

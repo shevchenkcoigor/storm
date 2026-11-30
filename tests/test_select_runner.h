@@ -300,20 +300,19 @@ template <typename Model, typename ConnType> class SelectRunner {
 };
 
 // ---------------------------------------------------------------------------
-// ValuesRunner -- column projection values<f1, ...>() (#867): one column yields
-// plf::hive<T>, several yield plf::hive<std::tuple<...>>. `expected.rows` is
-// checked cell by cell, in result order, so more than one row needs an ORDER BY.
+// ExpectedRows -- `expected.rows` against a projection's result (values #867, distinct #930): one field
+// projects as the bare value, several as a tuple; each cell is checked like an `expected.first` value.
 // ---------------------------------------------------------------------------
-template <typename Model, typename ConnType> class ValuesRunner {
-    template <const auto &Tc> static consteval auto rows_match_fields() -> bool {
+struct ExpectedRows {
+    // Every listed row has one cell per projected field; a row listed past MAX_COLUMNS fails here too.
+    template <const auto &Tc, std::size_t Fields> static consteval auto rows_match_fields() -> bool {
         constexpr auto &rows = Tc.expected.rows;
         for (std::size_t r = 0; r < rows.row_count && r < rows.MAX_ROWS; ++r)
-            if (rows.columns[r] != Tc.bench.values.field_count())
+            if (rows.columns[r] != Fields)
                 return false;
         return true;
     }
 
-    // One field projects as the bare value, several as a tuple.
     template <std::size_t C, typename Row> static auto cell_of(const Row &row) -> const auto & {
         if constexpr (requires { std::tuple_size<Row>::value; })
             return std::get<C>(row);
@@ -321,33 +320,46 @@ template <typename Model, typename ConnType> class ValuesRunner {
             return row;
     }
 
-    template <const auto &Tc, std::size_t R, typename Row> static auto verify_row(const Row &row) -> void {
-        template for (constexpr std::size_t C : std::views::iota(0uz, Tc.bench.values.field_count()))
+    template <const auto &Tc, std::size_t Fields, std::size_t R, typename Row>
+    static auto verify_row(const Row &row) -> void {
+        template for (constexpr std::size_t C : std::views::iota(0uz, Fields))
             ExpectedValue::expect_member_eq<Tc.expected.rows.cells[R][C]>(cell_of<C>(row));
     }
 
-  public:
-    template <const auto &Tc> static auto run() -> void {
+    // The result holds exactly expected.count rows, and the listed rows match it in iteration order.
+    template <const auto &Tc, std::size_t Fields> static auto verify(const auto &result) -> void {
         constexpr auto &rows = Tc.expected.rows;
-        static_assert(Tc.bench.values.field_count() >= 1, "a values case needs at least one field");
         static_assert(rows.row_count <= rows.MAX_ROWS, "expected.rows has more rows than RowsSpec::MAX_ROWS");
-        static_assert(rows_match_fields<Tc>(),
-                      "every expected.rows row needs one cell per values field, and at most MAX_COLUMNS");
+        static_assert(rows_match_fields<Tc, Fields>(),
+                      "every expected.rows row needs one cell per projected field, and at most MAX_COLUMNS");
         static_assert(rows.row_count == 0 || static_cast<int>(rows.row_count) == Tc.expected.count,
                       "expected.rows lists every result row, so it must agree with expected.count");
-        static_assert(rows.row_count <= 1 || Tc.bench.order_by_count > 0,
+        ASSERT_EQ(static_cast<int>(std::ranges::distance(result)), Tc.expected.count);
+        auto it = std::ranges::begin(result);
+        template for (constexpr std::size_t R : std::views::iota(0uz, rows.row_count)) {
+            verify_row<Tc, Fields, R>(*it);
+            ++it;
+        }
+    }
+};
+
+// ---------------------------------------------------------------------------
+// ValuesRunner -- column projection values<f1, ...>() (#867): one column yields
+// plf::hive<T>, several yield plf::hive<std::tuple<...>>. `expected.rows` is
+// checked cell by cell, in result order, so more than one row needs an ORDER BY.
+// ---------------------------------------------------------------------------
+template <typename Model, typename ConnType> class ValuesRunner {
+  public:
+    template <const auto &Tc> static auto run() -> void {
+        static_assert(Tc.bench.values.field_count() >= 1, "a values case needs at least one field");
+        static_assert(Tc.expected.rows.row_count <= 1 || Tc.bench.order_by_count > 0,
                       "expected.rows is compared in result order: more than one row needs an order_by");
         auto qs = base_query<Tc, Model, ConnType>();
         auto query = BuilderFor<Tc, Model, ConnType>::build_values_stmt(qs);
         expect_sql<Tc, ConnType>(query);
         auto result = query.execute();
         ASSERT_TRUE(result.has_value()) << result.error().message();
-        ASSERT_EQ(static_cast<int>(result.value().size()), Tc.expected.count);
-        auto it = result.value().begin();
-        template for (constexpr std::size_t R : std::views::iota(0uz, rows.row_count)) {
-            verify_row<Tc, R>(*it);
-            ++it;
-        }
+        ExpectedRows::verify<Tc, Tc.bench.values.field_count()>(result.value());
     }
 };
 
@@ -436,17 +448,49 @@ template <typename Model, typename ConnType> class SetOpRunner {
 };
 
 // ---------------------------------------------------------------------------
-// DistinctRunner -- DISTINCT projection (returns plf::hive<FieldType>)
+// DistinctRunner -- DISTINCT projection (returns plf::hive<FieldType>, or of a tuple for several fields).
+// `expected.rows` (#930) lists the distinct rows: in result order under an order_by, otherwise in
+// ascending order, compared against the result sorted the same way (DISTINCT alone fixes no order).
 // ---------------------------------------------------------------------------
 template <typename Model, typename ConnType> class DistinctRunner {
+    // Every distinct field is an order_by term, so distinct rows cannot tie on the ordering.
+    template <const auto &Tc> static consteval auto order_by_covers_distinct() -> bool {
+        const auto &d = Tc.bench.distinct;
+        for (std::size_t f = 0; f < d.field_count(); ++f) {
+            bool named = false;
+            for (std::size_t o = 0; o < Tc.bench.order_by_count; ++o)
+                named = named || Tc.bench.order_by[o].field.view() == d.fields[f].view();
+            if (!named)
+                return false;
+        }
+        return true;
+    }
+
   public:
     template <const auto &Tc> static auto run() -> void {
-        static_assert(Tc.bench.distinct.field_count() >= 1, "a distinct case needs at least one field");
+        constexpr std::size_t fields = Tc.bench.distinct.field_count();
+        constexpr bool ordered = Tc.bench.order_by_count > 0;
+        static_assert(fields >= 1, "a distinct case needs at least one field");
+        // Sorting cannot recover WHICH rows a limit / offset kept when no order_by chose them.
+        static_assert(Tc.expected.rows.row_count == 0 || ordered ||
+                          !(Tc.bench.limit.has_value || Tc.bench.limit.has_offset),
+                      "expected.rows on a distinct case with limit / offset needs an order_by: which rows are "
+                      "kept is unspecified without one");
+        // Rows tied on the order_by come back in a backend-chosen order (PostgreSQL differs from SQLite).
+        static_assert(Tc.expected.rows.row_count <= 1 || !ordered || order_by_covers_distinct<Tc>(),
+                      "expected.rows in result order needs an order_by naming every distinct field: rows tied "
+                      "on the order_by have no fixed order");
         auto qs = base_query<Tc, Model, ConnType>();
         // One path for any number of fields: the shared builder expands the field pack.
         auto r = BuilderFor<Tc, Model, ConnType>::build_distinct_stmt(qs).execute();
         ASSERT_TRUE(r.has_value()) << r.error().message();
-        EXPECT_EQ(static_cast<int>(r.value().size()), Tc.expected.count);
+        if constexpr (ordered || Tc.expected.rows.row_count == 0) {
+            ExpectedRows::verify<Tc, fields>(r.value());
+        } else {
+            std::vector sorted(r.value().begin(), r.value().end());
+            std::ranges::sort(sorted);
+            ExpectedRows::verify<Tc, fields>(sorted);
+        }
     }
 };
 

@@ -17,7 +17,6 @@ import std;
 #include "test_fixture.h"
 #include "test_seed_helpers.h"
 using storm::orm::statements::EraseStatement;
-using storm::orm::statements::InsertStatement;
 using storm::orm::statements::SelectStatement;
 
 // clang-tidy's readability-implicit-bool-conversion mis-fires on the GTest
@@ -26,22 +25,19 @@ using storm::orm::statements::SelectStatement;
 // NOLINTBEGIN(readability-implicit-bool-conversion)
 
 // Conditional bulk DELETE: (EraseStatement<Person, TypeParam>{}).query_where(cond)  (#198)
-// Seeds a richer dataset (varied age/salary/department/is_active/score) so
-// every comparison operator, IN/BETWEEN/LIKE/NULL, and AND/OR can be
-// exercised against real rows.
+// The per-operator, IN/BETWEEN/LIKE/NULL, AND/OR and large-result cases are erase_where cases in
+// tests/test_cases/writes.yaml (#930); what stays here is what the YAML corpus cannot express:
+// the empty-where refusal and to_sql().
 template <typename ConnType> class ConditionalEraseTest : public StormTestFixture<Person, ConnType> {
   public:
     auto on_after_setup(const std::shared_ptr<ConnType>&) -> void override {
-        std::vector<Person> seeded = {
+        const std::vector<Person> seeded = {
                 {.id = 1, .name = "Alice", .age = 30, .salary = 50000.0, .is_active = true, .department = "Eng"},
                 {.id = 2, .name = "Bob", .age = 25, .salary = 40000.0, .is_active = false, .department = "Eng"},
                 {.id = 3, .name = "Charlie", .age = 35, .salary = 60000.0, .is_active = true, .department = "Sales"},
                 {.id = 4, .name = "Dave", .age = 40, .salary = 70000.0, .is_active = false, .department = "Sales"},
                 {.id = 5, .name = "Eve", .age = 45, .salary = 80000.0, .is_active = true, .department = "Legacy"},
         };
-        // Give two rows a non-NULL score to test IS NULL / IS NOT NULL.
-        seeded[0].score = 10;
-        seeded[2].score = 30;
         ASSERT_TRUE((storm::test::batch_insert<Person, ConnType>(seeded)));
     }
 
@@ -49,166 +45,9 @@ template <typename ConnType> class ConditionalEraseTest : public StormTestFixtur
         auto result = (SelectStatement<Person, ConnType>{}).all().count().execute();
         return result.has_value() ? static_cast<int>(result.value()) : -1;
     }
-
-    static auto personExists(int person_id) -> bool {
-        auto result = (SelectStatement<Person, ConnType>{}).where(fields::Person.id == person_id).execute();
-        return result.has_value() && !result.value().empty();
-    }
 };
 
 TYPED_TEST_SUITE(ConditionalEraseTest, DatabaseTypes);
-
-// --- All six comparison operators ---------------------------------------
-TYPED_TEST(ConditionalEraseTest, Equal) {
-    ASSERT_TRUE((EraseStatement<Person, TypeParam>{}).query_where(fields::Person.age == 30).execute().has_value());
-    EXPECT_FALSE(this->personExists(1));
-    EXPECT_EQ(this->countPersons(), 4);
-}
-
-TYPED_TEST(ConditionalEraseTest, NotEqual) {
-    ASSERT_TRUE((EraseStatement<Person, TypeParam>{}).query_where(fields::Person.age != 30).execute().has_value());
-    EXPECT_TRUE(this->personExists(1)) << "age==30 row (Alice) survives";
-    EXPECT_EQ(this->countPersons(), 1);
-}
-
-TYPED_TEST(ConditionalEraseTest, GreaterThan) {
-    ASSERT_TRUE((EraseStatement<Person, TypeParam>{}).query_where(fields::Person.age > 35).execute().has_value());
-    EXPECT_FALSE(this->personExists(4));
-    EXPECT_FALSE(this->personExists(5));
-    EXPECT_EQ(this->countPersons(), 3);
-}
-
-TYPED_TEST(ConditionalEraseTest, GreaterEqual) {
-    ASSERT_TRUE((EraseStatement<Person, TypeParam>{}).query_where(fields::Person.age >= 35).execute().has_value());
-    EXPECT_EQ(this->countPersons(), 2) << "ages 35,40,45 removed";
-}
-
-TYPED_TEST(ConditionalEraseTest, LessThan) {
-    ASSERT_TRUE((EraseStatement<Person, TypeParam>{}).query_where(fields::Person.age < 30).execute().has_value());
-    EXPECT_FALSE(this->personExists(2)) << "Bob age 25 removed";
-    EXPECT_EQ(this->countPersons(), 4);
-}
-
-TYPED_TEST(ConditionalEraseTest, LessEqual) {
-    ASSERT_TRUE((EraseStatement<Person, TypeParam>{}).query_where(fields::Person.age <= 30).execute().has_value());
-    EXPECT_EQ(this->countPersons(), 3) << "ages 25,30 removed";
-}
-
-// --- Special expressions: IN / BETWEEN / LIKE / IS NULL -----------------
-TYPED_TEST(ConditionalEraseTest, InClause) {
-    ASSERT_TRUE(
-            (EraseStatement<Person, TypeParam>{}).query_where(fields::Person.age.in(25, 35, 45)).execute().has_value()
-    );
-    EXPECT_EQ(this->countPersons(), 2) << "Bob(25), Charlie(35), Eve(45) removed";
-}
-
-TYPED_TEST(ConditionalEraseTest, BetweenClause) {
-    ASSERT_TRUE(
-            (EraseStatement<Person, TypeParam>{}).query_where(fields::Person.age.between(30, 40)).execute().has_value()
-    );
-    EXPECT_EQ(this->countPersons(), 2) << "ages 30,35,40 removed";
-}
-
-TYPED_TEST(ConditionalEraseTest, LikeClause) {
-    ASSERT_TRUE((EraseStatement<Person, TypeParam>{})
-                        .query_where(fields::Person.department.like("Eng%"))
-                        .execute()
-                        .has_value());
-    EXPECT_EQ(this->countPersons(), 3) << "Alice & Bob in Eng removed";
-}
-
-TYPED_TEST(ConditionalEraseTest, IsNull) {
-    ASSERT_TRUE(
-            (EraseStatement<Person, TypeParam>{}).query_where(fields::Person.score.is_null()).execute().has_value()
-    );
-    EXPECT_EQ(this->countPersons(), 2) << "rows with NULL score removed (3 of 5)";
-}
-
-TYPED_TEST(ConditionalEraseTest, IsNotNull) {
-    ASSERT_TRUE(
-            (EraseStatement<Person, TypeParam>{}).query_where(fields::Person.score.is_not_null()).execute().has_value()
-    );
-    EXPECT_EQ(this->countPersons(), 3) << "rows with non-NULL score removed (2 of 5)";
-}
-
-// --- String / double / bool types ---------------------------------------
-TYPED_TEST(ConditionalEraseTest, StringEqual) {
-    ASSERT_TRUE(
-            (EraseStatement<Person, TypeParam>{}).query_where(fields::Person.name == "Alice").execute().has_value()
-    );
-    EXPECT_FALSE(this->personExists(1));
-    EXPECT_EQ(this->countPersons(), 4);
-}
-
-TYPED_TEST(ConditionalEraseTest, DoubleGreater) {
-    ASSERT_TRUE(
-            (EraseStatement<Person, TypeParam>{}).query_where(fields::Person.salary > 55000.0).execute().has_value()
-    );
-    EXPECT_EQ(this->countPersons(), 2) << "salaries 60k,70k,80k removed";
-}
-
-TYPED_TEST(ConditionalEraseTest, BoolEqual) {
-    ASSERT_TRUE(
-            (EraseStatement<Person, TypeParam>{}).query_where(fields::Person.is_active == false).execute().has_value()
-    );
-    EXPECT_EQ(this->countPersons(), 3) << "Bob & Dave (inactive) removed";
-}
-
-// --- Logical combinations: AND / OR / nested ----------------------------
-TYPED_TEST(ConditionalEraseTest, AndCombination) {
-    ASSERT_TRUE((EraseStatement<Person, TypeParam>{})
-                        .query_where(fields::Person.department == "Sales" && fields::Person.is_active == false)
-                        .execute()
-                        .has_value());
-    EXPECT_FALSE(this->personExists(4)) << "Dave (Sales, inactive) removed";
-    EXPECT_TRUE(this->personExists(3)) << "Charlie (Sales, active) survives";
-    EXPECT_EQ(this->countPersons(), 4);
-}
-
-TYPED_TEST(ConditionalEraseTest, OrCombination) {
-    ASSERT_TRUE((EraseStatement<Person, TypeParam>{})
-                        .query_where(fields::Person.age < 26 || fields::Person.age > 44)
-                        .execute()
-                        .has_value());
-    EXPECT_FALSE(this->personExists(2)) << "Bob 25 removed";
-    EXPECT_FALSE(this->personExists(5)) << "Eve 45 removed";
-    EXPECT_EQ(this->countPersons(), 3);
-}
-
-TYPED_TEST(ConditionalEraseTest, NestedCombination) {
-    ASSERT_TRUE((EraseStatement<Person, TypeParam>{})
-                        .query_where(
-                                (fields::Person.department == "Eng" && fields::Person.age < 28) ||
-                                fields::Person.salary > 75000.0
-                        )
-                        .execute()
-                        .has_value());
-    EXPECT_FALSE(this->personExists(2)) << "Bob (Eng, 25) removed";
-    EXPECT_FALSE(this->personExists(5)) << "Eve (salary 80k) removed";
-    EXPECT_EQ(this->countPersons(), 3);
-}
-
-// --- Result-set sizes ----------------------------------------------------
-TYPED_TEST(ConditionalEraseTest, EmptyResultNoOp) {
-    ASSERT_TRUE((EraseStatement<Person, TypeParam>{}).query_where(fields::Person.age > 1000).execute().has_value())
-            << "Matching nothing is a successful no-op";
-    EXPECT_EQ(this->countPersons(), 5) << "No rows deleted";
-}
-
-TYPED_TEST(ConditionalEraseTest, LargeResultSet) {
-    // Add 150 more persons, all in department "Bulk", then delete them at once.
-    std::vector<Person> batch;
-    batch.reserve(150);
-    for (int i = 100; i < 250; ++i) {
-        batch.emplace_back(Person{.id = i, .name = std::format("Bulk{}", i), .age = 50, .department = "Bulk"});
-    }
-    ASSERT_TRUE((InsertStatement<Person, TypeParam>{}).query(std::span<const Person>(batch)).execute().has_value());
-    EXPECT_EQ(this->countPersons(), 155);
-    ASSERT_TRUE(
-            (EraseStatement<Person, TypeParam>{}).query_where(fields::Person.department == "Bulk").execute().has_value()
-    );
-    EXPECT_EQ(this->countPersons(), 5) << "All 150 bulk rows deleted in one statement";
-}
 
 // --- Safety: empty WHERE refuses the full-table wipe --------------------
 TYPED_TEST(ConditionalEraseTest, EmptyWhereIsRefused) {

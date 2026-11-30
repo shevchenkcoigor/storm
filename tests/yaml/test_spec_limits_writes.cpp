@@ -43,7 +43,7 @@ namespace {
 
     // --- The positive controls: one of each write query type ---
     constexpr auto kUpdateWhere = parse_test_case(
-            R"({"query_type":"update_where","where":{"conditions":[{"field":"age","op":">","values":[30]}]},"set":{"age":77,"name":"x"},"expected":{"remaining":25,"matching":3}})"
+            R"({"query_type":"update_where","where":{"conditions":[{"field":"age","op":">","values":[30]}]},"set":{"age":77,"name":"x"},"expected":{"remaining":25,"matching":3,"changed":{"id":[3,5,8]}}})"
     );
     constexpr auto kUpdateAll = parse_test_case(
             R"({"query_type":"update_all","set":{"age":77},"expected":{"remaining":25,"matching":25}})"
@@ -69,6 +69,9 @@ namespace {
     static_assert(kUpdateWhere.set.fields[0].name == "age" && kUpdateWhere.set.fields[0].value.as_int == 77);
     static_assert(kUpdateWhere.set.fields[1].name == "name" && kUpdateWhere.set.fields[1].value.as_string == "x");
     static_assert(kUpdateWhere.expected.remaining == 25 && kUpdateWhere.expected.matching == 3);
+    static_assert(kUpdateWhere.expected.changed.written && kUpdateWhere.expected.changed.field == "id");
+    static_assert(kUpdateWhere.expected.changed.value_count == 3);
+    static_assert(kUpdateWhere.expected.changed.values[2].as_int == 8);
     static_assert(kUpsertUpdate.on_conflict.enabled && kUpsertUpdate.on_conflict.target.declared_count == 1);
     static_assert(kUpsertUpdate.on_conflict.target.fields[0] == "name");
     static_assert(kUpsertUpdate.on_conflict.update.declared_count == 1);
@@ -202,6 +205,80 @@ namespace {
             error_of(
                     R"({"query_type":"update_all","set":{"age":1},"erase_count":3,"expected":{"remaining":1,"matching":1}})"
             ) == "insert_count / update_count / erase_count belong to the batch query types"
+    );
+
+    // --- expected.changed (#930): which rows an update_where wrote ---
+    constexpr std::string_view kChangedOnly = "expected.changed is read by update_where only";
+    static_assert(
+            error_of(
+                    R"({"query_type":"update_where","where":{"conditions":[{"field":"age","op":">","values":[30]}]},"set":{"age":1},"expected":{"remaining":25,"matching":2}})"
+            ) == "update_where needs expected.changed: {member: [...]}, naming the rows it wrote"
+    );
+    // No row written: nothing to name, so the key may be left out.
+    static_assert(
+            error_of(
+                    R"({"query_type":"update_where","where":{"conditions":[{"field":"age","op":">","values":[30]}]},"set":{"age":1},"expected":{"remaining":25,"matching":0}})"
+            )
+                    .empty()
+    );
+    static_assert(
+            error_of(
+                    R"({"query_type":"update_where","where":{"conditions":[{"field":"age","op":">","values":[30]}]},"set":{"age":1},"expected":{"remaining":25,"matching":2,"changed":{"name":["a"]}}})"
+            ) == "expected.changed lists one value per row counted in expected.matching"
+    );
+    static_assert(
+            error_of(
+                    R"({"query_type":"update_where","where":{"conditions":[{"field":"age","op":">","values":[30]}]},"set":{"age":1},"expected":{"remaining":25,"matching":1,"changed":{"age":[1]}}})"
+            ) == "expected.changed names a member set: does not write: every written row holds the set: value"
+    );
+    constexpr std::string_view kChangedMalformed =
+            "expected.changed is {member: [values...]}: one member and the list of its values";
+    // Two members, none, a list instead of a mapping, a scalar instead of a list, a non-value element.
+    static_assert(
+            error_of(
+                    R"({"query_type":"update_where","where":{"conditions":[{"field":"age","op":">","values":[30]}]},"set":{"age":1},"expected":{"remaining":25,"matching":1,"changed":{"name":["a"],"salary":[1.5]}}})"
+            ) == kChangedMalformed
+    );
+    static_assert(
+            error_of(
+                    R"({"query_type":"update_where","where":{"conditions":[{"field":"age","op":">","values":[30]}]},"set":{"age":1},"expected":{"remaining":25,"matching":0,"changed":{}}})"
+            ) == kChangedMalformed
+    );
+    static_assert(
+            error_of(
+                    R"({"query_type":"update_where","where":{"conditions":[{"field":"age","op":">","values":[30]}]},"set":{"age":1},"expected":{"remaining":25,"matching":1,"changed":["a"]}})"
+            ) == kChangedMalformed
+    );
+    static_assert(
+            error_of(
+                    R"({"query_type":"update_where","where":{"conditions":[{"field":"age","op":">","values":[30]}]},"set":{"age":1},"expected":{"remaining":25,"matching":1,"changed":{"name":"a"}}})"
+            ) == kChangedMalformed
+    );
+    static_assert(
+            error_of(
+                    R"({"query_type":"update_where","where":{"conditions":[{"field":"age","op":">","values":[30]}]},"set":{"age":1},"expected":{"remaining":25,"matching":1,"changed":{"name":[["a"]]}}})"
+            ) == kChangedMalformed
+    );
+    // Read by update_where only: every other write, and a read.
+    static_assert(
+            error_of(
+                    R"({"query_type":"update_all","set":{"age":1},"expected":{"remaining":1,"matching":1,"changed":{"name":["a"]}}})"
+            ) == kChangedOnly
+    );
+    static_assert(
+            error_of(
+                    R"({"query_type":"erase_where","where":{"conditions":[{"field":"age","op":">","values":[30]}]},"expected":{"remaining":1,"changed":{"name":["a"]}}})"
+            ) == kChangedOnly
+    );
+    static_assert(
+            error_of(R"({"query_type":"select","expected":{"count":1,"changed":{"name":["a"]}}})") == kChangedOnly
+    );
+    // Counted past its cap, then rejected (#843).
+    static_assert(
+            !parse_test_case(
+                     R"({"query_type":"update_where","where":{"conditions":[{"field":"age","op":">","values":[30]}]},"set":{"age":1},"expected":{"remaining":25,"matching":11,"changed":{"name":["a","b","c","d","e","f","g","h","i","j","k"]}}})"
+            )
+                     .within_limits()
     );
 
     // --- on_conflict ---

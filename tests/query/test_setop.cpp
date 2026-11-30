@@ -25,85 +25,11 @@ template <typename ConnType> class SetOpTest : public StormTestFixture<Person, C
 
 TYPED_TEST_SUITE(SetOpTest, DatabaseTypes);
 
-// ============================================================================
-// Basic UNION
-// ============================================================================
-
-TYPED_TEST(SetOpTest, UnionBasic) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // Left: 4 people with age above 40, right: 2 people with age below 24
-    // No overlap, UNION yields 6
-    auto result = qs_left.where(fields::Person.age > 40).union_(qs_right.where(fields::Person.age < 24)).execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 6);
-}
-
-// ============================================================================
-// Basic EXCEPT
-// ============================================================================
-
-TYPED_TEST(SetOpTest, ExceptBasic) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // Active (16) EXCEPT (active AND age>35: Frank,Leo,Olivia,Sam,Victor = 5)
-    // Result = 11
-    auto result = qs_left.where(fields::Person.is_active == true)
-                          .except_(qs_right.where(fields::Person.is_active == true && fields::Person.age > 35))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 11);
-}
-
-// ============================================================================
-// Basic INTERSECT
-// ============================================================================
-
-TYPED_TEST(SetOpTest, IntersectBasic) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // Active(16) INTERSECT age>35(8) = active AND age>35: Frank,Leo,Olivia,Sam,Victor = 5
-    auto result = qs_left.where(fields::Person.is_active == true)
-                          .intersect_(qs_right.where(fields::Person.age > 35))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 5);
-}
-
-// ============================================================================
-// WHERE on both sides
-// ============================================================================
-
-TYPED_TEST(SetOpTest, UnionBothWithWhere) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // 6 Engineering + 5 Sales, no overlap, UNION yields 11
-    auto result = qs_left.where(fields::Person.department == "Engineering")
-                          .union_(qs_right.where(fields::Person.department == "Sales"))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 11);
-}
-
-// ============================================================================
-// WHERE on left only (right selects all via broad condition)
-// ============================================================================
-
-TYPED_TEST(SetOpTest, UnionLeftWhereOnly) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // Engineering(6) UNION all(via age>0, 25) = 25
-    auto result = qs_left.where(fields::Person.department == "Engineering")
-                          .union_(qs_right.where(fields::Person.age > 0))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 25);
-}
+// The chains whose expectation is a row count (one per operator, WHERE shape, LIMIT / OFFSET
+// without ORDER BY, empty results, a 4-way union) are YAML cases in tests/test_cases/setop.yaml
+// (#930). What stays here is what the corpus cannot express: full row order, to_sql(), a nested
+// operand tree, more than 4 operands, re-executing one builder, and the backend-specific
+// INTERSECT precedence.
 
 // ============================================================================
 // ORDER BY on combined result
@@ -173,114 +99,6 @@ TYPED_TEST(SetOpTest, UnionWithOrderByLimitOffset) {
 }
 
 // ============================================================================
-// LIMIT without ORDER BY
-// ============================================================================
-
-TYPED_TEST(SetOpTest, UnionWithLimitOnly) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    auto result = qs_left.where(fields::Person.department == "Engineering")
-                          .union_(qs_right.where(fields::Person.department == "Sales"))
-                          .limit(5)
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 5);
-}
-
-// ============================================================================
-// Empty result: INTERSECT with no common rows
-// ============================================================================
-
-TYPED_TEST(SetOpTest, IntersectNoCommon) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // Engineering INTERSECT Sales = empty
-    auto result = qs_left.where(fields::Person.department == "Engineering")
-                          .intersect_(qs_right.where(fields::Person.department == "Sales"))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 0);
-}
-
-// ============================================================================
-// Empty result: Both sides empty
-// ============================================================================
-
-TYPED_TEST(SetOpTest, UnionBothEmpty) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    auto result = qs_left.where(fields::Person.age > 100).union_(qs_right.where(fields::Person.age < 0)).execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 0);
-}
-
-// ============================================================================
-// EXCEPT: all match (empty result)
-// ============================================================================
-
-TYPED_TEST(SetOpTest, ExceptAllMatch) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // Engineering EXCEPT Engineering = empty
-    auto result = qs_left.where(fields::Person.department == "Engineering")
-                          .except_(qs_right.where(fields::Person.department == "Engineering"))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 0);
-}
-
-// ============================================================================
-// Self-union (same query)
-// ============================================================================
-
-TYPED_TEST(SetOpTest, SelfUnion) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // UNION deduplicates -> same as one side
-    auto result = qs_left.where(fields::Person.department == "Engineering")
-                          .union_(qs_right.where(fields::Person.department == "Engineering"))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 6);
-}
-
-// ============================================================================
-// Self UNION ALL -> doubles
-// ============================================================================
-
-TYPED_TEST(SetOpTest, SelfUnionAll) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    auto result = qs_left.where(fields::Person.department == "Engineering")
-                          .union_all(qs_right.where(fields::Person.department == "Engineering"))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 12);
-}
-
-// ============================================================================
-// Single-row result
-// ============================================================================
-
-TYPED_TEST(SetOpTest, UnionSingleRow) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    auto result = qs_left.where(fields::Person.name == "Alice")
-                          .union_(qs_right.where(fields::Person.name == "Alice"))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 1);
-    EXPECT_EQ(result->begin()->name, "Alice");
-}
-
-// ============================================================================
 // to_sql() with ORDER BY + LIMIT
 // ============================================================================
 
@@ -305,76 +123,6 @@ TYPED_TEST(SetOpTest, ToSqlWithModifiers) {
     expected += pg ? R"( WHERE "age" < '25' ORDER BY "name" ASC NULLS FIRST LIMIT 5)"
                    : R"( WHERE "age" < 25 ORDER BY "name" ASC LIMIT 5)";
     EXPECT_EQ(*sql, expected);
-}
-
-// ============================================================================
-// Missing operator: !=
-// ============================================================================
-
-TYPED_TEST(SetOpTest, UnionWithNotEquals) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // department != "Engineering" (19) UNION department == "Sales" (5)
-    // Sales is subset of non-Engineering -> UNION = 19
-    auto result = qs_left.where(fields::Person.department != "Engineering")
-                          .union_(qs_right.where(fields::Person.department == "Sales"))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 19);
-}
-
-// ============================================================================
-// Double type coverage (salary)
-// ============================================================================
-
-TYPED_TEST(SetOpTest, UnionWithDoubleWhere) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // salary >= 90000: Eve(92k),Leo(95k),Olivia(98k),Sam(90k),Victor(93k) = 5
-    // salary < 40000: Paul(32k),Yara(35k) = 2
-    // No overlap -> UNION = 7
-    auto result = qs_left.where(fields::Person.salary >= 90000.0)
-                          .union_(qs_right.where(fields::Person.salary < 40000.0))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 7);
-}
-
-TYPED_TEST(SetOpTest, ExceptWithDoubleWhere) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // salary >= 80000 (8): Jack,Leo,Frank,Olivia,Sam,Victor,Xander,Eve
-    // salary >= 90000 (5): Eve,Leo,Olivia,Sam,Victor
-    // EXCEPT = 3: Jack(85k),Frank(88k),Xander(82k)
-    auto result = qs_left.where(fields::Person.salary >= 80000.0)
-                          .except_(qs_right.where(fields::Person.salary >= 90000.0))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 3);
-}
-
-// ============================================================================
-// OR logical combination
-// ============================================================================
-
-TYPED_TEST(SetOpTest, UnionWithOrWhere) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // Left: age < 25 OR salary > 90000
-    //   age<25: Paul(22),Yara(22) = 2
-    //   salary>90000: Eve(92k),Leo(95k),Olivia(98k),Victor(93k) = 4
-    //   No overlap -> 6
-    // Right: department == "HR" -> Diana,Jack,Paul,Uma = 4
-    // UNION: 6+4 - Paul(overlap) = 9
-    auto result = qs_left.where(fields::Person.age < 25 || fields::Person.salary > 90000.0)
-                          .union_(qs_right.where(fields::Person.department == "HR"))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 9);
 }
 
 // ============================================================================
@@ -404,60 +152,6 @@ TYPED_TEST(SetOpTest, IntersectWithComplexNested) {
 }
 
 // ============================================================================
-// Special expressions: LIKE
-// ============================================================================
-
-TYPED_TEST(SetOpTest, UnionWithLike) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // name LIKE "A%" -> Alice = 1
-    // name LIKE "B%" -> Bob = 1
-    // UNION = 2
-    auto result = qs_left.where(fields::Person.name.like("A%"))
-                          .union_(qs_right.where(fields::Person.name.like("B%")))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 2);
-}
-
-// ============================================================================
-// Special expressions: BETWEEN
-// ============================================================================
-
-TYPED_TEST(SetOpTest, ExceptWithBetween) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // Left: age BETWEEN 30 AND 40 -> Bob,Charlie,Eve,Henry,Ivy,Jack,Nick,Quinn,Rachel,Sam,Uma,Xander = 12
-    // Right: age BETWEEN 35 AND 40 -> Charlie,Eve,Jack,Nick,Rachel,Sam,Xander = 7
-    // EXCEPT = 5: Bob(30),Henry(33),Ivy(30),Quinn(30),Uma(33)
-    auto result = qs_left.where(fields::Person.age.between(30, 40))
-                          .except_(qs_right.where(fields::Person.age.between(35, 40)))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 5);
-}
-
-// ============================================================================
-// Special expressions: IN
-// ============================================================================
-
-TYPED_TEST(SetOpTest, IntersectWithIn) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // Left: age IN (25, 30, 35) -> Alice,Bob,Charlie,Grace,Ivy,Karen,Nick,Quinn = 8
-    // Right: department == "Engineering" -> Alice,Eve,Ivy,Leo,Quinn,Victor = 6
-    // INTERSECT = Alice,Ivy,Quinn = 3
-    auto result = qs_left.where(fields::Person.age.in(25, 30, 35))
-                          .intersect_(qs_right.where(fields::Person.department == "Engineering"))
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 3);
-}
-
-// ============================================================================
 // ORDER BY DESC
 // ============================================================================
 
@@ -477,23 +171,6 @@ TYPED_TEST(SetOpTest, UnionWithOrderByDesc) {
         ages.push_back(p.age);
     }
     EXPECT_TRUE(std::ranges::is_sorted(ages, std::greater<>{}));
-}
-
-// ============================================================================
-// OFFSET without ORDER BY
-// ============================================================================
-
-TYPED_TEST(SetOpTest, UnionWithOffsetOnly) {
-    QuerySet<Person, TypeParam> qs_left;
-    QuerySet<Person, TypeParam> qs_right;
-
-    // Engineering(6) UNION Sales(5) = 11, skip first 5 -> 6
-    auto result = qs_left.where(fields::Person.department == "Engineering")
-                          .union_(qs_right.where(fields::Person.department == "Sales"))
-                          .offset(5)
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 6);
 }
 
 // ============================================================================
@@ -537,27 +214,6 @@ TYPED_TEST(SetOpTest, RepeatedExecution) {
     auto result2 = builder.execute();
     ASSERT_TRUE(result2.has_value()) << result2.error().message();
     EXPECT_EQ(result2->size(), 11);
-}
-
-// ============================================================================
-// 4-way chaining: UNION x3
-// ============================================================================
-
-TYPED_TEST(SetOpTest, FourWayUnion) {
-    QuerySet<Person, TypeParam> qs1;
-    QuerySet<Person, TypeParam> qs2;
-    QuerySet<Person, TypeParam> qs3;
-    QuerySet<Person, TypeParam> qs4;
-
-    // 6 Engineering + 5 Sales + 4 HR + 5 Marketing, no overlap, UNION yields 20
-    auto builder = qs1.where(fields::Person.department == "Engineering")
-                           .union_(qs2.where(fields::Person.department == "Sales"));
-    auto result = std::move(builder)
-                          .union_(qs3.where(fields::Person.department == "HR").capture_operand())
-                          .union_(qs4.where(fields::Person.department == "Marketing").capture_operand())
-                          .execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-    EXPECT_EQ(result->size(), 20);
 }
 
 // ============================================================================

@@ -593,3 +593,255 @@
   expected_sql: 'SELECT "id", "name", "value" FROM "simplerecord" INTERSECT SELECT "id", "name", "value" FROM "simplerecord" WHERE "value" > ? UNION SELECT "id", "name", "value" FROM "simplerecord" WHERE "name" = ?'
   expected:
     count: 0
+# Moved from tests/query/test_setop.cpp (#930): the chains whose expectation is a row count (plus,
+# for a single row, that row). Dataset `main`: Engineering 6 (5 active), Sales 5, HR 4, Marketing 5;
+# 16 active. The cases that check full row order, run the same chain twice, need 5 operands, a
+# nested operand tree or to_sql() stay in C++.
+- name: setop_union_age_gt40_age_lt24
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: age, op: '>', values: [40]}]}
+    - op: union
+      where: {conditions: [{field: age, op: <, values: [24]}]}
+  expected:
+    count: 6
+- name: setop_except_active_minus_active_over35
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: is_active, op: ==, values: [true]}]}
+    - op: except
+      where:
+        conditions:
+        - {field: is_active, op: ==, values: [true]}
+        - {field: age, op: '>', values: [35]}
+  expected:
+    count: 11
+- name: setop_intersect_active_age_gt35
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: is_active, op: ==, values: [true]}]}
+    - op: intersect
+      where: {conditions: [{field: age, op: '>', values: [35]}]}
+  expected:
+    count: 5
+- name: setop_union_engineering_sales
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
+    - op: union
+      where: {conditions: [{field: department, op: ==, values: [Sales]}]}
+  expected:
+    count: 11
+- name: setop_union_engineering_with_every_row
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
+    - op: union
+      where: {conditions: [{field: age, op: '>', values: [0]}]}
+  expected:
+    count: 25
+- name: setop_union_limit_without_order
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
+    - op: union
+      where: {conditions: [{field: department, op: ==, values: [Sales]}]}
+  limit:
+    value: 5
+  expected:
+    count: 5
+- name: setop_union_offset_without_limit_or_order
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
+    - op: union
+      where: {conditions: [{field: department, op: ==, values: [Sales]}]}
+  limit:
+    offset: 5
+  expected:
+    count: 6
+- name: setop_intersect_engineering_sales_is_empty
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
+    - op: intersect
+      where: {conditions: [{field: department, op: ==, values: [Sales]}]}
+  expected:
+    count: 0
+- name: setop_union_both_operands_empty
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: age, op: '>', values: [100]}]}
+    - op: union
+      where: {conditions: [{field: age, op: <, values: [0]}]}
+  expected:
+    count: 0
+- name: setop_except_itself_is_empty
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
+    - op: except
+      where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
+  expected:
+    count: 0
+- name: setop_union_itself_deduplicates
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
+    - op: union
+      where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
+  expected:
+    count: 6
+- name: setop_union_all_itself_doubles
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
+    - op: union_all
+      where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
+  expected:
+    count: 12
+- name: setop_union_single_row
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: name, op: ==, values: [Alice]}]}
+    - op: union
+      where: {conditions: [{field: name, op: ==, values: [Alice]}]}
+  expected:
+    count: 1
+    first:
+      name: Alice
+- name: setop_union_not_equal_with_subset
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: department, op: '!=', values: [Engineering]}]}
+    - op: union
+      where: {conditions: [{field: department, op: ==, values: [Sales]}]}
+  expected:
+    count: 19
+- name: setop_union_double_ranges
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: salary, op: '>=', values: [90000.0]}]}
+    - op: union
+      where: {conditions: [{field: salary, op: <, values: [40000.0]}]}
+  expected:
+    count: 7
+- name: setop_except_double_ranges
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: salary, op: '>=', values: [80000.0]}]}
+    - op: except
+      where: {conditions: [{field: salary, op: '>=', values: [90000.0]}]}
+  expected:
+    count: 3
+- name: setop_union_or_operand
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where:
+        conditions:
+        - {field: age, op: <, values: [25]}
+        - {field: salary, op: '>', values: [90000.0]}
+        combine: or
+    - op: union
+      where: {conditions: [{field: department, op: ==, values: [HR]}]}
+  expected:
+    count: 9
+- name: setop_union_like_operands
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: name, op: LIKE, values: ['A%']}]}
+    - op: union
+      where: {conditions: [{field: name, op: LIKE, values: ['B%']}]}
+  expected:
+    count: 2
+- name: setop_except_between_operands
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: age, op: BETWEEN, values: [30, 40]}]}
+    - op: except
+      where: {conditions: [{field: age, op: BETWEEN, values: [35, 40]}]}
+  expected:
+    count: 5
+- name: setop_intersect_in_with_engineering
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: age, op: IN, values: [25, 30, 35]}]}
+    - op: intersect
+      where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
+  expected:
+    count: 3
+- name: setop_chain4_union_four_departments
+  model: person
+  query_type: setop
+  dataset: main
+  setop:
+    operands:
+    - where: {conditions: [{field: department, op: ==, values: [Engineering]}]}
+    - op: union
+      where: {conditions: [{field: department, op: ==, values: [Sales]}]}
+    - op: union
+      where: {conditions: [{field: department, op: ==, values: [HR]}]}
+    - op: union
+      where: {conditions: [{field: department, op: ==, values: [Marketing]}]}
+  expected:
+    count: 20

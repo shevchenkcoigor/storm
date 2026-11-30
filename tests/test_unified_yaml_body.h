@@ -206,10 +206,10 @@ class UnifiedYamlBody : public UnifiedYamlFixture<Tag, ConnType> {
     // #867: a key a runner does not read would pass without checking anything, so each is tied to its
     // query_type. `expected.rows` belongs to values; values checks rows, not `first`; and the plain
     // select family (select / first / one / rows) runs no projection, aggregate, group or set-op.
-    static_assert(Tc.expected.rows.row_count == 0 || Tc.query_type == "values",
-                  "expected.rows is read by query_type values only");
-    static_assert(Tc.query_type != "values" || Tc.expected.first.count == 0,
-                  "a values case checks expected.rows, not expected.first");
+    static_assert(Tc.expected.rows.row_count == 0 || Tc.query_type == "values" || Tc.query_type == "distinct",
+                  "expected.rows is read by query_type values / distinct only");
+    static_assert((Tc.query_type != "values" && Tc.query_type != "distinct") || Tc.expected.first.count == 0,
+                  "a values / distinct case checks expected.rows, not expected.first");
     static_assert(Tc.query_type != "values" || Tc.bench.values.enabled,
                   "query_type values needs a values: {fields: [...]} spec");
     static_assert(KnownYamlModel<Tc>, "model: names no YAML_MODELS entry (test_yaml_models.h)");
