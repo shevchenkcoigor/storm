@@ -10,7 +10,6 @@
   dataset: main
   limit:
     value: 3
-    offset: 0
   expected:
     count: 3
 - name: select_with_limit_offset
@@ -313,7 +312,6 @@
     direction: ASC
   limit:
     value: 3
-    offset: 0
   values:
     fields:
     - name
@@ -334,7 +332,6 @@
     direction: ASC
   limit:
     value: 4
-    offset: 0
   values:
     fields:
     - age
@@ -354,7 +351,6 @@
     direction: DESC
   limit:
     value: 2
-    offset: 0
   values:
     fields:
     - salary
@@ -372,7 +368,6 @@
     direction: ASC
   limit:
     value: 2
-    offset: 0
   values:
     fields:
     - name
@@ -475,7 +470,6 @@
   - field: name
     direction: ASC
   limit:
-    value: 0
     offset: 1
   values:
     fields:
@@ -497,7 +491,6 @@
     direction: ASC
   limit:
     value: 2
-    offset: 0
   join:
     type: inner
     related: Person
@@ -544,7 +537,6 @@
     direction: ASC
   limit:
     value: 3
-    offset: 0
   expected:
     count: 3
     first:
@@ -608,7 +600,6 @@
   - field: salary
     direction: ASC
   limit:
-    value: 0
     offset: 1
   expected:
     count: 1

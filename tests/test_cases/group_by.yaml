@@ -113,7 +113,6 @@
     - years_experience
   limit:
     value: 2
-    offset: 0
   expected:
     count: 2
     groups_count: 2
@@ -156,7 +155,6 @@
     fields:
     - years_experience
   limit:
-    value: 0
     offset: 1
   expected:
     count: 2
@@ -202,7 +200,6 @@
     - years_experience
   limit:
     value: 3
-    offset: 0
   aggregate:
     field: salary
   expected:
@@ -309,7 +306,6 @@
     - years_experience
   limit:
     value: 2
-    offset: 0
   expected:
     count: 2
     groups_count: 2
@@ -366,7 +362,6 @@
     - value
   limit:
     value: 3
-    offset: 0
   join:
     type: inner
     related: Person
@@ -394,7 +389,6 @@
     - value
   limit:
     value: 3
-    offset: 0
   join:
     type: inner
     related: Person
@@ -469,7 +463,6 @@
     - value
   limit:
     value: 3
-    offset: 0
   join:
     type: inner
     related: Person
@@ -525,7 +518,6 @@
     - years_experience
   limit:
     value: 3
-    offset: 0
   expected:
     count: 3
     groups_count: 3
@@ -549,7 +541,6 @@
     - years_experience
   limit:
     value: 3
-    offset: 0
   aggregate:
     field: salary
   expected:
@@ -574,7 +565,6 @@
     fields:
     - years_experience
   limit:
-    value: 0
     offset: 2
   expected:
     count: 1
@@ -601,7 +591,6 @@
     - years_experience
   limit:
     value: 2
-    offset: 0
   expected:
     count: 2
     groups_count: 2
@@ -703,7 +692,6 @@
         values: [25]
   limit:
     value: 2
-    offset: 0
   expected:
     count: 2
     groups_count: 2

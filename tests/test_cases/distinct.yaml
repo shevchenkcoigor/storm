@@ -19,7 +19,6 @@
     - department
   limit:
     value: 2
-    offset: 0
   expected:
     count: 2
 - name: distinct_dept_order_limit2_offset1
@@ -50,7 +49,6 @@
     - age
   limit:
     value: 5
-    offset: 0
   expected:
     count: 5
 # (department, age) alone has 24 groups -- Ivy and Quinn are both Engineering/30 --
@@ -134,7 +132,6 @@
     - age
   limit:
     value: 10
-    offset: 0
   expected:
     count: 10
 - name: distinct_name_where_age_gt30_limit
@@ -152,7 +149,6 @@
     - name
   limit:
     value: 3
-    offset: 0
   expected:
     count: 3
 - name: distinct_empty_name
@@ -211,7 +207,6 @@
     - name
   limit:
     value: 10
-    offset: 0
   expected:
     count: 10
 - name: distinct_where_no_match

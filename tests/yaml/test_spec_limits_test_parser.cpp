@@ -240,6 +240,10 @@ namespace {
         storm::test::spec_limits::expect_setop_chain_is_parsed<parse_case>();
     }
 
+    TEST(SpecLimitsTestParser, LimitKeysAreReadByPresence) {
+        storm::test::spec_limits::expect_limit_keys_are_read_by_presence<parse_case>();
+    }
+
     TEST(SpecLimitsTestParser, EverySharedKeyIsRead) {
         storm::test::spec_limits::expect_every_shared_key_is_read<parse_case>();
     }

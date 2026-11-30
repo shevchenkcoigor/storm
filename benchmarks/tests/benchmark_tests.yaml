@@ -369,14 +369,13 @@ tests:
 
   - name: select_limit_offset_page1
     category: SELECT_LIMIT_OFFSET
-    description: "Pagination: LIMIT 100 OFFSET 0 (page 1)"
+    description: "Pagination: LIMIT 100, no OFFSET (page 1)"
     model: Person
     operation: select_limit_offset
     iterations: 2000
     init_dataset_size: 10000
     limit:
         value: 100
-        offset: 0
 
   - name: select_limit_offset_deep
     category: SELECT_LIMIT_OFFSET
@@ -419,7 +418,7 @@ tests:
 
   - name: select_join_limit_offset_page1
     category: SELECT_JOIN_LIMIT_OFFSET
-    description: "JOIN pagination: LIMIT 100 OFFSET 0"
+    description: "JOIN pagination: LIMIT 100, no OFFSET (page 1)"
     model: FKMessage
     operation: select_join_limit_offset
     iterations: 2000
@@ -430,7 +429,6 @@ tests:
         fk: sender
     limit:
         value: 100
-        offset: 0
 
   # ============================================================================
   # ORDER BY Operations (fixed size)

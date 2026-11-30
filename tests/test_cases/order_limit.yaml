@@ -87,7 +87,6 @@
   init_dataset_size: 20
   limit:
     value: 5
-    offset: 0
   expected:
     count: 5
 - name: offset_10_from_20
@@ -95,7 +94,6 @@
   query_type: select
   init_dataset_size: 20
   limit:
-    value: 0
     offset: 10
   expected:
     count: 10
@@ -114,7 +112,6 @@
   init_dataset_size: 20
   limit:
     value: 100
-    offset: 0
   expected:
     count: 20
 - name: offset_exceeds_dataset
@@ -122,7 +119,6 @@
   query_type: select
   init_dataset_size: 20
   limit:
-    value: 0
     offset: 100
   expected:
     count: 0
@@ -132,7 +128,6 @@
   init_dataset_size: 20
   limit:
     value: 1
-    offset: 0
   expected:
     count: 1
 - name: limit_zero
@@ -141,9 +136,8 @@
   init_dataset_size: 20
   limit:
     value: 0
-    offset: 0
   expected:
-    count: 20
+    count: 0
 - name: limit_offset_partial_page
   model: person
   query_type: select
@@ -183,7 +177,6 @@
       - 25
   limit:
     value: 3
-    offset: 0
   expected:
     count: 3
 - name: limit_offset_where_age_gt25

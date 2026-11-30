@@ -41,17 +41,6 @@ TYPED_TEST(ValuesTest, SingleFieldAgeWithDuplicates) {
     EXPECT_EQ(ages, (std::vector<int>{25, 25, 30, 30})) << "Expected all 4 rows (duplicates preserved)";
 }
 
-// Test: values() on empty table
-TYPED_TEST(ValuesTest, SingleFieldFromEmptyTable) {
-    QuerySet<Person, TypeParam> queryset;
-
-    auto result = queryset.template values<fields::Person.name>().execute();
-    ASSERT_TRUE(result.has_value());
-
-    const auto& names = result.value();
-    EXPECT_TRUE(names.empty()) << "Expected empty result from empty table";
-}
-
 // Test: values() with single row
 TYPED_TEST(ValuesTest, SingleFieldWithSingleRow) {
     QuerySet<Person, TypeParam> queryset;

@@ -183,6 +183,12 @@ same-operator nodes merged; `IN` lists sorted, `BETWEEN` bounds not) all hash al
 `python3 scripts/ci/check_yaml_duplicates.py`. A deliberate repeat (same query, different intent) carries
 `allow_duplicate: <reason>` and is left out of the comparison; an empty reason is an error.
 
+**`limit: {value, offset}` is read by presence, not by value (#930).** A key that is written is applied:
+`value: 0` is `LIMIT 0` (no rows) and `offset: 0` is `OFFSET 0`; leave a key out for no LIMIT / no OFFSET
+(`limit: {offset: 10}` is an offset alone). A `limit:` with neither key, any other key in it, or a negative
+count makes `BenchmarkTest::within_limits()` false, so the case does not compile. The same rule holds in
+`benchmarks/tests/benchmark_tests.yaml`: both corpora go through the one parser and `QueryBuilder::apply_limit`.
+
 A case may also carry an optional `expected_sql:` — the exact `sql()` text, compared **before** the
 statement executes. A case without it stays result-only. It is read by `AggregateRunner` (all 56 scalar-aggregate
 cases), by `SelectRunner` on `query_type: select` (#844), by `ValuesRunner` on `values` (#867) and by
