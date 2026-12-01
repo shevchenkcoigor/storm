@@ -113,7 +113,7 @@ export namespace storm::orm::statements {
 
         // Compile-time UPDATE SQL grammar (#434): every "how the SQL is spelled" helper —
         // build_field_assignments, build_conditional_set_clause, the SQL string, the
-        // is_settable_member/index_of_member/is_unlisted_auto_update reflection predicates —
+        // is_settable_member/is_unlisted_auto_update reflection predicates —
         // lives in UpdateGrammar<T>. Split out to keep this class cohesive (cpp:S1448).
         using Grammar = UpdateGrammar<T>;
 
@@ -395,7 +395,7 @@ export namespace storm::orm::statements {
             //     auto_update member is stamped now() (matches single-row UPDATE), and a
             //     listed auto_create member binds the proto's stored value.
             std::expected<void, Error> result{};
-            ((result = Base::template bind_field_at_index<ConnType, Grammar::index_of_member(Members), false, true>(
+            ((result = Base::template bind_field_at_index<ConnType, Grammar::Names::index_of(Members), false, true>(
                       stmt, proto, param_index, now
               ),
               result.has_value()) &&

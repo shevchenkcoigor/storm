@@ -147,7 +147,11 @@ construct each value against, and `WHERE`'s row-value syntax `(a, b) = (?,
 well-defined for `==`/`!=`, not for `>`, `LIKE`, `BETWEEN`, etc. — so `WHERE`
 stays rejected uniformly rather than accepting equality alone. Order, count,
 or filter by the target's parts explicitly instead. `join<>` on such an FK is
-fully supported ([#504]).
+fully supported ([#504]), and so is naming it as a **SET target**:
+`update<fields::Shipment.line>(proto)`, `update_all<>`, and the upsert
+`on_conflict<…>().update<fields::Shipment.line>()`. A SET list does have a
+correct multi-column form, one assignment per part
+(`"line_order_id"=?, "line_product_id"=?`) ([#899]).
 
 `WHERE`'s rejection uses the same `= delete("...")` pattern as the relation
 case above ([#613]), so a bare comparison names the reason instead of a bare
@@ -173,6 +177,7 @@ FK member the way `ORDER BY`/`COUNT(DISTINCT)`/`WHERE` do — tracked as
 [#504]: https://github.com/spiritEcosse/storm/issues/504
 [#570]: https://github.com/spiritEcosse/storm/issues/570
 [#575]: https://github.com/spiritEcosse/storm/issues/575
+[#899]: https://github.com/spiritEcosse/storm/issues/899
 [#610]: https://github.com/spiritEcosse/storm/issues/610
 [#611]: https://github.com/spiritEcosse/storm/issues/611
 [#613]: https://github.com/spiritEcosse/storm/issues/613

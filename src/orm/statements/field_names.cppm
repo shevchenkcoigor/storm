@@ -68,6 +68,52 @@ export namespace storm::orm::statements {
             }
         }
 
+        // Position of `member` within Base::all_members_ — the Index the per-member
+        // writers here take. A SET list arrives as a member pack, and naming an FK's
+        // inner type needs a constant Index, so each element is converted here.
+        static consteval auto index_of(std::meta::info member) -> std::size_t {
+            for (std::size_t i = 0; i < Base::all_members_.size(); ++i) {
+                if (Base::all_members_[i] == member) {
+                    return i;
+                }
+            }
+            std::unreachable(); // guarded by the caller's is_settable_member()
+        }
+
+        // The UPDATE and upsert SET-list writer (#899). Appends one assignment per SQL
+        // column the member at Index occupies, ", "-joined: "<col><rhs>", or
+        // "<col><rhs><col>" when EchoColumn (the upsert's "<col>=excluded.<col>").
+        // A composite-FK member spans one "<member>_<part>" column per target PK part
+        // (#504) and bind_fk_field_at_index binds N values for it, so it writes N
+        // assignments in key declaration order, the order bind_fk_parts binds. Any other
+        // member, a single-column FK included, writes the single append_column_name
+        // spelling, so non-composite SET text is byte-identical. Unlike ORDER BY /
+        // COUNT(DISTINCT) / WHERE (SingleColumnSelector, #570), a SET list has a correct
+        // multi-column form, so a composite FK is a legal explicit SET target.
+        template <std::size_t Index, bool EchoColumn, typename Buf>
+        static consteval void append_assignments_of(Buf& buf, std::string_view rhs) {
+            constexpr auto member = Base::all_members_[Index];
+            auto           assign = [&](auto write_name) {
+                write_name();
+                buf.append(rhs);
+                if constexpr (EchoColumn) {
+                    write_name();
+                }
+            };
+            if constexpr (storm::meta::is_fk_field(member)) {
+                using FKType           = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
+                constexpr auto targets = Base::template find_fk_primary_key_members<FKType>();
+                for (std::size_t part = 0; part < targets.size(); ++part) {
+                    if (part > 0) {
+                        buf.append(", ");
+                    }
+                    assign([&] { storm::meta::append_fk_column_name_for_part(buf, member, targets, part); });
+                }
+            } else {
+                assign([&] { storm::meta::append_column_name(buf, member); });
+            }
+        }
+
         // Is all_members_[Index] the (single-column) PK skipped by INSERT? Mirrors
         // the pre-#504 SkipPrimaryKey test. INSERT omits the key column exactly when
         // the DATABASE generates it, which is what Base::pk_is_db_generated_() answers
