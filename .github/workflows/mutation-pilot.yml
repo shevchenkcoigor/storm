@@ -1,0 +1,79 @@
+# Mutation pilot (#936). TEMPORARY: lives on the pilot branch only, never merged.
+name: mutation pilot
+
+on:
+  push:
+    branches: [feature/936-mutation-pilot]
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: mutation-pilot
+  cancel-in-progress: true
+
+jobs:
+  mutate:
+    name: "shard ${{ matrix.shard }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    container:
+      # Same digest as the `test` job of ci.yml.
+      image: ghcr.io/spiritecosse/storm-ci@sha256:ae4f62771d7611c663ccb8e0061af9acc8a8a3fe604eabde4285d11a77d37a61
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: storm_db
+          POSTGRES_USER: storm_db
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd "pg_isready -U storm_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Link clang-p2996 next to source dir
+        run: ln -sfn /opt/clang-p2996 "$(dirname "$GITHUB_WORKSPACE")/clang-p2996"
+
+      - name: Create libc++ modules symlink for import std;
+        run: |
+          clang_root="$(dirname "$GITHUB_WORKSPACE")/clang-p2996"
+          share_dir="$clang_root/build/share/libc++"
+          target="$clang_root/build/modules/c++/v1"
+          if [ -d "$target" ] && [ ! -e "$share_dir/v1" ]; then
+            mkdir -p "$share_dir"
+            ln -sfn "$target" "$share_dir/v1"
+          fi
+
+      - name: Restore CPM packages
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/CPM
+          key: cpm-ninja-debug-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
+          restore-keys: |
+            cpm-ninja-debug-
+            cpm-
+
+      - name: Configure
+        run: cmake --preset ninja-debug
+
+      - name: Mutate
+        env:
+          STORM_PG_CONNSTR: "host=postgres port=5432 dbname=storm_db user=storm_db"
+        run: python3 .github/mutation-pilot/mutate.py --shard ${{ matrix.shard }}/6
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-shard-${{ matrix.shard }}
+          path: mutation-out/
