@@ -14,7 +14,7 @@ import std;
 import storm_std_meta;
 
 import storm_orm_statements_base;
-import storm_orm_statements_field_names; // pk_where_clause_size / append_pk_where_clause (#501)
+import storm_orm_statements_field_names; // FieldNameGrammar SET writer, append_pk_where_clause (#501)
 import storm_orm_utilities;
 
 export namespace storm::orm::statements {
@@ -22,7 +22,8 @@ export namespace storm::orm::statements {
     using storm::orm::utilities::ConstexprString;
 
     template <typename T> struct UpdateGrammar {
-        using Base = BaseStatement<T>;
+        using Base  = BaseStatement<T>;
+        using Names = FieldNameGrammar<Base>;
 
         // Write the whole-row SET list ("a=?, b=?") into any buffer with the ConstexprString
         // append interface. Used twice — against LengthCounter to size the clause exactly,
@@ -37,19 +38,28 @@ export namespace storm::orm::statements {
         // composite model the old `member != primary_key_` test left the other parts
         // in the SET list, so the statement would rewrite part of the key it matches
         // on. Identical to the old test for a single-PK model.
-        template <typename Buf> static consteval void write_field_assignments(Buf& buf) {
+        //
+        // Per-member text comes from Names::append_assignments_of (composite FK, #899);
+        // an index fold because that writer needs a constant Index.
+        template <typename Buf, std::size_t... Is>
+        static consteval void write_field_assignments_impl(Buf& buf, std::index_sequence<Is...> /*unused*/) {
             bool first = true;
-            for (const auto& member : Base::all_members_) {
-                if (!Base::is_pk_member(member)) {
-                    if (!first) {
-                        buf.append(", ");
-                    }
-                    // "<col>[_id]=?" — column-name writer (#422) emits the FK "_id" suffix.
-                    meta::append_column_name(buf, member);
-                    buf.append("=?");
-                    first = false;
-                }
-            }
+            (
+                    [&] {
+                        if (!Base::is_pk_member(Base::all_members_[Is])) {
+                            if (!first) {
+                                buf.append(", ");
+                            }
+                            Names::template append_assignments_of<Is, false>(buf, "=?");
+                            first = false;
+                        }
+                    }(),
+                    ...
+            );
+        }
+
+        template <typename Buf> static consteval void write_field_assignments(Buf& buf) {
+            write_field_assignments_impl(buf, std::make_index_sequence<Base::field_count_>{});
         }
 
         static consteval auto field_assignments_size() -> std::size_t {
@@ -70,16 +80,6 @@ export namespace storm::orm::statements {
 
         // --- Conditional bulk UPDATE (#403): SET-clause built from explicit member NTTPs ---
 
-        // Index of a member info within Base::all_members_ (compile-time).
-        static consteval auto index_of_member(std::meta::info member) -> std::size_t {
-            for (std::size_t i = 0; i < Base::all_members_.size(); ++i) {
-                if (Base::all_members_[i] == member) {
-                    return i;
-                }
-            }
-            std::unreachable(); // guarded by is_settable_member() at the call site
-        }
-
         // Each SET target must be a non-static data member of T, not ANY part of the
         // primary key, and not a relation container (#486) — m2m / reverse_fk members are
         // not persisted columns, so setting them would emit a non-existent column.
@@ -93,9 +93,10 @@ export namespace storm::orm::statements {
                    !meta::is_relation_field(Member);
         }
 
-        // Append "<name>=?" (or "<name>_id=?" for FK fields) for one member.
+        // Append "<name>=?" for one auto_update tail member — a time_point, never an FK
+        // (ValidTimestampField), so the single-column spelling suffices.
         template <typename Buf> static consteval auto append_one_assignment(Buf& buf, std::meta::info member) -> void {
-            meta::append_column_name(buf, member); // #422 — emits the FK "_id" suffix
+            meta::append_column_name(buf, member); // #422 canonical column-name writer
             buf.append("=?");
         }
 
@@ -133,7 +134,7 @@ export namespace storm::orm::statements {
                         if (!first) {
                             result.append(", ");
                         }
-                        append_one_assignment(result, Members);
+                        Names::template append_assignments_of<Names::index_of(Members), false>(result, "=?");
                         first = false;
                     }(),
                     ...
@@ -144,10 +145,6 @@ export namespace storm::orm::statements {
                     if (!first) {
                         result.append(", ");
                     }
-                    // Same writer as the explicit-pack branch above (#542). The
-                    // divergence is unreachable — ValidTimestampField bars an FK from
-                    // carrying a timestamp — but sharing the writer (#422) makes that
-                    // structural rather than coincidental.
                     append_one_assignment(result, member);
                     first = false;
                 }

@@ -447,6 +447,31 @@ still assumed the single-column spelling; each was reproduced with a failing tes
   an escape only inside `E'...'`; with `standard_conforming_strings=on` (the default) `'C:\'` is a
   complete string. Storm's own generated SQL binds its values, so only raw caller SQL could observe it.
 
-Known, not fixed here: whole-row `UPDATE ... SET` still names a non-key composite-FK member
-`<fk>_id` (`update_grammar.cppm`), and a set-op over a plain-FK-joined operand reads its leading
-columns from the wrong positions (`setop.cppm`).
+Known, not fixed here: a set-op over a plain-FK-joined operand reads its leading columns from the
+wrong positions (`setop.cppm`). (The whole-row `UPDATE ... SET` `<fk>_id` gap once listed here
+was #899, below.)
+
+## #899 — composite-FK members in UPDATE and upsert SET lists
+
+The SET writers (`UpdateGrammar::write_field_assignments` / `write_conditional_set_clause`,
+`UpsertGrammar::write_excluded_set_clause`) spelled every member with `append_column_name`, so a
+composite-FK member wrote one `"<fk>_id"=?` while `bind_fk_field_at_index` bound N values for it:
+every whole-row `update()`, every `update<>()`/`update_all<>()` naming the FK, and every upsert
+`.update<>()` naming it failed with "no such column" on both backends. All three now go through
+`FieldNameGrammar::append_assignments_of<Index, EchoColumn>`, which writes one assignment per target
+PK part in key declaration order (the order `bind_fk_parts` binds) via
+`append_fk_column_name_for_part`:
+
+```sql
+UPDATE "shipment" SET "line_order_id"=?, "line_product_id"=?, "carrier"=? WHERE "id" = ?
+... DO UPDATE SET "line_order_id"=excluded."line_order_id", "line_product_id"=excluded."line_product_id"
+```
+
+The explicit-selector forms (`update<fields::Shipment.line>()`, upsert
+`.update<fields::Shipment.line>()`) are **supported, not rejected**. `SingleColumnSelector` (#570)
+guards clauses that have no correct multi-column form (ORDER BY's suffix binds to one name,
+`COUNT(DISTINCT a, b)`, `WHERE`'s operators). A SET list has one, N assignments, and the
+explicit-pack bind (`bind_field_at_index` → `bind_fk_field_at_index`) already bound all N parts.
+Single-column members, a single-column FK included, emit byte-identical text: the per-part writer
+collapses to `append_column_name` at N == 1. The auto_update tail keeps the single-column writer,
+because `ValidTimestampField` bars an FK from it.

@@ -15,6 +15,7 @@ import storm_std_meta;
 
 import storm_orm_statements_base;
 import storm_orm_statements_insert_grammar;
+import storm_orm_statements_field_names; // FieldNameGrammar SET writer
 import storm_orm_utilities;
 import storm_orm_indexes;
 import storm_orm_field_attr;
@@ -24,7 +25,8 @@ export namespace storm::orm::statements {
     using storm::orm::utilities::ConstexprString;
 
     template <typename T> struct UpsertGrammar {
-        using Base = BaseStatement<T>;
+        using Base  = BaseStatement<T>;
+        using Names = FieldNameGrammar<Base>;
 
         // Append ", " before every element after the first.
         template <typename Buf> static consteval auto append_separator(Buf& buf, bool& first) -> void {
@@ -77,27 +79,24 @@ export namespace storm::orm::statements {
         // "col=excluded.col, ..." for the explicit SetCols pack, then any
         // auto_update field of T not already listed, appended as "col=?" (bound
         // now() at execution). The column ORDER of the auto_update tail is the
-        // canonical bind order used by the execute path.
+        // canonical bind order used by the execute path. A composite-FK SetCol expands
+        // per key part (Names::append_assignments_of, #899).
         template <std::meta::info... SetCols, typename Buf>
         static consteval void write_excluded_set_clause(Buf& result) {
             bool first = true;
             (
                     [&] {
                         append_separator(result, first);
-                        meta::append_column_name(result, SetCols);
-                        result.append("=excluded.");
-                        meta::append_column_name(result, SetCols);
+                        Names::template append_assignments_of<Names::index_of(SetCols), true>(result, "=excluded.");
                     }(),
                     ...
             );
             for (const auto& member : Base::all_members_) {
                 if (is_unlisted_auto_update<SetCols...>(member)) {
                     append_separator(result, first);
-                    // Canonical column-name writer (#422), the same spelling the
-                    // explicit-pack branch above emits (no shared helper: that branch
-                    // writes "col=excluded.col"). The divergence is unreachable —
-                    // ValidTimestampField bars an FK from carrying a timestamp — but
-                    // this keeps the agreement structural (#542).
+                    // Canonical column-name writer (#422, #542). An FK never lands
+                    // here — ValidTimestampField bars an FK from carrying a timestamp —
+                    // so the single-column spelling is the whole story.
                     meta::append_column_name(result, member);
                     result.append("=?");
                 }
