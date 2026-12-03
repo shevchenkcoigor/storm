@@ -52,3 +52,4 @@ crashes/
 
 # Superpowers skill scratch specs/plans/results — superseded by GitHub issues (local-only)
 docs/superpowers/
+.vscode/
