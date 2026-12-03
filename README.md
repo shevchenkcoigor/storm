@@ -1,7 +1,7 @@
 # Storm
 
-[![CI (nightly, develop)](https://github.com/spiritEcosse/storm/actions/workflows/ci.yml/badge.svg?branch=develop&event=schedule)](https://github.com/spiritEcosse/storm/actions/workflows/ci.yml?query=event%3Aschedule+branch%3Adevelop)
-[![Bench ratio](https://github.com/spiritEcosse/storm/actions/workflows/bench-ratio.yml/badge.svg?branch=develop&event=schedule)](https://github.com/spiritEcosse/storm/actions/workflows/bench-ratio.yml)
+[![CI (nightly, develop)](https://github.com/shevchenkcoigor/storm/actions/workflows/ci.yml/badge.svg?branch=develop&event=schedule)](https://github.com/shevchenkcoigor/storm/actions/workflows/ci.yml?query=event%3Aschedule+branch%3Adevelop)
+[![Bench ratio](https://github.com/shevchenkcoigor/storm/actions/workflows/bench-ratio.yml/badge.svg?branch=develop&event=schedule)](https://github.com/shevchenkcoigor/storm/actions/workflows/bench-ratio.yml)
 [![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=shevchenkcoigor_storm&metric=alert_status&branch=develop)](https://sonarcloud.io/summary/new_code?id=shevchenkcoigor_storm&branch=develop)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL%20v3-blue.svg)](LICENSE)
 
@@ -177,7 +177,7 @@ Planned:
 - [ ] Other compilers, once they ship C++26 reflection
 - [ ] Other database backends (MySQL is the next candidate; the backend layer is already generic)
 
-Open tasks: [GitHub Issues](https://github.com/spiritEcosse/storm/issues).
+Open tasks: [GitHub Issues](https://github.com/shevchenkcoigor/storm/issues).
 
 ## Python bindings
 
@@ -189,7 +189,7 @@ Storm needs `clang-p2996` (Clang with C++26 reflection), CMake 3.30+, Ninja and 
 route is the prebuilt Docker image, which already contains the toolchain:
 
 ```bash
-git clone https://github.com/spiritEcosse/storm.git && cd storm
+git clone https://github.com/shevchenkcoigor/storm.git && cd storm
 docker run --rm -v "$(pwd):/storm" -w /storm ghcr.io/spiritecosse/storm-ci:latest \
     bash -c "cmake --preset ninja-release && cmake --build --preset ninja-release"
 ```
@@ -206,7 +206,7 @@ Presets, a native build and PostgreSQL setup: [Getting started](docs/internals/b
 - **Performance**: [Benchmarks](benchmarks/README.md), [Performance guidelines](docs/internals/performance/PERFORMANCE.md)
 - **Contributing**: [CLAUDE.md](CLAUDE.md), [Testing](docs/internals/testing/TESTING.md), [Compiler issues](docs/internals/compiler/COMPILER_ISSUES.md)
 
-Open tasks are tracked in [GitHub Issues](https://github.com/spiritEcosse/storm/issues).
+Open tasks are tracked in [GitHub Issues](https://github.com/shevchenkcoigor/storm/issues).
 
 ## License
 
