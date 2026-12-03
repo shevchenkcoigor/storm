@@ -58,8 +58,8 @@ def decide(flags):
     return plan, note
 
 
-# HAS_TIDY_CHANGES (detect_changes.py) is CI-only (#913): commit.sh has no tidy step, so it is deliberately not here
-# and parse_flags drops it.
+# HAS_TIDY_CHANGES (#913) and HAS_FUZZ_CHANGES (#531) (detect_changes.py) are CI-only: commit.sh has no tidy or
+# fuzz step, so they are deliberately not here and parse_flags drops them.
 FLAG_KEYS = ("HAS_SRC_CHANGES", "HAS_TEST_CHANGES", "HAS_CPP_CHANGES", "HAS_CMAKE_CHANGES", "HAS_BENCH_CHANGES")
 
 

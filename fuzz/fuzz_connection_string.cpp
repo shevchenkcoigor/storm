@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <meta> // BEFORE import std; — fuzz_models.h's fields:: block uses std::meta::
 
 import storm;
 import std;

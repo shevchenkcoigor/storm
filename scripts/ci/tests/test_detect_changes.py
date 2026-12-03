@@ -18,7 +18,7 @@ import unittest
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 DETECTOR = REPO_ROOT / "scripts" / "ci" / "detect_changes.py"
 
-FLAGS = ("SRC", "TEST", "CPP", "CMAKE", "BENCH", "TIDY")
+FLAGS = ("SRC", "TEST", "CPP", "CMAKE", "BENCH", "TIDY", "FUZZ")
 
 # (description, changed files, flags that must be true)
 SCENARIOS = (
@@ -47,6 +47,17 @@ SCENARIOS = (
     ("a sibling of scripts/tidy/ does not set TIDY", ["scripts/tidyfoo/x.py"], set()),
     ("a path ending in scripts/tidy/ elsewhere does not set TIDY", ["xscripts/tidy/x.py"], set()),
     ("a backup of ci.yml does not set TIDY", [".github/workflows/ci.yml.bak"], set()),
+    # The `fuzz` job builds ninja-fuzz and smoke-runs the harnesses (#531). Every file it consumes
+    # sets FUZZ, which ci.yml ORs into run_heavy - including a fuzz/ file that is neither C++ nor
+    # cmake (a dictionary or seed input), which no other flag would catch.
+    ("fuzz/ harness sets FUZZ + CPP + TIDY", ["fuzz/fuzz_where_int.cpp"], {"FUZZ", "CPP", "TIDY"}),
+    ("fuzz/fuzz_models.h sets FUZZ + CPP + TIDY", ["fuzz/fuzz_models.h"], {"FUZZ", "CPP", "TIDY"}),
+    ("fuzz/CMakeLists.txt sets FUZZ + CMAKE", ["fuzz/CMakeLists.txt"], {"FUZZ", "CMAKE"}),
+    ("a non-C++ fuzz/ file sets FUZZ only", ["fuzz/where.dict"], {"FUZZ"}),
+    ("cmake/fuzz.cmake sets FUZZ + CMAKE", ["cmake/fuzz.cmake"], {"FUZZ", "CMAKE"}),
+    ("a sibling of fuzz/ does not set FUZZ", ["fuzzy/x.txt"], set()),
+    ("a path ending in fuzz/ elsewhere does not set FUZZ", ["docs/fuzz/x.md"], set()),
+    ("another .cmake file does not set FUZZ", ["cmake/fuzzing.cmake"], {"CMAKE"}),
 )
 
 

@@ -6,7 +6,7 @@ name: CI
 # such a filter would be trying to save. Cheapness for docs-only PRs is the
 # `changes` job's business, below.
 #
-# The heavy jobs (`test`, `coverage`, `clang-p2996-host-layout`) do NOT run on
+# The heavy jobs (`test`, `coverage`, `fuzz`, `clang-p2996-host-layout`) do NOT run on
 # `push` to develop (#700). develop merges through a merge queue (#711): each
 # PR lands only after a `merge_group` run on develop + the queued PRs — the
 # exact tree the merge produces — passed `CI gate`; rebuilding that tree after
@@ -52,7 +52,7 @@ jobs:
   # they run everything) via scripts/ci/detect_changes.py —
   # the same script commit.sh uses for its staged-file smart skips, so both
   # places agree on what counts as "src/tests/cmake changed". `run_heavy`
-  # gates the `test` / `coverage` / `clang-p2996-host-layout` jobs below, `run_tidy` the
+  # gates the `test` / `coverage` / `fuzz` / `clang-p2996-host-layout` jobs below, `run_tidy` the
   # clang-tidy job (C++ or the tidy plumbing changed, #913), and
   # `run_cold_cpm` the cold-cpm-configure job: a PR touching only docs/ or
   # unrelated top-level files SKIPS them outright — no storm-ci image pulled,
@@ -142,7 +142,7 @@ jobs:
           run_heavy=false
           if [[ "$HAS_SRC_CHANGES" == true || "$HAS_TEST_CHANGES" == true \
              || "$HAS_CPP_CHANGES" == true || "$HAS_CMAKE_CHANGES" == true \
-             || "$HAS_BENCH_CHANGES" == true ]]; then
+             || "$HAS_BENCH_CHANGES" == true || "$HAS_FUZZ_CHANGES" == true ]]; then
             run_heavy=true
           fi
 
@@ -686,6 +686,126 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # The libFuzzer harnesses (#531). Nothing else builds fuzz/: `ninja-fuzz` is the only preset with
+  # ENABLE_FUZZING=ON, and cmake/fuzz.cmake recompiles libstorm itself with
+  # -fsanitize=address,fuzzer-no-link, so the harnesses cannot ride along with another build (that
+  # would hand `ninja-release`'s benchmarks an ASAN-instrumented library). Unbuilt, they rotted
+  # silently: when #531 added this job they still called the field<^^M::x>() selector #518 had
+  # removed. Build-only would catch that; the short smoke run below also catches a harness that
+  # links but crashes or leaks (ASAN/LSAN) on its first inputs. It is a smoke test, not a fuzz
+  # campaign: FUZZ_RUNS inputs per harness with a fixed seed, so a run takes seconds, the same
+  # inputs are tried every time (a red run reproduces) and no corpus is kept between runs.
+  # No postgres service: every harness uses SQLite (:memory:). Job-gated like `test` (#639).
+  # scripts/ci/tests/test_fuzz_job.py pins this job and runs its smoke script against fake harnesses.
+  fuzz:
+    name: fuzz harnesses (build + smoke run, #531)
+    needs: changes
+    # Skipped outright (no container pulled) when the
+    # diff does not need it: `run_heavy` is the `changes` job's verdict. Fail-closed:
+    # a broken `changes` job leaves the output empty, and '' != 'false' still
+    # runs. Skipping a whole job is safe because `CI gate`, the only required
+    # context, reads `skipped` as a pass (#638, #639). The `push` skip is
+    # job-level too (#700).
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.run_heavy != 'false' }}
+    env:
+      RUN_HEAVY: ${{ needs.changes.outputs.run_heavy }}
+    runs-on: ubuntu-24.04
+    # -timeout=25 turns a hung input into a failure with the input kept; without it libFuzzer waits 1200 s per input.
+    timeout-minutes: 60
+    container:
+      # Keep in sync with the `test` job's pin — scripts/ci/check_ci_digests.py asserts they agree.
+      image: ghcr.io/spiritecosse/storm-ci@sha256:ae4f62771d7611c663ccb8e0061af9acc8a8a3fe604eabde4285d11a77d37a61
+    steps:
+      - name: Checkout
+        if: env.RUN_HEAVY != 'false'
+        uses: actions/checkout@v4
+
+      - name: Link clang-p2996 next to source dir
+        if: env.RUN_HEAVY != 'false'
+        run: ln -sfn /opt/clang-p2996 "$(dirname "$GITHUB_WORKSPACE")/clang-p2996"
+
+      - name: Create libc++ modules symlink for import std;
+        if: env.RUN_HEAVY != 'false'
+        # Same rationale as in the `test` job above (issue #326).
+        run: |
+          clang_root="$(dirname "$GITHUB_WORKSPACE")/clang-p2996"
+          share_dir="$clang_root/build/share/libc++"
+          link="$share_dir/v1"
+          target="$clang_root/build/modules/c++/v1"
+          if [ -d "$target" ] && [ ! -e "$link" ]; then
+            mkdir -p "$share_dir"
+            ln -sfn "$target" "$link"
+            echo "Created symlink: $link -> $target"
+          else
+            echo "Symlink already exists or target missing — skipping"
+          fi
+
+      - name: Cache CPM packages
+        if: env.RUN_HEAVY != 'false'
+        uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-ninja-fuzz-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
+          restore-keys: |
+            cpm-ninja-fuzz-
+            cpm-
+
+      - name: Configure
+        if: env.RUN_HEAVY != 'false'
+        run: cmake --preset ninja-fuzz
+
+      - name: Build
+        if: env.RUN_HEAVY != 'false'
+        run: cmake --build --preset ninja-fuzz
+
+      - name: Smoke-run every harness
+        if: env.RUN_HEAVY != 'false'
+        env:
+          FUZZ_RUNS: "2000"
+        # Every harness runs even after one fails, so one red run names all the broken ones. The
+        # list is explicit; test_fuzz_job.py fails if it drifts from fuzz/CMakeLists.txt.
+        # Each harness runs in a working directory of its own: fuzz_connection_string opens every
+        # input as a SQLite path, so the database files it creates land there, not in the checkout
+        # or among the crash inputs. libFuzzer exits non-zero on a crash, an ASAN/LSAN report or a
+        # timeout, and writes the offending input under -artifact_prefix.
+        run: |
+          set -uo pipefail
+          bin="$PWD/build/fuzz/fuzz"
+          out="$PWD/build/fuzz/smoke"
+          failed=""
+          for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string; do
+            mkdir -p "$out/$harness/crashes" "$out/$harness/cwd"
+            echo "::group::$harness"
+            if (cd "$out/$harness/cwd" && "$bin/$harness" -runs="$FUZZ_RUNS" -seed=1 \
+                  -timeout=25 -artifact_prefix="$out/$harness/crashes/") > "$out/$harness/log.txt" 2>&1; then
+              status=0
+            else
+              status=$?
+            fi
+            tail -n 60 "$out/$harness/log.txt"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::$harness exited $status — its log and crash input are in the fuzz-smoke artifact"
+              failed="$failed $harness"
+            fi
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::fuzz smoke run failed:$failed"
+            exit 1
+          fi
+
+      - name: Upload fuzz logs and crash inputs
+        if: failure() && env.RUN_HEAVY != 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-smoke
+          # Listed explicitly: the scratch working directories can hold files with names upload-artifact rejects.
+          path: |
+            build/fuzz/smoke/*/log.txt
+            build/fuzz/smoke/*/crashes/
+          retention-days: 14
+          if-no-files-found: warn
+
   # Configure-only, with NO CPM cache (#702). Every other job restores
   # `.cache/CPM` with a `cpm-` restore-key fallback, so none of them ever fetches
   # a pinned dependency from the network — which is how #697 (upstream deleted
@@ -810,7 +930,7 @@ jobs:
   #        iv.  only then turn the merge queue on, and verify with a small
   #             docs-only PR (it also shows which conclusion Sonar posts on a
   #             PR with no C++ — sonar_gate.py fails anything but `success`).
-  #   4. DONE (#639): the flip — the job-level `if:` of `test`, `coverage`,
+  #   4. DONE (#639): the flip — the job-level `if:` of `test`, `coverage`, `fuzz` (#531),
   #      `clang-p2996-host-layout`, `clang-tidy` (#910, on `run_tidy`) and `cold-cpm-configure` carries
   #      `&& needs.changes.outputs.<run_heavy|run_tidy|run_cold_cpm> != 'false'`, so a
   #      docs-only PR starts no container and no postgres service at all.
@@ -841,6 +961,7 @@ jobs:
       - test
       - clang-tidy
       - coverage
+      - fuzz
       - cold-cpm-configure
     # Bare runner on purpose: no container, no services, so this costs seconds
     # even when everything it gates was skipped. `jq` below comes from the

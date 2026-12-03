@@ -37,25 +37,19 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 
     try {
         // Equal int
-        (void)QuerySet<FuzzModel>().where(storm::orm::where::field<^^FuzzModel::value>() == val1).select().execute();
+        (void)QuerySet<FuzzModel>().where(fields::FuzzModel.value == val1).select().execute();
         // Not equal
-        (void)QuerySet<FuzzModel>().where(storm::orm::where::field<^^FuzzModel::value>() != val1).select().execute();
+        (void)QuerySet<FuzzModel>().where(fields::FuzzModel.value != val1).select().execute();
         // Greater than
-        (void)QuerySet<FuzzModel>().where(storm::orm::where::field<^^FuzzModel::value>() > val1).select().execute();
+        (void)QuerySet<FuzzModel>().where(fields::FuzzModel.value > val1).select().execute();
         // Less than
-        (void)QuerySet<FuzzModel>().where(storm::orm::where::field<^^FuzzModel::value>() < val2).select().execute();
+        (void)QuerySet<FuzzModel>().where(fields::FuzzModel.value < val2).select().execute();
         // IN with two values
-        (void)QuerySet<FuzzModel>()
-                .where(storm::orm::where::field<^^FuzzModel::value>().in(val1, val2))
-                .select()
-                .execute();
+        (void)QuerySet<FuzzModel>().where(fields::FuzzModel.value.in(val1, val2)).select().execute();
         // BETWEEN (ensure lower <= upper to form a valid range)
         const int lower = val1 < val2 ? val1 : val2;
         const int upper = val1 < val2 ? val2 : val1;
-        (void)QuerySet<FuzzModel>()
-                .where(storm::orm::where::field<^^FuzzModel::value>().between(lower, upper))
-                .select()
-                .execute();
+        (void)QuerySet<FuzzModel>().where(fields::FuzzModel.value.between(lower, upper)).select().execute();
     } catch (...) { // NOSONAR cpp:S2486 — SQL errors expected; only ASAN/crash = bug
     }
     return 0;
