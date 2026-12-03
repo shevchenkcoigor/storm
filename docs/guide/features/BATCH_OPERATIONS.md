@@ -41,7 +41,7 @@ if (result) {
 }
 ```
 
-**Performance**: 2.7M rows/sec (6.4x faster than sqlite_orm)
+**Performance**: 2.7M rows/sec
 
 ### Batch INSERT Strategy
 
@@ -259,15 +259,6 @@ DELETE is simpler than INSERT/UPDATE:
 
 *Single DELETE is faster due to statement caching; batch is still efficient for multiple deletions.
 
-### Storm vs sqlite_orm
-
-| Operation | Storm Batch | sqlite_orm | Advantage |
-|-----------|-------------|------------|-----------|
-| INSERT | 2.7M/sec | 422K/sec | 6.4x faster |
-| SELECT | 13.07M/sec | 8.66M/sec | 1.51x faster |
-
-Storm's batch operations significantly outperform sqlite_orm.
-
 ## Smart Threshold Analysis
 
 ### Why Threshold at 50?
@@ -440,7 +431,6 @@ Batch operations are thread-safe at the SQLite level (SQLITE_OPEN_FULLMUTEX), bu
 ✅ **Bulk SQL** - Single statement where beneficial
 ✅ **Auto transactions** - Consistent and efficient
 ✅ **Auto-generated IDs** - Returns all IDs from batch INSERT
-✅ **2.7-6.4x faster than sqlite_orm** - Best-in-class performance
 
 ## See Also
 

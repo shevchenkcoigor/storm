@@ -128,7 +128,6 @@ When adding new features, update documentation with:
 - **CRUD Operations**: ≥95% of raw SQLite efficiency
 - **JOIN Operations**: ≥95% of raw SQLite efficiency
 - **DISTINCT Operations**: ≥95% of raw SQLite efficiency
-- **Batch Operations**: Match or exceed sqlite_orm by 2x+
 - **Statement Caching**: 20x+ speedup for repeated operations
 
 ## Tips

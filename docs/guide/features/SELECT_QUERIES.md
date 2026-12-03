@@ -73,7 +73,7 @@ if (result) {
 SELECT "id", "name", "age" FROM "person"
 ```
 
-**Performance**: 13.07M rows/sec (74% of raw SQLite, 1.51x faster than sqlite_orm)
+**Performance**: 13.07M rows/sec (74% of raw SQLite)
 
 ### Select with WHERE
 
@@ -385,13 +385,13 @@ See [CRUD Operations](CRUD_OPERATIONS.md) for complete type mapping.
 
 ### Benchmark Results
 
-| Operation | Storm ORM | Raw SQLite | sqlite_orm | Efficiency |
-|-----------|-----------|------------|------------|------------|
-| SELECT (all rows) | 13.07M rows/sec | 17.67M rows/sec | 8.66M rows/sec | 74% |
-| SELECT (no JOIN) | 12.81M rows/sec | - | - | - |
-| SELECT + WHERE (single) | 11.88M rows/sec | 13.82M rows/sec | - | 86% |
-| SELECT + WHERE (multiple) | 9.45M rows/sec | 10.57M rows/sec | - | 89.5% |
-| SELECT + JOIN (single FK) | 4.4-6.1M rows/sec | 5.0-7.4M rows/sec | - | 59-90% |
+| Operation | Storm ORM | Raw SQLite | Efficiency |
+|-----------|-----------|------------|------------|
+| SELECT (all rows) | 13.07M rows/sec | 17.67M rows/sec | 74% |
+| SELECT (no JOIN) | 12.81M rows/sec | - | - |
+| SELECT + WHERE (single) | 11.88M rows/sec | 13.82M rows/sec | 86% |
+| SELECT + WHERE (multiple) | 9.45M rows/sec | 10.57M rows/sec | 89.5% |
+| SELECT + JOIN (single FK) | 4.4-6.1M rows/sec | 5.0-7.4M rows/sec | 59-90% |
 
 ### Performance Bottlenecks
 
@@ -498,7 +498,6 @@ for (auto& person : queryset.stream()) {
 ## Key Benefits
 
 ✅ **74% of raw SQLite** - Excellent ORM performance
-✅ **1.51x faster than sqlite_orm** - Best-in-class ORM performance
 ✅ **Connection-level statement cache** - Statement reuse
 ✅ **resize() pre-allocation** - 1.7x faster than reserve()
 ✅ **Optimized strings** - 2.2x faster with known size
