@@ -14,7 +14,7 @@
 struct FuzzModel {
     [[= storm::primary]] int id{};
     std::string name;
-    int value{};
+    int value_renamed_to_break_the_harnesses{};
 };
 
 // Field selectors (#518): fields::FuzzModel.name / fields::FuzzModel.value.
