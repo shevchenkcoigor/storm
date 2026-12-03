@@ -276,8 +276,10 @@ Folding a pure-library header is only safe per location:
   `#include`s (keeping them re-pulls libc++ headers after the module → Finding
   B). The single consumer (`main.cpp` / the fuzz harness) supplies them via
   `import std;`, with textual `<meta>` placed before its imports where the TU
-  uses reflection. `fuzz_models.h` dropped its `<string>`; the harness TUs that
-  use `std::meta::` keep textual `<meta>` before `import storm; import std;`.
+  uses reflection. `fuzz_models.h` dropped its `<string>`; since #531 it declares
+  the `fields::FuzzModel` selectors (which need `std::meta::`), so every harness TU
+  includes textual `<meta>` before `import storm; import std;`, and the header's own
+  `#include <meta>` is only the guarded no-op re-include.
 
 ### 10. `annotation_of_type` Segfaults on BMI-Imported Member Reflections
 

@@ -124,6 +124,17 @@ TIDY_PR_STEP = Guard(
     "clang-tidy PR step self-test passed",
 )
 
+# --- fuzz CI job (#531) ---
+# ci.yml's `fuzz` job is the only build of fuzz/. Its gate, its place in ci-gate's needs: and
+# its smoke-run loop are pinned, the loop is run against fake harnesses, and its harness list must
+# match fuzz/CMakeLists.txt. The self-test borrows test_tidy_pr_step.py's workflow helpers.
+FUZZ_JOB = Guard(
+    "fuzz CI job",
+    r"^(\.github/workflows/ci\.yml|fuzz/CMakeLists\.txt|scripts/ci/tests/test_(fuzz_job|tidy_pr_step)\.py)$",
+    (Step(None, script("scripts/ci/tests/test_fuzz_job.py"), "fuzz CI job self-test failed"),),
+    "fuzz CI job self-test passed",
+)
+
 # --- SessionStart hook wiring (#651) ---
 # .claude/hooks/session-start.sh sets core.hooksPath, the only reason commit.sh
 # runs at all in a clone that never configures a build, and .claude/settings.json
@@ -408,7 +419,7 @@ BENCHMARK_YAML_TO_JSON = Guard(
 )
 
 GUARDS = (
-    AGENT_FRONTMATTER, TIDY_SKIPLIST, SWEEP_WORKFLOW, TIDY_PR_STEP, SESSION_START_HOOK, SELF_HEAL, CMAKE_FORMAT_TARGET, PYYAML_CHECK,
+    AGENT_FRONTMATTER, TIDY_SKIPLIST, SWEEP_WORKFLOW, TIDY_PR_STEP, FUZZ_JOB, SESSION_START_HOOK, SELF_HEAL, CMAKE_FORMAT_TARGET, PYYAML_CHECK,
     CPM_CACHE_CHECK, CPM_VENDORED, CPM_COLD_CACHE, COVERAGE_GATE, SMART_SKIP, ORM_BACKEND_IMPORTS, NO_STD_FORMAT,
     PRE_COMMIT_GUARDS,
     CI_DIGESTS, COVERAGE_PARALLEL, NINJALOG_STATS, RATIO_GATE, TIME_TRACE, SONAR_GATE, SHARED_TEST_HELPERS,

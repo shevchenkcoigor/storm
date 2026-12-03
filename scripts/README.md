@@ -220,9 +220,9 @@ Exit code `0` = all agent files valid, `1` = at least one invalid.
 ## Change Classification (detect_changes.py)
 
 Classifies a list of changed file paths into `HAS_SRC_CHANGES` / `HAS_TEST_CHANGES` /
-`HAS_CPP_CHANGES` / `HAS_CMAKE_CHANGES` / `HAS_BENCH_CHANGES` / `HAS_TIDY_CHANGES` flags — one place shared by
+`HAS_CPP_CHANGES` / `HAS_CMAKE_CHANGES` / `HAS_BENCH_CHANGES` / `HAS_TIDY_CHANGES` / `HAS_FUZZ_CHANGES` flags — one place shared by
 `commit.sh` (pre-commit smart skips over staged files) and the `changes` job in
-`.github/workflows/ci.yml` (skips the `test` / `coverage` / `clang-p2996-host-layout` jobs
+`.github/workflows/ci.yml` (skips the `test` / `coverage` / `fuzz` / `clang-p2996-host-layout` jobs
 on a PR that doesn't touch src/tests/cmake), so the two never classify the same file
 differently.
 
@@ -236,6 +236,7 @@ git diff --cached --name-only | ./scripts/ci/detect_changes.py
 # HAS_CMAKE_CHANGES=false
 # HAS_BENCH_CHANGES=false
 # HAS_TIDY_CHANGES=true   (C++, scripts/tidy/**, or ci.yml: whether the PR clang-tidy job has work, #913)
+# HAS_FUZZ_CHANGES=false  (fuzz/** or cmake/fuzz.cmake: ORed into run_heavy for the `fuzz` job, #531)
 
 ./scripts/ci/tests/test_detect_changes.py   # self-test
 ```
@@ -280,7 +281,7 @@ for t in scripts/*/tests/test_*.py; do python3 "$t" || echo "FAILED: $t"; done
 
 The agent-frontmatter checker and the helpers `commit.sh` delegates to (#688) are Python, so their
 self-tests are too: `test_check_agent_frontmatter.py`, `test_check_ci_digests.py`,
-`test_check_orm_backend_imports.py`, `test_check_no_std_format.py`, `test_check_yaml_duplicates.py` (needs **PyYAML**; builds throwaway corpora, then runs the checker over the real `tests/test_cases/*.yaml`), `test_cpm_cold_cache.py` (needs `git` too: a static policy check that every pinned CPM/FetchContent call ends with `GIT_SHALLOW FALSE`, #709), `test_detect_changes.py`, `test_clang_tidy_skiplist.py`, `test_run_clang_tidy.py`,
+`test_check_orm_backend_imports.py`, `test_check_no_std_format.py`, `test_check_yaml_duplicates.py` (needs **PyYAML**; builds throwaway corpora, then runs the checker over the real `tests/test_cases/*.yaml`), `test_cpm_cold_cache.py` (needs `git` too: a static policy check that every pinned CPM/FetchContent call ends with `GIT_SHALLOW FALSE`, #709), `test_detect_changes.py`, `test_fuzz_job.py` (pins ci.yml's `fuzz` job, #531: its gate, its place in `ci-gate`, a harness list equal to `fuzz/CMakeLists.txt`'s, and runs its smoke-run script under `bash` against fake harness binaries), `test_clang_tidy_skiplist.py`, `test_run_clang_tidy.py`,
 `test_run_clang_tidy_full.py` (the last two need `git` and `/bin/sh` as well), `test_session_start_hook.py` (needs `git`: it `git init`s a throwaway repo and makes a real commit through the wired hook), `test_commit_self_heal_configure.py` (needs `git`; stubs `cmake`/`ninja`/`pg_isready`, so no toolchain), `test_cmake_format_target.py` (needs **cmake ≥ 3.16 and ninja**: its harness configures with `-G Ninja`, the docker/ci image has no `make`; covers `cmake/format.cmake`'s stub `cmake-format` target, which fails naming the missing tool in the cmake-format step's own log, #690), `test_ninjalog_stats.py` and `test_time_trace.py` (pin the two compile-time numbers that are plausible when wrong: the module-edge dedup and scan-edge exclusion, and the `--precompile` replay with the modmap's `-fmodule-output` dropped; no compiler), `test_coverage_parallel.py` (drives the real `coverage-run-batched.sh` with a fake gtest binary, #268; needs GNU `nproc` and at least 3 cores), `test_sweep_workflow.py` (runs the sweep workflow step's script under `bash`), `test_coverage_gate.py`,
 `test_split_unified_cases.py` (needs **PyYAML**, the one self-test that does: it runs the real `split_unified_cases.py`, which imports `yaml`, over throwaway corpora and over the real `tests/test_cases/*.yaml`, and pins the multi-file rules (#846: duplicate names, unknown `query_type`, rewrite-only-when-changed) the `expected_sql` / `expected_sql_sqlite` / `expected_sql_pg` rules, #818/#844, the unquoted date / datetime error that names the case and key, #853, and the `join` slice — a case on `dataset: relations` goes there whatever its `query_type`, while the SQL it may pin still follows its runner group, #869, and likewise the `models` slice for `dataset: keys`, #872; CI's `script-guards` installs PyYAML if the runner lacks it),
 `test_yaml_to_json.py` (needs **PyYAML**: runs `benchmarks/scripts/yaml_to_json.py` over throwaway YAML — a misspelled key exits 1 and writes nothing, `aggregations`/`values` pass through — and over the real benchmark corpus, #868),

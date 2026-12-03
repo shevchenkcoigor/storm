@@ -32,6 +32,10 @@ RULES = (
     # A .clang-tidy config change does not: the weekly sweep validates it.
     ("HAS_TIDY_CHANGES", lambda path: bool(CPP_FILE.search(path)) or path.startswith("scripts/tidy/")
      or path == ".github/workflows/ci.yml"),
+    # Whatever the `fuzz` job (#531) builds or runs: the harnesses and anything else under fuzz/
+    # (a dictionary or seed input is neither C++ nor cmake, so no other flag catches it), plus the
+    # cmake module that wires them in. ci.yml ORs it into run_heavy; commit.sh ignores it.
+    ("HAS_FUZZ_CHANGES", lambda path: path.startswith("fuzz/") or path == "cmake/fuzz.cmake"),
 )
 
 
