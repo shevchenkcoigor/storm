@@ -1,5 +1,10 @@
 # Storm
 
+[![CI (nightly, develop)](https://github.com/spiritEcosse/storm/actions/workflows/ci.yml/badge.svg?branch=develop&event=schedule)](https://github.com/spiritEcosse/storm/actions/workflows/ci.yml?query=event%3Aschedule+branch%3Adevelop)
+[![Bench ratio](https://github.com/spiritEcosse/storm/actions/workflows/bench-ratio.yml/badge.svg?branch=develop&event=schedule)](https://github.com/spiritEcosse/storm/actions/workflows/bench-ratio.yml)
+[![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=shevchenkcoigor_storm&metric=alert_status&branch=develop)](https://sonarcloud.io/summary/new_code?id=shevchenkcoigor_storm&branch=develop)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL%20v3-blue.svg)](LICENSE)
+
 A C++26 ORM for SQLite and PostgreSQL. Models are plain structs: Storm reads their fields with
 compile-time reflection (P2996), generates the SQL at compile time, and needs no macros and no
 code generation.
