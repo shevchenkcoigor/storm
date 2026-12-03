@@ -165,6 +165,20 @@ A 64-bit unsigned field must say how it is stored: `signed_storage` or `full_uns
 
 Mapping tables: [Field types](docs/guide/reference/FIELD_TYPES.md).
 
+## Compilers and roadmap
+
+| Compiler | Status |
+|---|---|
+| Clang with P2996 reflection (`clang-p2996`) | supported, the only one tested in CI |
+| GCC, MSVC, upstream Clang | not supported yet: they lack C++26 static reflection |
+
+Planned:
+
+- [ ] Other compilers, once they ship C++26 reflection
+- [ ] Other database backends (MySQL is the next candidate; the backend layer is already generic)
+
+Open tasks: [GitHub Issues](https://github.com/spiritEcosse/storm/issues).
+
 ## Python bindings
 
 Nanobind bindings with NumPy support (proof of concept): [Python bindings](docs/guide/features/PYTHON_BINDINGS.md).
