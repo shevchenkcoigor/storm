@@ -43,17 +43,9 @@ struct OptionalLineTicket {
 };
 
 namespace fields {
-    struct LineTicketT;
-    consteval {
-        std::meta::define_aggregate(^^LineTicketT, storm::field_specs_for(^^LineTicket));
-    }
-    inline constexpr LineTicketT LineTicket{};
+    inline constexpr auto LineTicket = storm::fields_of<::LineTicket>;
 
-    struct OptionalLineTicketT;
-    consteval {
-        std::meta::define_aggregate(^^OptionalLineTicketT, storm::field_specs_for(^^OptionalLineTicket));
-    }
-    inline constexpr OptionalLineTicketT OptionalLineTicket{};
+    inline constexpr auto OptionalLineTicket = storm::fields_of<::OptionalLineTicket>;
 } // namespace fields
 
 // clang-tidy's readability-implicit-bool-conversion mis-fires on the GTest

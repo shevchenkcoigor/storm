@@ -32,11 +32,7 @@ struct Letter {
 };
 
 namespace fields {
-    struct LetterT;
-    consteval {
-        std::meta::define_aggregate(^^LetterT, storm::field_specs_for(^^Letter));
-    }
-    inline constexpr LetterT Letter{};
+    inline constexpr auto Letter = storm::fields_of<::Letter>;
 } // namespace fields
 
 namespace {

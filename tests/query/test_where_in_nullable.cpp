@@ -53,11 +53,7 @@ namespace {
 
 namespace fields {
 
-    struct InNullableRowT;
-    consteval {
-        std::meta::define_aggregate(^^InNullableRowT, storm::field_specs_for(^^InNullableRow));
-    }
-    inline constexpr InNullableRowT InNullableRow{};
+    inline constexpr auto InNullableRow = storm::fields_of<::InNullableRow>;
 
 } // namespace fields
 

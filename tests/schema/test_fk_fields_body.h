@@ -71,21 +71,13 @@ struct Summary {
 // fields:: selector proxies (#518).
 namespace fields {
 
-struct NullableFKMessageT;
-consteval { std::meta::define_aggregate(^^NullableFKMessageT, field_specs_for(^^NullableFKMessage)); }
-inline constexpr NullableFKMessageT NullableFKMessage{};
+inline constexpr auto NullableFKMessage = storm::fields_of<::NullableFKMessage>;
 
-struct ProjectT;
-consteval { std::meta::define_aggregate(^^ProjectT, field_specs_for(^^Project)); }
-inline constexpr ProjectT Project{};
+inline constexpr auto Project = storm::fields_of<::Project>;
 
-struct ReadingT;
-consteval { std::meta::define_aggregate(^^ReadingT, field_specs_for(^^Reading)); }
-inline constexpr ReadingT Reading{};
+inline constexpr auto Reading = storm::fields_of<::Reading>;
 
-struct SummaryT;
-consteval { std::meta::define_aggregate(^^SummaryT, field_specs_for(^^Summary)); }
-inline constexpr SummaryT Summary{};
+inline constexpr auto Summary = storm::fields_of<::Summary>;
 
 } // namespace fields
 

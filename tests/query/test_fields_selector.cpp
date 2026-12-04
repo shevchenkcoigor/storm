@@ -52,6 +52,13 @@ static_assert(!ValidSelector<42>);                  // not a selector at all
 template <typename FieldsT> constexpr bool has_tags  = requires(const FieldsT& obj) { obj.tags; };
 template <typename FieldsT> constexpr bool has_title = requires(const FieldsT& obj) { obj.title; };
 
+// fields_of is gated on Entity: a non-class or pointer type fails at the named constraint (#943).
+template <typename T>
+concept HasFieldsOf = requires { storm::fields_of<T>; };
+static_assert(HasFieldsOf<FSPerson>);
+static_assert(!HasFieldsOf<int>);
+static_assert(!HasFieldsOf<FSPerson*>);
+
 static_assert(has_title<decltype(fields::FSArticle)>); // a real column
 static_assert(has_tags<decltype(fields::FSArticle)>);  // the m2m member, as RelationRef
 

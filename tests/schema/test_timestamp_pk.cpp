@@ -105,11 +105,7 @@ namespace {
 // namespace: a nested `namespace fields` would be ambiguous with the global one.
 namespace fields {
 
-    struct TsCompositeCleanT;
-    consteval {
-        std::meta::define_aggregate(^^TsCompositeCleanT, field_specs_for(^^TsCompositeClean));
-    }
-    inline constexpr TsCompositeCleanT TsCompositeClean{};
+    inline constexpr auto TsCompositeClean = storm::fields_of<::TsCompositeClean>;
 
 } // namespace fields
 

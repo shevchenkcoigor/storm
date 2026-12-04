@@ -105,17 +105,9 @@ namespace {
 
 namespace fields {
 
-    struct UuidKeyedDocT;
-    consteval {
-        std::meta::define_aggregate(^^UuidKeyedDocT, field_specs_for(^^UuidKeyedDoc));
-    }
-    inline constexpr UuidKeyedDocT UuidKeyedDoc{};
+    inline constexpr auto UuidKeyedDoc = storm::fields_of<::UuidKeyedDoc>;
 
-    struct UuidCompositeT;
-    consteval {
-        std::meta::define_aggregate(^^UuidCompositeT, field_specs_for(^^UuidComposite));
-    }
-    inline constexpr UuidCompositeT UuidComposite{};
+    inline constexpr auto UuidComposite = storm::fields_of<::UuidComposite>;
 
 } // namespace fields
 

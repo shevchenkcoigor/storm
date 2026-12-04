@@ -70,23 +70,11 @@ namespace {
 
 namespace fields {
 
-    struct AssignedIdRecT;
-    consteval {
-        std::meta::define_aggregate(^^AssignedIdRecT, field_specs_for(^^AssignedIdRec));
-    }
-    inline constexpr AssignedIdRecT AssignedIdRec{};
+    inline constexpr auto AssignedIdRec = storm::fields_of<::AssignedIdRec>;
 
-    struct AssignedRefRecT;
-    consteval {
-        std::meta::define_aggregate(^^AssignedRefRecT, field_specs_for(^^AssignedRefRec));
-    }
-    inline constexpr AssignedRefRecT AssignedRefRec{};
+    inline constexpr auto AssignedRefRec = storm::fields_of<::AssignedRefRec>;
 
-    struct AutoIdRecT;
-    consteval {
-        std::meta::define_aggregate(^^AutoIdRecT, field_specs_for(^^AutoIdRec));
-    }
-    inline constexpr AutoIdRecT AutoIdRec{};
+    inline constexpr auto AutoIdRec = storm::fields_of<::AutoIdRec>;
 
 } // namespace fields
 

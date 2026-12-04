@@ -90,23 +90,11 @@ namespace {
 // `fields::` reference in this TU ambiguous against the global one.
 namespace fields {
 
-    struct UuidNoteRecT;
-    consteval {
-        std::meta::define_aggregate(^^UuidNoteRecT, field_specs_for(^^UuidNoteRec));
-    }
-    inline constexpr UuidNoteRecT UuidNoteRec{};
+    inline constexpr auto UuidNoteRec = storm::fields_of<::UuidNoteRec>;
 
-    struct UuidTicketRecT;
-    consteval {
-        std::meta::define_aggregate(^^UuidTicketRecT, field_specs_for(^^UuidTicketRec));
-    }
-    inline constexpr UuidTicketRecT UuidTicketRec{};
+    inline constexpr auto UuidTicketRec = storm::fields_of<::UuidTicketRec>;
 
-    struct IntNoteRecT;
-    consteval {
-        std::meta::define_aggregate(^^IntNoteRecT, field_specs_for(^^IntNoteRec));
-    }
-    inline constexpr IntNoteRecT IntNoteRec{};
+    inline constexpr auto IntNoteRec = storm::fields_of<::IntNoteRec>;
 
 } // namespace fields
 

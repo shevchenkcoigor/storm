@@ -34,14 +34,8 @@ struct WorstCase2 {
 };
 
 namespace fields {
-    struct WorstCase1T;
-    struct WorstCase2T;
-    consteval {
-        std::meta::define_aggregate(^^WorstCase1T, storm::field_specs_for(^^WorstCase1));
-        std::meta::define_aggregate(^^WorstCase2T, storm::field_specs_for(^^WorstCase2));
-    }
-    inline constexpr WorstCase1T WorstCase1{};
-    inline constexpr WorstCase2T WorstCase2{};
+    inline constexpr auto WorstCase1 = storm::fields_of<::WorstCase1>;
+    inline constexpr auto WorstCase2 = storm::fields_of<::WorstCase2>;
 } // namespace fields
 
 namespace {

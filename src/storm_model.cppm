@@ -69,6 +69,7 @@ export namespace storm {
     using meta::AnySelector;      // NOLINT(misc-unused-using-decls)
     using meta::field_specs_for;  // NOLINT(misc-unused-using-decls)
     using meta::FieldRef;         // NOLINT(misc-unused-using-decls)
+    using meta::fields_of;        // NOLINT(misc-unused-using-decls)
     using meta::FieldSelector;    // NOLINT(misc-unused-using-decls)
     using meta::RelationRef;      // NOLINT(misc-unused-using-decls)
     using meta::RelationSelector; // NOLINT(misc-unused-using-decls)

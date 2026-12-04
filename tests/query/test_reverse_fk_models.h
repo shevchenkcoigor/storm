@@ -96,17 +96,11 @@ template <typename ConnType> inline auto seed_rf_people() -> void {
 // fields:: selector proxies (#518).
 namespace fields {
 
-struct RfPersonT;
-consteval { std::meta::define_aggregate(^^RfPersonT, field_specs_for(^^RfPerson)); }
-inline constexpr RfPersonT RfPerson{};
+inline constexpr auto RfPerson = storm::fields_of<::RfPerson>;
 
-struct RfTaskT;
-consteval { std::meta::define_aggregate(^^RfTaskT, field_specs_for(^^RfTask)); }
-inline constexpr RfTaskT RfTask{};
+inline constexpr auto RfTask = storm::fields_of<::RfTask>;
 
-struct RfBugT;
-consteval { std::meta::define_aggregate(^^RfBugT, field_specs_for(^^RfBug)); }
-inline constexpr RfBugT RfBug{};
+inline constexpr auto RfBug = storm::fields_of<::RfBug>;
 } // namespace fields
 
 #endif // TESTS_QUERY_TEST_REVERSE_FK_MODELS_H

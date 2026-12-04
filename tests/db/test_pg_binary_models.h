@@ -98,17 +98,11 @@ struct BinDoc {
 
 namespace fields {
 
-struct BinSafeRowT;
-consteval { std::meta::define_aggregate(^^BinSafeRowT, field_specs_for(^^BinSafeRow)); }
-inline constexpr BinSafeRowT BinSafeRow{};
+inline constexpr auto BinSafeRow = storm::fields_of<::BinSafeRow>;
 
-struct BinUnsafeRowT;
-consteval { std::meta::define_aggregate(^^BinUnsafeRowT, field_specs_for(^^BinUnsafeRow)); }
-inline constexpr BinUnsafeRowT BinUnsafeRow{};
+inline constexpr auto BinUnsafeRow = storm::fields_of<::BinUnsafeRow>;
 
-struct BinDocT;
-consteval { std::meta::define_aggregate(^^BinDocT, field_specs_for(^^BinDoc)); }
-inline constexpr BinDocT BinDoc{};
+inline constexpr auto BinDoc = storm::fields_of<::BinDoc>;
 
 } // namespace fields
 

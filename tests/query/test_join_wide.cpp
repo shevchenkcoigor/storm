@@ -37,11 +37,7 @@ struct WideJoin {
 // fields:: selector proxies (#518).
 namespace fields {
 
-    struct WideJoinT;
-    consteval {
-        std::meta::define_aggregate(^^WideJoinT, field_specs_for(^^WideJoin));
-    }
-    inline constexpr WideJoinT WideJoin{};
+    inline constexpr auto WideJoin = storm::fields_of<::WideJoin>;
 
 } // namespace fields
 

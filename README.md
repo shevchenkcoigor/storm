@@ -70,13 +70,8 @@ struct Person {
     int age;
     std::optional<int> score;
 };
-// Two lines per model enable `fields::Person.age` (see Field selectors).
-// Needs `#include <meta>` before the imports.
-namespace fields {
-struct PersonT;
-consteval { std::meta::define_aggregate(^^PersonT, storm::field_specs_for(^^Person)); }
-inline constexpr PersonT Person{};
-}
+// One line per model enables `fields::Person.age` (see Field selectors).
+namespace fields { inline constexpr auto Person = storm::fields_of<::Person>; }
 
 DefaultConnection<>::set(":memory:");
 QuerySet<Person> qs;
