@@ -29,11 +29,7 @@ struct CompositeUpsertRecord {
 // fields:: selector proxies (#518).
 namespace fields {
 
-    struct CompositeUpsertRecordT;
-    consteval {
-        std::meta::define_aggregate(^^CompositeUpsertRecordT, field_specs_for(^^CompositeUpsertRecord));
-    }
-    inline constexpr CompositeUpsertRecordT CompositeUpsertRecord{};
+    inline constexpr auto CompositeUpsertRecord = storm::fields_of<::CompositeUpsertRecord>;
 
 } // namespace fields
 
@@ -50,11 +46,7 @@ struct TimestampedUpsertRecord {
 
 // fields:: selector proxies (#518).
 namespace fields {
-    struct TimestampedUpsertRecordT;
-    consteval {
-        std::meta::define_aggregate(^^TimestampedUpsertRecordT, field_specs_for(^^TimestampedUpsertRecord));
-    }
-    inline constexpr TimestampedUpsertRecordT TimestampedUpsertRecord{};
+    inline constexpr auto TimestampedUpsertRecord = storm::fields_of<::TimestampedUpsertRecord>;
 } // namespace fields
 
 // The UUID-PK mirror of TimestampedUpsertRecord. A UUID key is caller data, so it
@@ -73,11 +65,7 @@ struct UuidTimestampedUpsertRecord {
 
 // fields:: selector proxies (#518).
 namespace fields {
-    struct UuidTimestampedUpsertRecordT;
-    consteval {
-        std::meta::define_aggregate(^^UuidTimestampedUpsertRecordT, field_specs_for(^^UuidTimestampedUpsertRecord));
-    }
-    inline constexpr UuidTimestampedUpsertRecordT UuidTimestampedUpsertRecord{};
+    inline constexpr auto UuidTimestampedUpsertRecord = storm::fields_of<::UuidTimestampedUpsertRecord>;
 } // namespace fields
 
 struct UniqueOwnerRecord {

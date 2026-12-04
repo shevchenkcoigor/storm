@@ -136,17 +136,9 @@ namespace {
 // unqualified `fields::` reference in this TU ambiguous against the global one.
 namespace fields {
 
-    struct UuidDocT;
-    consteval {
-        std::meta::define_aggregate(^^UuidDocT, field_specs_for(^^UuidDoc));
-    }
-    inline constexpr UuidDocT UuidDoc{};
+    inline constexpr auto UuidDoc = storm::fields_of<::UuidDoc>;
 
-    struct IntShelfT;
-    consteval {
-        std::meta::define_aggregate(^^IntShelfT, field_specs_for(^^IntShelf));
-    }
-    inline constexpr IntShelfT IntShelf{};
+    inline constexpr auto IntShelf = storm::fields_of<::IntShelf>;
 
 } // namespace fields
 

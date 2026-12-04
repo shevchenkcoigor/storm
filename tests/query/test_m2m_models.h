@@ -170,33 +170,19 @@ template <typename ConnType> inline auto seed_members() -> void {
 // names, so they cannot drift when a model gains or loses a member.
 namespace fields {
 
-struct StudentT;
-consteval { std::meta::define_aggregate(^^StudentT, field_specs_for(^^Student)); }
-inline constexpr StudentT Student{};
+inline constexpr auto Student = storm::fields_of<::Student>;
 
-struct PupilT;
-consteval { std::meta::define_aggregate(^^PupilT, field_specs_for(^^Pupil)); }
-inline constexpr PupilT Pupil{};
+inline constexpr auto Pupil = storm::fields_of<::Pupil>;
 
-struct EnrollmentT;
-consteval { std::meta::define_aggregate(^^EnrollmentT, field_specs_for(^^Enrollment)); }
-inline constexpr EnrollmentT Enrollment{};
+inline constexpr auto Enrollment = storm::fields_of<::Enrollment>;
 
-struct MemberT;
-consteval { std::meta::define_aggregate(^^MemberT, field_specs_for(^^Member)); }
-inline constexpr MemberT Member{};
+inline constexpr auto Member = storm::fields_of<::Member>;
 
-struct AlbumT;
-consteval { std::meta::define_aggregate(^^AlbumT, field_specs_for(^^Album)); }
-inline constexpr AlbumT Album{};
+inline constexpr auto Album = storm::fields_of<::Album>;
 
-struct PlaylistT;
-consteval { std::meta::define_aggregate(^^PlaylistT, field_specs_for(^^Playlist)); }
-inline constexpr PlaylistT Playlist{};
+inline constexpr auto Playlist = storm::fields_of<::Playlist>;
 
-struct TutorT;
-consteval { std::meta::define_aggregate(^^TutorT, field_specs_for(^^Tutor)); }
-inline constexpr TutorT Tutor{};
+inline constexpr auto Tutor = storm::fields_of<::Tutor>;
 } // namespace fields
 
 #endif // TESTS_QUERY_TEST_M2M_MODELS_H

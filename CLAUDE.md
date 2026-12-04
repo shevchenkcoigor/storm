@@ -589,12 +589,19 @@ measured by running the same writer against `ClauseSizer` (#682), so the clause 
 
 **Field selectors — `fields::Model.field` (#518)**: the ONLY selector spelling. Both
 predecessors are removed (BREAKING): `f<^^Person::age>()` is deleted, and a raw
-`^^Model::member` in a selector position is a compile error. Declared per model in two
-mechanical lines that name no fields, so they cannot drift:
-`struct PersonT; consteval { std::meta::define_aggregate(^^PersonT, storm::field_specs_for(^^Person)); }
-inline constexpr PersonT Person{};` — placed AFTER the struct, at namespace scope (a
-`namespace fields` nested in an anonymous namespace makes every unqualified `fields::` in
-that TU ambiguous), in a header that has `#include <meta>` and comes after `import storm;`.
+`^^Model::member` in a selector position is a compile error. Declared per model in ONE
+line that names no fields, so it cannot drift (#943):
+`namespace fields { inline constexpr auto Person = storm::fields_of<::Person>; }` — placed AFTER the
+struct, at namespace scope (a `namespace fields` nested in an anonymous namespace makes every
+unqualified `fields::` in that TU ambiguous), in a header that comes after `import storm;`; the line
+names no `std::meta::`. `::Person` is required (the unqualified name is the variable being
+declared); a model inside a namespace is spelled fully, `storm::fields_of<ns::Model>`.
+`fields_of<T>` is a variable template over `FieldsOf<T>`, whose nested `type` is completed by a
+`consteval` `define_aggregate` in the same instantiation (P2996R13 §4.4.8). The old two-line form
+(`struct PersonT; consteval { define_aggregate(...) } inline constexpr PersonT Person{};`) still
+works, and is REQUIRED for a model that several module units include in their GMF and
+import each other (benchmarks: `shared/models/*.h`, `benchmarks/*.hpp`) — clang-p2996 cannot merge
+`FieldsOf<T>::type` across BMIs (the #464 class; see FIELD_SELECTORS.md). C++26 can complete a class but cannot inject a namespace-scope variable, so one line is the floor; revisit if declaration injection (P3294 family) lands. `fuzz/fuzz_models.h` stays on the two-line form only because `ninja-fuzz` is CI-only and was not verified locally.
 `field_specs_for` emits ONE OF TWO proxies per member: a column (incl. FK) gets
 `FieldRef<M>`, which derives from the stateless `where::Field<M>` and so inherits the whole
 comparison surface — that inheritance is what makes the bare `fields::Person.age == 30`

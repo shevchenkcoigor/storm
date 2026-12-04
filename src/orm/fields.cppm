@@ -192,4 +192,20 @@ export namespace storm::meta {
         return specs;
     }
 
+    // One-line model declaration (#943): `namespace fields { inline constexpr auto Person =
+    // storm::fields_of<::Person>; }`. The nested `type` is completed in the SAME instantiation
+    // as the define_aggregate call (P2996R13 4.4.8), which is what makes the template legal.
+    template <typename T>
+        requires Entity<T>
+    struct FieldsOf {
+        struct type;
+        consteval {
+            std::meta::define_aggregate(^^type, field_specs_for(^^T));
+        }
+    };
+
+    template <typename T>
+        requires Entity<T>
+    inline constexpr typename FieldsOf<T>::type fields_of{};
+
 } // namespace storm::meta

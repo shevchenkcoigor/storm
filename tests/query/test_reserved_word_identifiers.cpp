@@ -77,26 +77,12 @@ struct LegacyItem {
 };
 
 namespace fields {
-    struct GroupT;
-    struct OrderT;
-    struct CheckT;
-    struct JoinT;
-    struct LegacyOwnerT;
-    struct LegacyItemT;
-    consteval {
-        std::meta::define_aggregate(^^GroupT, storm::field_specs_for(^^Group));
-        std::meta::define_aggregate(^^OrderT, storm::field_specs_for(^^Order));
-        std::meta::define_aggregate(^^CheckT, storm::field_specs_for(^^Check));
-        std::meta::define_aggregate(^^JoinT, storm::field_specs_for(^^Join));
-        std::meta::define_aggregate(^^LegacyOwnerT, storm::field_specs_for(^^LegacyOwner));
-        std::meta::define_aggregate(^^LegacyItemT, storm::field_specs_for(^^LegacyItem));
-    }
-    inline constexpr GroupT       Group{};
-    inline constexpr OrderT       Order{};
-    inline constexpr CheckT       Check{};
-    inline constexpr JoinT        Join{};
-    inline constexpr LegacyOwnerT LegacyOwner{};
-    inline constexpr LegacyItemT  LegacyItem{};
+    inline constexpr auto Group       = storm::fields_of<::Group>;
+    inline constexpr auto Order       = storm::fields_of<::Order>;
+    inline constexpr auto Check       = storm::fields_of<::Check>;
+    inline constexpr auto Join        = storm::fields_of<::Join>;
+    inline constexpr auto LegacyOwner = storm::fields_of<::LegacyOwner>;
+    inline constexpr auto LegacyItem  = storm::fields_of<::LegacyItem>;
 } // namespace fields
 
 namespace {

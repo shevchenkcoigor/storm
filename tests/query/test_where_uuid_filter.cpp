@@ -90,23 +90,11 @@ namespace {
 
 namespace fields {
 
-    struct UuidFilterDocT;
-    consteval {
-        std::meta::define_aggregate(^^UuidFilterDocT, field_specs_for(^^UuidFilterDoc));
-    }
-    inline constexpr UuidFilterDocT UuidFilterDoc{};
+    inline constexpr auto UuidFilterDoc = storm::fields_of<::UuidFilterDoc>;
 
-    struct UuidFkOwnerT;
-    consteval {
-        std::meta::define_aggregate(^^UuidFkOwnerT, field_specs_for(^^UuidFkOwner));
-    }
-    inline constexpr UuidFkOwnerT UuidFkOwner{};
+    inline constexpr auto UuidFkOwner = storm::fields_of<::UuidFkOwner>;
 
-    struct UuidFkChildT;
-    consteval {
-        std::meta::define_aggregate(^^UuidFkChildT, field_specs_for(^^UuidFkChild));
-    }
-    inline constexpr UuidFkChildT UuidFkChild{};
+    inline constexpr auto UuidFkChild = storm::fields_of<::UuidFkChild>;
 
 } // namespace fields
 

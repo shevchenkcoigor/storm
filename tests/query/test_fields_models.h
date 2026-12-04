@@ -43,19 +43,13 @@ struct FSPersonExtra {
 
 namespace fields {
 
-// The 2-line user-side declaration this issue standardises. No field names, so
-// it cannot drift when a model gains or loses a member.
-struct FSPersonT;
-consteval { std::meta::define_aggregate(^^FSPersonT, field_specs_for(^^FSPerson)); }
-inline constexpr FSPersonT FSPerson{};
+// The one-line user-side declaration (#943). No field names, so it cannot drift when a
+// model gains or loses a member. FSArticle carries a relation member (RelationRef).
+inline constexpr auto FSPerson = storm::fields_of<::FSPerson>;
 
-struct FSArticleT;
-consteval { std::meta::define_aggregate(^^FSArticleT, field_specs_for(^^FSArticle)); }
-inline constexpr FSArticleT FSArticle{};
+inline constexpr auto FSArticle = storm::fields_of<::FSArticle>;
 
-struct FSPersonExtraT;
-consteval { std::meta::define_aggregate(^^FSPersonExtraT, field_specs_for(^^FSPersonExtra)); }
-inline constexpr FSPersonExtraT FSPersonExtra{};
+inline constexpr auto FSPersonExtra = storm::fields_of<::FSPersonExtra>;
 
 } // namespace fields
 

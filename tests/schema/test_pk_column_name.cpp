@@ -167,23 +167,11 @@ namespace {
 // unqualified `fields::` reference in this TU ambiguous against the global one.
 namespace fields {
 
-    struct WidgetT;
-    consteval {
-        std::meta::define_aggregate(^^WidgetT, field_specs_for(^^Widget));
-    }
-    inline constexpr WidgetT Widget{};
+    inline constexpr auto Widget = storm::fields_of<::Widget>;
 
-    struct ItemT;
-    consteval {
-        std::meta::define_aggregate(^^ItemT, field_specs_for(^^Item));
-    }
-    inline constexpr ItemT Item{};
+    inline constexpr auto Item = storm::fields_of<::Item>;
 
-    struct HeroT;
-    consteval {
-        std::meta::define_aggregate(^^HeroT, field_specs_for(^^Hero));
-    }
-    inline constexpr HeroT Hero{};
+    inline constexpr auto Hero = storm::fields_of<::Hero>;
 } // namespace fields
 
 // ============================================================================

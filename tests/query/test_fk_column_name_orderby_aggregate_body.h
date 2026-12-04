@@ -46,9 +46,7 @@ struct NullableSenderMessage {
 };
 
 namespace fields {
-struct NullableSenderMessageT;
-consteval { std::meta::define_aggregate(^^NullableSenderMessageT, field_specs_for(^^NullableSenderMessage)); }
-inline constexpr NullableSenderMessageT NullableSenderMessage{};
+inline constexpr auto NullableSenderMessage = storm::fields_of<::NullableSenderMessage>;
 } // namespace fields
 
 namespace {

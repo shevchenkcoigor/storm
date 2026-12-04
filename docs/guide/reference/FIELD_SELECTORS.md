@@ -17,7 +17,7 @@ The model is named once per field. No wrapper, no `^^`, no macro.
 
 ## Declaring the proxies
 
-Two mechanical lines per model, placed **after** the model struct is complete:
+One line per model, placed **after** the model struct is complete:
 
 ```cpp
 struct Person {
@@ -26,13 +26,7 @@ struct Person {
     int                      age{};
 };
 
-namespace fields {
-
-struct PersonT;
-consteval { std::meta::define_aggregate(^^PersonT, storm::field_specs_for(^^Person)); }
-inline constexpr PersonT Person{};
-
-} // namespace fields
+namespace fields { inline constexpr auto Person = storm::fields_of<::Person>; }
 ```
 
 The declaration names **no fields**, so it cannot drift: add or remove a member
@@ -40,18 +34,45 @@ and the proxy follows automatically on the next build.
 
 Requirements:
 
-- the header needs `#include <meta>` — `import std;` does not export `std::meta::`;
-- it must come **after** `import storm;`, because `field_specs_for` is a
-  function, a harder dependency than the `[[= storm::*]]` annotations;
-- put the block at **namespace scope**. A `namespace fields` nested inside an
+- it must come **after** `import storm;`, because `fields_of` is a variable template,
+  a harder dependency than the `[[= storm::*]]` annotations;
+- write `::Person` (global qualification) in the argument: inside `namespace fields`
+  the unqualified name is the variable being declared;
+- put the line at **namespace scope**. A `namespace fields` nested inside an
   anonymous namespace makes every unqualified `fields::` in that translation
   unit ambiguous against the global one.
+
+The older two-line form still works and produces the same proxy:
+
+```cpp
+namespace fields {
+struct PersonT;
+consteval { std::meta::define_aggregate(^^PersonT, storm::field_specs_for(^^Person)); }
+inline constexpr PersonT Person{};
+}
+```
+
+The two-line form spells `std::meta::define_aggregate`, so its header needs `#include <meta>`
+(`import std;` does not export `std::meta::`). The one-line form does not name `std::meta::`
+at all: the `define_aggregate` call lives inside `storm::fields_of`, completed in the same
+template instantiation (P2996R13 §4.4.8).
+
+**Limitation — keep the two-line form for a model that several C++ module units include
+and import each other.** `fields_of<Model>` is a template specialization, and clang-p2996 cannot
+merge its `define_aggregate`-built member list across BMIs: when a module unit includes the
+model header in its global module fragment AND imports another module that did the same, it
+reports `'FieldsOf<Model>::type::x' from module 'storm_orm_fields' is not present in definition
+... provided earlier` (the #464 class of failure). Ordinary test and application TUs are
+unaffected; the shared models the benchmark modules pull in (`shared/models/*.h`,
+`benchmarks/*.hpp`) therefore keep the two-line form.
 
 For a model inside a namespace, declare the proxies in the same namespace and
 spell them fully:
 
 ```cpp
-namespace bench { struct Run { /* … */ }; namespace fields { /* … */ } }
+namespace bench { struct Run { /* … */ }; namespace fields {
+    inline constexpr auto Run = storm::fields_of<bench::Run>;
+} }
 
 qs.order_by<bench::fields::Run.id>()
 ```

@@ -402,82 +402,44 @@ struct BothSidesLink {
 // names, so they cannot drift when a model gains or loses a member.
 namespace fields {
 
-struct OrderLineT;
-consteval { std::meta::define_aggregate(^^OrderLineT, field_specs_for(^^OrderLine)); }
-inline constexpr OrderLineT OrderLine{};
+inline constexpr auto OrderLine = storm::fields_of<::OrderLine>;
 
-struct InventoryT;
-consteval { std::meta::define_aggregate(^^InventoryT, field_specs_for(^^Inventory)); }
-inline constexpr InventoryT Inventory{};
+inline constexpr auto Inventory = storm::fields_of<::Inventory>;
 
-struct LedgerT;
-consteval { std::meta::define_aggregate(^^LedgerT, field_specs_for(^^Ledger)); }
-inline constexpr LedgerT Ledger{};
+inline constexpr auto Ledger = storm::fields_of<::Ledger>;
 
-struct WidgetT;
-consteval { std::meta::define_aggregate(^^WidgetT, field_specs_for(^^Widget)); }
-inline constexpr WidgetT Widget{};
+inline constexpr auto Widget = storm::fields_of<::Widget>;
 
-struct StockEntryT;
-consteval { std::meta::define_aggregate(^^StockEntryT, field_specs_for(^^StockEntry)); }
-inline constexpr StockEntryT StockEntry{};
+inline constexpr auto StockEntry = storm::fields_of<::StockEntry>;
 
-struct LedgerWithTagsT;
-consteval { std::meta::define_aggregate(^^LedgerWithTagsT, field_specs_for(^^LedgerWithTags)); }
-inline constexpr LedgerWithTagsT LedgerWithTags{};
+inline constexpr auto LedgerWithTags = storm::fields_of<::LedgerWithTags>;
 
-struct OptionalShipmentT;
-consteval { std::meta::define_aggregate(^^OptionalShipmentT, field_specs_for(^^OptionalShipment)); }
-inline constexpr OptionalShipmentT OptionalShipment{};
+inline constexpr auto OptionalShipment = storm::fields_of<::OptionalShipment>;
 
-struct OrderLineWithShipmentsT;
-consteval { std::meta::define_aggregate(^^OrderLineWithShipmentsT, field_specs_for(^^OrderLineWithShipments)); }
-inline constexpr OrderLineWithShipmentsT OrderLineWithShipments{};
+inline constexpr auto OrderLineWithShipments = storm::fields_of<::OrderLineWithShipments>;
 
-struct ShelfAssignmentT;
-consteval { std::meta::define_aggregate(^^ShelfAssignmentT, field_specs_for(^^ShelfAssignment)); }
-inline constexpr ShelfAssignmentT ShelfAssignment{};
+inline constexpr auto ShelfAssignment = storm::fields_of<::ShelfAssignment>;
 
-struct ParcelNoteT;
-consteval { std::meta::define_aggregate(^^ParcelNoteT, field_specs_for(^^ParcelNote)); }
-inline constexpr ParcelNoteT ParcelNote{};
+inline constexpr auto ParcelNote = storm::fields_of<::ParcelNote>;
 
-struct ParcelPairT;
-consteval { std::meta::define_aggregate(^^ParcelPairT, field_specs_for(^^ParcelPair)); }
-inline constexpr ParcelPairT ParcelPair{};
+inline constexpr auto ParcelPair = storm::fields_of<::ParcelPair>;
 
-struct ParcelT;
-consteval { std::meta::define_aggregate(^^ParcelT, field_specs_for(^^Parcel)); }
-inline constexpr ParcelT Parcel{};
+inline constexpr auto Parcel = storm::fields_of<::Parcel>;
 
-struct ParcelHolderT;
-consteval { std::meta::define_aggregate(^^ParcelHolderT, field_specs_for(^^ParcelHolder)); }
-inline constexpr ParcelHolderT ParcelHolder{};
+inline constexpr auto ParcelHolder = storm::fields_of<::ParcelHolder>;
 
-struct ShipmentT;
-consteval { std::meta::define_aggregate(^^ShipmentT, field_specs_for(^^Shipment)); }
-inline constexpr ShipmentT Shipment{};
+inline constexpr auto Shipment = storm::fields_of<::Shipment>;
 
-struct TagRegistryT;
-consteval { std::meta::define_aggregate(^^TagRegistryT, field_specs_for(^^TagRegistry)); }
-inline constexpr TagRegistryT TagRegistry{};
+inline constexpr auto TagRegistry = storm::fields_of<::TagRegistry>;
 
 // #536 — through-model m2m over composite PKs.
-struct RegionEntryT;
-consteval { std::meta::define_aggregate(^^RegionEntryT, field_specs_for(^^RegionEntry)); }
-inline constexpr RegionEntryT RegionEntry{};
+inline constexpr auto RegionEntry = storm::fields_of<::RegionEntry>;
 
-struct ShelfOwnerT;
-consteval { std::meta::define_aggregate(^^ShelfOwnerT, field_specs_for(^^ShelfOwner)); }
-inline constexpr ShelfOwnerT ShelfOwner{};
+inline constexpr auto ShelfOwner = storm::fields_of<::ShelfOwner>;
 
-struct FkPartEntryT;
-consteval { std::meta::define_aggregate(^^FkPartEntryT, field_specs_for(^^FkPartEntry)); }
-inline constexpr FkPartEntryT FkPartEntry{};
+inline constexpr auto FkPartEntry = storm::fields_of<::FkPartEntry>;
 
-struct BothSidesOwnerT;
-consteval { std::meta::define_aggregate(^^BothSidesOwnerT, field_specs_for(^^BothSidesOwner)); }
-inline constexpr BothSidesOwnerT BothSidesOwner{};
+inline constexpr auto BothSidesOwner = storm::fields_of<::BothSidesOwner>;
 } // namespace fields
 
 #endif // STORM_TESTS_TEST_COMPOSITE_PK_MODELS_H

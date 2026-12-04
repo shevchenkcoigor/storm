@@ -75,11 +75,7 @@ namespace {
 
     // fields:: selector proxies (#518).
     namespace fields {
-        struct MockPersonT;
-        consteval {
-            std::meta::define_aggregate(^^MockPersonT, field_specs_for(^^MockPerson));
-        }
-        inline constexpr MockPersonT MockPerson{};
+        inline constexpr auto MockPerson = storm::fields_of<::MockPerson>;
     } // namespace fields
 
     // Test model with optional fields
@@ -1567,11 +1563,7 @@ namespace {
 
     // fields:: selector proxies (#518).
     namespace fields {
-        struct MockMessageT;
-        consteval {
-            std::meta::define_aggregate(^^MockMessageT, field_specs_for(^^MockMessage));
-        }
-        inline constexpr MockMessageT MockMessage{};
+        inline constexpr auto MockMessage = storm::fields_of<::MockMessage>;
     } // namespace fields
 
     class JoinMockErrorTest : public ::testing::Test {
@@ -3805,11 +3797,7 @@ namespace {
 
     // fields:: selector proxies (#518).
     namespace fields {
-        struct MockStudentT;
-        consteval {
-            std::meta::define_aggregate(^^MockStudentT, field_specs_for(^^MockStudent));
-        }
-        inline constexpr MockStudentT MockStudent{};
+        inline constexpr auto MockStudent = storm::fields_of<::MockStudent>;
     } // namespace fields
 
     TEST_F(ORMMockErrorTest, M2MSelectFailsOnStepError) {
@@ -3971,11 +3959,7 @@ namespace {
 
     // fields:: selector proxies (#518).
     namespace fields {
-        struct MockMemberT;
-        consteval {
-            std::meta::define_aggregate(^^MockMemberT, field_specs_for(^^MockMember));
-        }
-        inline constexpr MockMemberT MockMember{};
+        inline constexpr auto MockMember = storm::fields_of<::MockMember>;
     } // namespace fields
 
     // Prepare order: calls 1-3 = connection/BEGIN bring-up, 4 = Q1, 5 = Q2a
