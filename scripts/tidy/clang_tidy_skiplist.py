@@ -129,6 +129,12 @@ from typing import Iterable, Iterator
 #   fuzz/ edit never actually blocked a commit, but for the wrong reason (a
 #   message match, not a reviewed skip-list entry). Listing them explicitly
 #   is what #550 changed the mechanism to require.
+#
+#   fuzz/fuzz_oracle.h (#120) - a textual header included AFTER its includer's
+#   `import storm; import std;`. It names std:: types it never declares itself
+#   (they come from the includer's `import std;`), so a standalone parse fails
+#   with `use of undeclared identifier 'std'`; like the harnesses, it has no
+#   compile_commands entry either.
 # src/ #include fragments (#671) -> the module unit whose purview #includes them.
 # Never linted standalone (they are KNOWN_UNPARSEABLE below), but --diff lints a
 # staged fragment's changed lines through the parent's compile command
@@ -146,6 +152,8 @@ KNOWN_UNPARSEABLE = frozenset((
     "fuzz/fuzz_where_int.cpp",
     "fuzz/fuzz_where_string.cpp",
     "fuzz/fuzz_models.h",
+    "fuzz/fuzz_update.cpp",
+    "fuzz/fuzz_oracle.h",
     "shared/query_builder.hpp",
     "shared/query_builder_resolve.hpp",
     "shared/query_builder_values.hpp",

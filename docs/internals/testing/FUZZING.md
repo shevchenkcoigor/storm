@@ -11,6 +11,7 @@ Storm uses **libFuzzer** (built into the custom Clang at `../clang-p2996/`) to s
 | `fuzz_like_pattern` | LIKE patterns with adversarial input (null bytes, `%`, `_`, quotes, unicode) |
 | `fuzz_batch_insert` | Batch insert sizes around the SQLite 999-parameter limit |
 | `fuzz_connection_string` | Malformed connection strings passed to `DefaultConnection::set()` |
+| `fuzz_update` | UPDATE — single object, bulk (`std::span`), `where().update<cols...>()`, `update_all<cols...>()` — **result-checked** against a raw-SQL twin (see [Result-checking harnesses](#result-checking-harnesses-the-oracle)) |
 
 ### How harnesses work
 
@@ -23,8 +24,40 @@ Each harness receives a random byte sequence from libFuzzer and uses it as **run
 | `fuzz_like_pattern` | Fuzz bytes → `std::string` LIKE pattern (null bytes, `%`, `_`, quotes, unicode) |
 | `fuzz_batch_insert` | Input **size** (mod 1100) → batch count; byte **values** → row field values; probes around the SQLite 999-param boundary |
 | `fuzz_connection_string` | Fuzz bytes → raw connection string passed to `DefaultConnection::set()` |
+| `fuzz_update` | Byte 0 → operation, byte 1 → seeded row count (1-8), then the operation's objects / SET-column pack / WHERE expression / prototype, and last the seed rows' values |
 
-SQL errors (e.g. malformed patterns) are **expected and caught** inside every harness. Only crashes or sanitizer reports (ASAN/UBSAN) indicate real bugs.
+In the five original harnesses SQL errors (e.g. malformed patterns) are **expected and caught**, and only crashes or sanitizer reports (ASAN/UBSAN) indicate real bugs. `fuzz_update` also checks what the operation *did* — next section.
+
+## Result-checking harnesses (the oracle)
+
+A harness that only checks "no crash" passes a wrong row, a wrong stored value or a lost UPDATE silently. The result-checking harnesses (#120) compare the result against SQLite itself, through the shared helper `fuzz/fuzz_oracle.h`:
+
+- **Two databases per input.** The operation runs through Storm on DB A (the thread's `DefaultConnection`) and as hand-written SQL, with the same bound values, on DB B — a raw `sqlite3` handle whose schema is replayed from DB A's `sqlite_master` (`open_twin`), so the twin's DDL is exactly what Storm emitted.
+- **Full dump + diff.** `dump()` reads every user table ordered by its primary key; `first_difference()` compares the two dumps cell by cell (storage class and bytes; column affinity converts some values before they are stored, so e.g. `'1'` written to an INTEGER column is stored as `1` and cannot be told apart). SQLite is the reference for WHERE, collation and NULL semantics — nothing is re-implemented in C++.
+- **Fresh state per input.** Both databases are rebuilt and reseeded at the start of every input, so a crash file reproduces on its own.
+- **`fuzz_fail(...)`** prints the reason and both dumps, then `std::abort()`s. The result-checking harnesses have no `catch (...)` at all (Storm reports errors through `std::expected`, so an escaping exception is itself a finding), and libFuzzer keeps the input as a `crash-*` reproducer.
+- **`ByteReader`** decodes the input. `<fuzzer/FuzzedDataProvider.h>` is not installed in the native clang-p2996 toolchain (it lives only in the compiler-rt sources), so the helper carries a tiny reader instead; reads past the end yield zeros, so every input — the empty one too — decodes to a complete operation.
+- **`StatementLog`** records the SQL Storm actually executed on DB A (`sqlite3_trace_v2`), and `check_update_set_columns()` requires every UPDATE's SET list to be exactly the expected columns, each once. An UPDATE from which no SET column parses fails too, so a change in Storm's spacing or quoting cannot make the check pass vacuously.
+
+`fuzz_update` checks, for every input:
+
+| Property | How |
+|---|---|
+| Error agreement | Storm failing while the raw SQL succeeds, or the reverse, is a finding; both failing is fine (the model has `unique` + `max_length<12>` on `name`, so duplicate and over-long names fail on both sides) |
+| Rows affected | On success, the `sqlite3_total_changes()` delta of DB A equals DB B's |
+| PK unchanged, unmatched rows byte-identical | Implied by the cell-by-cell diff: the twin never writes a key and leaves unmatched rows as seeded, so A must too |
+| Empty `where()` refused | `update<cols...>()` with no `where()` must return an error, run no UPDATE, and leave DB A byte-identical to the seed |
+| Exact SET list | Every executed UPDATE assigns exactly the expected columns, each once: the listed pack plus `updated_at` when unlisted, or every non-PK column for a whole-row update (a key in SET, a missing column or a duplicate all fail); a successful non-empty operation must have run an UPDATE |
+
+The WHERE of a conditional update is one term, two terms joined by AND / OR, or three terms nested either way — `(t1 op t2) op t3` and `t1 op (t2 op t3)` — over the six comparison operators, `in`, `between` and `is_null` / `is_not_null`. The twin parenthesises every subexpression, so Storm emitting a nested AND/OR without its parentheses changes the matched rows (AND binds tighter than OR) and is caught; two-term shapes alone could not show it.
+
+**auto_update columns.** Storm stamps an `auto_update` column with `now()` at bind time whenever it writes a row — on the whole-row paths always, and on the column-list paths whether or not the caller lists the column (`bind_conditional_set` in `update.cppm` binds a listed `auto_update` member as `now()` too, not the caller's value). The twin cannot reproduce `now()`, so it writes the sentinel `<now>` there; the comparison accepts on DB A a timestamp between the clock reads before and after the Storm call (taking the earlier and later of the two, since `system_clock` is not monotonic), and — when the operation reads the clock once (a single statement) — the same timestamp on every stamped row. Every other cell is compared exactly.
+
+**Why the SET-list check exists.** Mutant M16 of #937 (`&&` → `||` in `UpdateGrammar::is_unlisted_auto_update`) appends a listed `auto_update` column a second time: `SET value=?, updated_at=?, updated_at=?`. Both placeholders are bound to the same `now()` and SQLite keeps the rightmost assignment, so the stored rows are identical and no row comparison can see the bug on SQLite (PostgreSQL rejects the statement). The exact SET-list check catches it within the first handful of inputs.
+
+### Adding a result-checking harness
+
+Include `<sqlite3.h>`, `<cstdio>` and `<cstdlib>` (and `<meta>` for selectors) **before** `import storm; import std;`, then `#include "fuzz_oracle.h"` after them. Per input: decode the operation with `ByteReader`, open DB A with `DefaultConnection<>::set(":memory:")` + `create_table_if_not_exists`, `open_twin(a)`, seed both databases with the same raw SQL, run the Storm operation and its raw twin, then `check_agreement`, compare the dumps with `first_difference` and `fuzz_fail` on any mismatch. Each harness only chooses the operation and writes its twin.
 
 ## Build
 
@@ -58,14 +91,15 @@ pulls in the libFuzzer runtime and replaces `main()`). The storm library
 ./build/fuzz/fuzz/fuzz_like_pattern     -runs=100
 ./build/fuzz/fuzz/fuzz_batch_insert     -runs=50
 ./build/fuzz/fuzz/fuzz_connection_string -runs=100
+./build/fuzz/fuzz/fuzz_update            -runs=100
 ```
 
 ### Run all harnesses at once
 
 ```bash
-mkdir -p corpus/where_string corpus/where_int corpus/like_pattern corpus/batch_insert corpus/connection_string crashes
+mkdir -p corpus/where_string corpus/where_int corpus/like_pattern corpus/batch_insert corpus/connection_string corpus/update crashes
 
-for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string; do
+for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update; do
     ./build/fuzz/fuzz/$harness corpus/${harness#fuzz_}/ -artifact_prefix=crashes/ -max_total_time=60
 done
 ```
@@ -97,7 +131,7 @@ On subsequent runs libFuzzer resumes from the saved corpus:
 
 ## Reproduce a Crash
 
-When libFuzzer finds a crash it writes a file like `crash-<sha1hash>`. Reproduce it with:
+When libFuzzer finds a crash it writes a file like `crash-<sha1hash>`. For a result-checking harness the crash is the oracle's `std::abort()`, and the log above it shows the failed check and both database dumps. Reproduce it with:
 
 ```bash
 ./build/fuzz/fuzz/fuzz_where_string crash-<hash>
@@ -137,7 +171,7 @@ Any per-insert memory leak accumulates across all iterations and becomes large a
 
 ```bash
 # Run all harnesses with exit-time LSAN using saved corpus (fast — reuses prior coverage)
-for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string; do
+for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update; do
     ASAN_OPTIONS=detect_leaks=1:leak_check_at_exit=1 \
         ./build/fuzz/fuzz/$harness corpus/${harness#fuzz_}/ -runs=50000
 done
@@ -178,7 +212,8 @@ The fuzz harnesses are **not registered with CTest**. They will not appear in `c
 
 1. Create `fuzz/fuzz_<name>.cpp` following the pattern in existing harnesses:
    - `LLVMFuzzerInitialize` — one-time DB setup
-   - `LLVMFuzzerTestOneInput` — exercise one fuzz path; catch all exceptions
+   - `LLVMFuzzerTestOneInput` — exercise one fuzz path; catch all exceptions (or, for a result-checking
+     harness, check the result through `fuzz_oracle.h` — see [above](#adding-a-result-checking-harness))
    - Name fields with the `fields::FuzzModel.<member>` selectors declared in `fuzz_models.h`, and
      `#include <meta>` before `import storm; import std;` (the selectors need `std::meta::`)
 2. Add `add_fuzz_harness(fuzz_<name>)` to `fuzz/CMakeLists.txt`
