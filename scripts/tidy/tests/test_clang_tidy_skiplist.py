@@ -55,12 +55,16 @@ class KnownUnparseableTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(skiplist.is_known_unparseable(path))
 
-    def test_fuzz_files_are_known_unparseable(self):
-        # They import storm and have no compile_commands entry (ENABLE_FUZZING is
-        # off by default). Unlisted, a staged fuzz/ edit would block forever.
-        for path in ("fuzz/fuzz_batch_insert.cpp", "fuzz/fuzz_connection_string.cpp",
-                     "fuzz/fuzz_like_pattern.cpp", "fuzz/fuzz_where_int.cpp",
-                     "fuzz/fuzz_where_string.cpp", "fuzz/fuzz_models.h"):
+    def test_every_fuzz_source_on_disk_is_known_unparseable(self):
+        # They import storm (or rely on their includer's imports) and have no
+        # compile_commands entry (ENABLE_FUZZING is off by default). Unlisted, a
+        # staged fuzz/ edit would block forever - so a new harness or header must
+        # be added to the list, which this globs for instead of a hand-kept tuple.
+        on_disk = sorted(p.relative_to(REPO_ROOT).as_posix()
+                         for ext in ("*.cpp", "*.h", "*.hpp")
+                         for p in (REPO_ROOT / "fuzz").glob(ext))
+        self.assertIn("fuzz/fuzz_models.h", on_disk)  # the glob itself still finds files
+        for path in on_disk:
             with self.subTest(path=path):
                 self.assertTrue(skiplist.is_known_unparseable(path))
 

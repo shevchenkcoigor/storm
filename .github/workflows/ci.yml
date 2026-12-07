@@ -773,7 +773,7 @@ jobs:
           bin="$PWD/build/fuzz/fuzz"
           out="$PWD/build/fuzz/smoke"
           failed=""
-          for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string; do
+          for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update; do
             mkdir -p "$out/$harness/crashes" "$out/$harness/cwd"
             echo "::group::$harness"
             if (cd "$out/$harness/cwd" && "$bin/$harness" -runs="$FUZZ_RUNS" -seed=1 \
