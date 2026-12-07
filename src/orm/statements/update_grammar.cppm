@@ -119,7 +119,7 @@ export namespace storm::orm::statements {
         // composite primary_part members too (#500).
         template <std::meta::info... Members>
         static consteval auto is_unlisted_auto_update(std::meta::info member) -> bool {
-            return is_auto_update_field(member) && !Base::is_pk_member(member) && ((member != Members) && ...);
+            return is_auto_update_field(member) && !Base::is_pk_member(member) && ((member != Members) || ...);
         }
 
         // Build the SET clause for the explicit Members... pack, then append any
