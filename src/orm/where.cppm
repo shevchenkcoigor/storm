@@ -83,24 +83,26 @@ export namespace storm::orm::where {
         }
     };
 
-    // LIKE expression: field.like("pattern%")
+    // LIKE expression: field.like("pattern%"), ilike() and the literal matchers (LikeKind, where_ops)
     struct LikeExpr {
         std::string field_name_;
         std::string pattern_;
         // Owning model (#785); see ColumnQualifier. Empty for a hand-built node.
         std::string_view owner_;
-        // ilike() (#814): `lower(col) LIKE lower(?)`. The expression layer has no dialect, so one
-        // portable spelling stands in for PostgreSQL's ILIKE. A flag, not a new ExpressionVariant
-        // alternative: each alternative costs compile time in every TU.
-        bool case_insensitive_ = false;
+        LikeKind         kind_ = LikeKind::Pattern;
 
         [[nodiscard]] __attribute__((always_inline)) auto to_sql() const -> std::string {
             return to_sql_with_column(field_name_);
         }
 
         [[nodiscard]] auto to_sql_with_column(std::string_view column) const -> std::string {
-            if (!case_insensitive_) {
+            switch (kind_) {
+            case LikeKind::Pattern:
                 return with_suffix(column, " LIKE ?");
+            case LikeKind::Literal:
+                return with_suffix(column, literal_like_sql);
+            case LikeKind::CaseInsensitive:
+                break;
             }
             std::string sql = "lower(";
             sql += column;
@@ -401,16 +403,23 @@ export namespace storm::orm::where {
     // CollatedField::like so the two bodies cannot drift (same rationale as make_in_expr's
     // #578 note).
     [[nodiscard]] inline auto make_like_expr(
-            std::string field_name, std::string_view pattern, std::string_view owner, bool case_insensitive = false
+            std::string field_name, std::string pattern, std::string_view owner, LikeKind kind = LikeKind::Pattern
     ) -> Expr {
         return Expr(
                 std::make_shared<ExpressionVariant>(LikeExpr{
-                        .field_name_       = std::move(field_name),
-                        .pattern_          = std::string(pattern),
-                        .owner_            = owner,
-                        .case_insensitive_ = case_insensitive
+                        .field_name_ = std::move(field_name),
+                        .pattern_    = std::move(pattern),
+                        .owner_      = owner,
+                        .kind_       = kind
                 })
         );
+    }
+
+    // startswith()/endswith()/contains() (#950): `text` matched as plain characters.
+    [[nodiscard]] inline auto
+    make_literal_like_expr(std::string field_name, std::string_view text, LiteralMatch match, std::string_view owner)
+            -> Expr {
+        return make_like_expr(std::move(field_name), literal_like_pattern(text, match), owner, LikeKind::Literal);
     }
 
     // Build a value-owning BetweenExpr from its bounds. Both bounds go through normalize_operand
@@ -507,6 +516,11 @@ export namespace storm::orm::where {
     concept OrderableOperand = ComparableOperand<MemberInfo, V> && !std::is_same_v<std::decay_t<V>, utilities::UUID> &&
                                !ColumnIsUuid<MemberInfo>;
 
+    // Gate of startswith()/endswith()/contains() (#950): a std::string/std::string_view column,
+    // nullable or not. A text column is never an FK, so it is also a single column.
+    template <std::meta::info MemberInfo>
+    concept TextColumn = storm::meta::is_text_member(MemberInfo);
+
     // The name of the model a field selector belongs to — its identifier as declared, the
     // same string BaseStatement<Model>::raw_table_name_ holds — stamped on every leaf as
     // owner_ (#785). Compared, never emitted, so it stays unquoted (#828).
@@ -559,7 +573,10 @@ export namespace storm::orm::where {
         [[nodiscard]] auto is_not_null() const -> Expr requires NullableField<FieldType> { return make_null_check_expr(collated_name_, false, owner_sv); }
         auto operator==(std::nullopt_t /*unused*/)  const -> Expr requires NullableField<FieldType> { return is_null(); }
         auto operator!=(std::nullopt_t /*unused*/)  const -> Expr requires NullableField<FieldType> { return is_not_null(); }
-        [[nodiscard]] auto like(std::string_view pattern) const -> Expr { return where::make_like_expr(collated_name_, pattern, owner_sv); }
+        [[nodiscard]] auto like(std::string_view pattern) const -> Expr { return where::make_like_expr(collated_name_, std::string(pattern), owner_sv); }
+        [[nodiscard]] auto startswith(std::string_view text) const -> Expr requires TextColumn<MemberInfo> { return where::make_literal_like_expr(collated_name_, text, LiteralMatch::StartsWith, owner_sv); }
+        [[nodiscard]] auto endswith(std::string_view text)   const -> Expr requires TextColumn<MemberInfo> { return where::make_literal_like_expr(collated_name_, text, LiteralMatch::EndsWith, owner_sv); }
+        [[nodiscard]] auto contains(std::string_view text)   const -> Expr requires TextColumn<MemberInfo> { return where::make_literal_like_expr(collated_name_, text, LiteralMatch::Contains, owner_sv); }
         template <typename V> auto between(V&& min_val, V&& max_val) const -> Expr requires OrderableOperand<MemberInfo, V> { return where::make_between_expr(collated_name_, std::forward<V>(min_val), std::forward<V>(max_val), owner_sv); }
         // clang-format on
 
@@ -643,9 +660,13 @@ export namespace storm::orm::where {
         [[nodiscard]] auto is_not_null() const -> Expr requires (NullableField<FieldType> && storm::meta::SingleColumnMember<MemberInfo>) { return make_null_check_expr(std::string(field_name_sv), false, owner_sv); }
         auto operator==(std::nullopt_t /*unused*/)  const -> Expr requires (NullableField<FieldType> && storm::meta::SingleColumnMember<MemberInfo>) { return is_null(); }
         auto operator!=(std::nullopt_t /*unused*/)  const -> Expr requires (NullableField<FieldType> && storm::meta::SingleColumnMember<MemberInfo>) { return is_not_null(); }
-        [[nodiscard]] auto like(std::string_view pattern) const -> Expr requires storm::meta::SingleColumnMember<MemberInfo> { return where::make_like_expr(std::string(field_name_sv), pattern, owner_sv); }
+        [[nodiscard]] auto like(std::string_view pattern) const -> Expr requires storm::meta::SingleColumnMember<MemberInfo> { return where::make_like_expr(std::string(field_name_sv), std::string(pattern), owner_sv); }
         // Case-insensitive on every backend (#814); like() keeps the backend's own case rule.
-        [[nodiscard]] auto ilike(std::string_view pattern) const -> Expr requires storm::meta::SingleColumnMember<MemberInfo> { return where::make_like_expr(std::string(field_name_sv), pattern, owner_sv, true); }
+        [[nodiscard]] auto ilike(std::string_view pattern) const -> Expr requires storm::meta::SingleColumnMember<MemberInfo> { return where::make_like_expr(std::string(field_name_sv), std::string(pattern), owner_sv, LikeKind::CaseInsensitive); }
+        // `text` is plain characters, its %, _ and escape character escaped (#950); LIKE's case rule.
+        [[nodiscard]] auto startswith(std::string_view text) const -> Expr requires TextColumn<MemberInfo> { return where::make_literal_like_expr(std::string(field_name_sv), text, LiteralMatch::StartsWith, owner_sv); }
+        [[nodiscard]] auto endswith(std::string_view text)   const -> Expr requires TextColumn<MemberInfo> { return where::make_literal_like_expr(std::string(field_name_sv), text, LiteralMatch::EndsWith, owner_sv); }
+        [[nodiscard]] auto contains(std::string_view text)   const -> Expr requires TextColumn<MemberInfo> { return where::make_literal_like_expr(std::string(field_name_sv), text, LiteralMatch::Contains, owner_sv); }
         // clang-format on
 
         template <typename V>
