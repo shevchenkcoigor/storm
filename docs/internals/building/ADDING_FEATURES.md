@@ -135,7 +135,7 @@ entry describing the category, fixture (`benchmarks/query_benchmark.cppm` or
 
 ```bash
 cmake --preset ninja-release -DENABLE_BENCH=ON
-cmake --build --preset ninja-release
+cmake --build --preset ninja-release --target storm_bench storm_anchors
 ./build/release/benchmarks/storm_bench --benchmark_filter='Storm/YourFeature/.*'
 ```
 

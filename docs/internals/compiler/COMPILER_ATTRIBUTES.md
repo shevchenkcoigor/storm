@@ -224,13 +224,13 @@ std::expected<std::vector<T>, Error> select();
 ```bash
 # 1. Baseline measurement (before changes)
 cmake --preset ninja-release
-cmake --build --preset ninja-release
+cmake --build --preset ninja-release --target storm_bench storm_anchors
 ./build/release/benchmarks/storm_bench --benchmark_filter='Storm/WHERE/.*' --benchmark_min_time=2s > baseline.txt
 
 # 2. Make attribute changes
 
 # 3. Rebuild and measure
-cmake --build --preset ninja-release
+cmake --build --preset ninja-release --target storm_bench storm_anchors
 ./build/release/benchmarks/storm_bench --benchmark_filter='Storm/WHERE/.*' --benchmark_min_time=2s > after.txt
 
 # 4. Compare results

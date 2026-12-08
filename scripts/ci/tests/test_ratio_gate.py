@@ -406,6 +406,13 @@ def anchored_benchmark_ids():
     return ids
 
 
+class WorkflowBuildTest(unittest.TestCase):
+    def test_it_builds_only_the_binaries_it_runs(self):
+        # The release preset also enables tests and tools, so a bare build compiles storm_tests (#960).
+        builds = re.findall(r"^(?!\s*#).*?(cmake --build [^\n]*)", WORKFLOW.read_text(), re.MULTILINE)
+        self.assertEqual(builds, ["cmake --build --preset ninja-release --target storm_bench storm_anchors"])
+
+
 class WorkflowStepTest(unittest.TestCase):
     """The workflow's call of the script, run for real: a renamed flag or a moved script
     would otherwise surface only when someone dispatches the workflow by hand."""

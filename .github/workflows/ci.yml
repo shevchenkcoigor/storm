@@ -619,9 +619,9 @@ jobs:
 
       - name: Build
         if: env.RUN_HEAVY != 'false'
-        # Build the test binaries first, so a compile failure fails here
+        # Build the test binary first, so a compile failure fails here
         # rather than inside the coverage step, where it would read as a coverage drop.
-        run: cmake --build --preset ninja-debug
+        run: cmake --build --preset ninja-debug --target storm_tests
 
       - name: Run coverage and enforce 100% line threshold
         if: env.RUN_HEAVY != 'false'

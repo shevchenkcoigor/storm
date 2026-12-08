@@ -108,7 +108,7 @@ jobs:
         run: cmake --preset ninja-release
 
       - name: Build
-        run: cmake --build --preset ninja-release
+        run: cmake --build --preset ninja-release --target storm_bench storm_anchors
 
       - name: Upload binaries
         uses: actions/upload-artifact@v4

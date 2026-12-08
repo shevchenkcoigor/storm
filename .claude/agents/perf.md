@@ -22,7 +22,7 @@ You are the performance specialist for Storm ORM, with expertise in benchmarking
 - For local-dev regression diffs: `./benchmarks/scripts/compare_against_baseline.sh BASELINE=path/to/snapshot.json` (Mann-Whitney U-test). No committed baseline — runner-class binding makes that fragile; Bencher (Phase 6) owns server-side persistence. For live dashboard Storm-vs-raw baseline, see [docs/development/BENCHMARK_DASHBOARD.md](../docs/development/BENCHMARK_DASHBOARD.md).
 - Target: ≥95% of raw SQLite efficiency (≤5% overhead). CLAUDE.md mandates reverting on ANY measurable slowdown.
 - Flag regressions >5% as critical
-- Always build Release before benchmarking: `cmake --preset ninja-release && cmake --build --preset ninja-release`
+- Always build Release before benchmarking: `cmake --preset ninja-release && cmake --build --preset ninja-release --target storm_bench storm_anchors`
 
 ### 2. Batch Operation Optimization
 - **INSERT**: Adaptive threshold — bulk SQL when batch ≤ `999/field_count`; chunked transactions otherwise

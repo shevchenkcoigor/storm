@@ -123,7 +123,7 @@ gh issue view <N> --json state -q .state   # `Closes #<N>` normally closed it; e
 ```yaml
 - name: Run Benchmarks
   run: |
-    cmake --preset ninja-release && cmake --build --preset ninja-release
+    cmake --preset ninja-release && cmake --build --preset ninja-release --target storm_bench storm_anchors
     ./build/release/benchmarks/storm_bench --quick > current_perf.txt
     python3 .ci/check_regression.py baseline_perf.txt current_perf.txt --threshold 5
 ```

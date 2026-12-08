@@ -100,7 +100,7 @@ ctest --preset ninja-debug
 cmake --build --preset ninja-debug --target format
 
 # Benchmarking (Release only!)
-cmake --preset ninja-release && cmake --build --preset ninja-release
+cmake --preset ninja-release && cmake --build --preset ninja-release --target storm_bench storm_anchors
 ./build/release/benchmarks/storm_bench --quick
 ```
 
