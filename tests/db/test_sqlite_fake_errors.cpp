@@ -3517,9 +3517,9 @@ namespace {
         EXPECT_EQ(result.error().code(), SQLITE_CORRUPT);
     }
 
-    // Test: Step error in extract_simple_no_reset (aggregate.cppm:514-519)
+    // Test: Step error on the unfiltered scalar aggregate path
     // When simple aggregate (no GROUP BY) step returns error
-    TEST_F(ORMMockErrorTest, AggregateStepErrorInExtractSimpleNoReset) {
+    TEST_F(ORMMockErrorTest, AggregateStepErrorWithoutWhere) {
         FakeSqliteConfig::step_returns(SQLITE_CORRUPT);
 
         QuerySet<MockPerson> qs;
@@ -3529,9 +3529,9 @@ namespace {
         EXPECT_EQ(result.error().code(), SQLITE_CORRUPT);
     }
 
-    // Test: Step returns NO_MORE_ROWS in extract_simple_no_reset (aggregate.cppm:515-516)
+    // Test: Step returns NO_MORE_ROWS on the unfiltered scalar aggregate path
     // Returns default ResultType when no rows
-    TEST_F(ORMMockErrorTest, AggregateStepNoRowsInExtractSimpleNoReset) {
+    TEST_F(ORMMockErrorTest, AggregateStepNoRowsWithoutWhere) {
         FakeSqliteConfig::step_returns(SQLITE_DONE);
 
         QuerySet<MockPerson> qs;
