@@ -103,6 +103,12 @@ The raw baseline covers these pinned benchmarks (exact Google Benchmark names wi
   in a transaction only when `n` spans more than one chunk. `RETURNING id` is read
   back only for `insert/N:1`, since the Storm fixture sends `N=1` through the
   single-row `insert(obj)` path but `N>1` through the bulk `insert(span)` VOID path.
+  Both sides start each invocation from an empty database: the raw anchor opens a
+  new `:memory:` one, and `storm_bench` swaps its default connection for a new
+  `:memory:` database with the same schema before every INSERT-family setup
+  (`reopen_db_for_insert()` in `register.cpp`, #958). Without that, Storm inserted
+  into the rows every earlier benchmark left in its one per-process database and
+  `insert_no_return/N:1` read ~17% slower than in a fresh process.
 - `Storm/UPDATE_PK/update_pk/N:<n>` — same `BATCH_STANDARD` sweep, over the full
   Person model. `n==1` binds+executes once with no transaction; `n>1` reuses one
   prepared `UPDATE … WHERE id=?` statement across the whole batch inside a single

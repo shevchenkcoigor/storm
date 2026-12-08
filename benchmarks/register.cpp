@@ -86,6 +86,30 @@ namespace {
         return std::ranges::any_of(crud, [&](std::string_view op) { return t.operation.view() == op; });
     }
 
+    // INSERT-family tests (`insert`, `insert_no_return`; INSERT_EDGE runs
+    // `insert`). Their rows accumulate and are never cleared, so each
+    // invocation gets a fresh database — see reopen_db_for_insert().
+    consteval auto is_insert(BenchmarkTest const& t) -> bool {
+        return t.operation.view() == "insert" || t.operation.view() == "insert_no_return";
+    }
+
+    // Replaces the thread's default connection with a new `:memory:` database
+    // carrying the same schema, so an INSERT invocation starts from empty
+    // tables like the raw anchors (which open a new database per invocation)
+    // instead of from whatever earlier benchmarks left behind (#958). A new
+    // connection rather than DELETE FROM, which would leave the freed pages
+    // (and an AUTOINCREMENT counter) behind. Fixtures capture the connection
+    // when they are constructed, so this must run before the fixture is
+    // emplaced; every other fixture is re-emplaced by its own setup() and
+    // picks up the new connection then. A failed re-open aborts: timing against a broken
+    // database would publish a meaningless number.
+    auto reopen_db_for_insert() -> void {
+        if (!storm::benchmark::initialize_db()) {
+            std::cerr << "storm_bench: failed to re-open :memory: DB / create schema for an INSERT benchmark\n";
+            std::abort();
+        }
+    }
+
     struct RangeSpec {
         // Range mode (sized=true) → RangeMultiplier+Range
         // Args mode (sized=false, !args.empty()) → explicit Arg() per element
@@ -151,6 +175,10 @@ namespace {
         using Base = TrampolineBase<Fixture<Model, test>>;
         static auto setup(std::int64_t n) -> void {
             auto& opt = Base::storage();
+            if constexpr (is_insert(test)) {
+                opt.reset(); // drop the previous step's hold on the old database first
+                reopen_db_for_insert();
+            }
             opt.emplace(static_cast<int>(n));
             opt->prepare(static_cast<int>(n));
         }
