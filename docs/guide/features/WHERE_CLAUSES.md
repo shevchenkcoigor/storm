@@ -85,7 +85,7 @@ of hard-erroring inside the variant construction, and adding an arm needs no cha
 | `short`, `unsigned` (`short`/`int`/`long`/…), `char`, `signed`/`unsigned char` | ✅ | all 6, `BETWEEN`, `IN` | Fold to `int` / `int64_t` (like enums) |
 | `double`, `float` | ✅ | all 6, `BETWEEN`, `IN` | |
 | `bool` | ✅ | `==`, `!=`, `IN` | `IN` added in #625 — degenerate over a two-value domain (always reducible to `==`/`!=`), but there was no reason for the gap: `ComparisonExpr<bool>` was an arm and `InExpression<bool>` simply was not, so `.in()` hard-errored rather than being rejected. **The operand must be spelled `bool`**: unlike every other target type, `bool` is constructible from essentially every scalar and pointer, so `.in("yes", nullptr, 3.7)` would otherwise compile and bind `1, 0, 1` — discarding the string's contents. `InOperandFor` rejects those at compile time. Implementation note: `values_` is then the `std::vector<bool>` bitset specialization, whose proxy references are not `BindableType`, so `InExpression::bind_impl` iterates with a typed `const ValueType&` loop variable (each proxy converts once to a lifetime-extended `bool`; every other arm binds the existing reference unchanged) |
-| `std::string`, `std::string_view` | ✅ | all 6, `BETWEEN`, `IN`, `LIKE`, `ILIKE` (#814), `COLLATE` | `like()` case sensitivity is backend-defined; `ilike()` is not |
+| `std::string`, `std::string_view` | ✅ | all 6, `BETWEEN`, `IN`, `LIKE`, `ILIKE` (#814), `startswith`/`endswith`/`contains` (#950), `COLLATE` | `like()` and the literal matchers have backend-defined case sensitivity; `ilike()` does not |
 | enum | ✅ | all 6, `IN` | Folds to underlying `int` |
 | `std::chrono::year_month_day` | ✅ | all 6, `BETWEEN`, `IN` | Compared as `"YYYY-MM-DD"` TEXT (lexicographic == chronological) |
 | `std::chrono::system_clock::time_point` | ✅ | all 6, `BETWEEN`, `IN` | Compared as `"YYYY-MM-DD HH:MM:SS"` TEXT |
@@ -177,7 +177,40 @@ dialect to branch on. Tradeoffs:
   `collate(Collate::NoCase).like(...)` behaves exactly like `like()` there, and `ilike()` is the only
   form that stays case-insensitive under that pragma.
 - `ilike()` inherits `like()`'s escaping rules: there is no `ESCAPE` clause, so a literal `%` or `_`
-  cannot be matched.
+  cannot be matched. To match literal text, use `startswith()` / `endswith()` / `contains()` below.
+
+### startswith / endswith / contains (literal text)
+
+These three match their argument as **plain text**, not as a pattern (#950):
+
+```cpp
+// WHERE name LIKE ? ESCAPE '!'   bound: '50!%%'   -> "50% off", never "500 off"
+auto results = QuerySet<Person>()
+    .where(fields::Person.name.startswith("50%"))
+    .select();
+
+fields::Person.name.endswith("_b");          // bound: '%!_b'   -> "a_b", never "axb"
+fields::Person.nickname.contains("wow!");    // bound: '%wow!!%'
+```
+
+Every `%`, `_` and `!` (the escape character) in the argument is preceded by `!`, a `%` is added on the
+free side(s), and the SQL is `<col> LIKE ? ESCAPE '!'` on both backends. The argument is bound, never
+spliced into the SQL text.
+
+- **Text columns only**: `std::string`, `std::string_view` and their `std::optional<>`. On any other
+  column (an integer, a BLOB, an FK, …) the call is a compile error.
+- **Case rule**: the same as `like()`, so it is backend-defined. SQLite matches ASCII letters
+  case-insensitively, PostgreSQL is case-sensitive. There are no case-insensitive variants yet.
+- **Empty argument**: the pattern is only `%`, so every non-NULL value matches, including `""`.
+- **NULL**: `NULL LIKE ...` is NULL, so a NULL value never matches, as with `like()`.
+- **Escape character `!`, not a backslash**: a backslash is PostgreSQL's default `LIKE` escape and a
+  string escape in `E'...'` literals, so `!` keeps the clause the same on both backends. A backslash
+  in the argument is matched as an ordinary character.
+- They work wherever a WHERE expression does: `&&` / `||`, `having()`, a conditional
+  `update<>()` / `erase()`, and across a `join<>()` (the base column is written `t1."col"`).
+- A `collate(...)` field has them too, because it has `like()`. On SQLite the collation does not
+  change how `LIKE` matches (see the `ilike()` notes above).
+- No negated forms (`NOT LIKE`) yet.
 
 ### BETWEEN range queries
 
