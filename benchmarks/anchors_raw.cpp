@@ -53,9 +53,13 @@
  *     — UpdateStatement::execute(span) has no chunk arithmetic at all (see
  *     kBatchUpdateEdge's comment in anchors_raw_crud.hpp) — it's swept only
  *     so that Storm benchmark gets a raw counterpart at all.
+ *   - Storm/SELECT_JOIN/select_join/N:<n> for every n in dataset_standard
+ *     (#966, anchors_raw_join.hpp) — FKMessage INNER JOIN User on `sender`,
+ *     rows materialized into a plf::hive like the SELECT anchors.
  *   (#552 tier (a) — UPDATE_PK/DELETE_PK/their _EDGE sweeps, plus completing
- *   WHERE to all 4 benchmarks. Tier (b) — the JOIN family — and the rest of
- *   the ~53-category suite are deliberately left unanchored; see #552 for the
+ *   WHERE to all 4 benchmarks. Tier (b) — the JOIN family, of which only
+ *   select_join is anchored (#966) — and the rest of the ~53-category suite
+ *   are deliberately left unanchored; see #552 for the
  *   coverage analysis and the wall-clock-vs-work-covered tradeoff that ruled
  *   out AGGREGATE and SETOP despite their size.)
  *
@@ -431,6 +435,10 @@ namespace {
     // on kCreatePerson/seed_person/kInsertPersonFull/kSelectPersonCols/
     // drain_person_select/run_person_seed defined earlier in this file.
 #include "anchors_raw_crud.hpp"
+
+    // SELECT_JOIN anchor (#966) — split out the same way; needs
+    // open_memory_db()/exec()/prepare()/step_done_or_die()/column_string().
+#include "anchors_raw_join.hpp"
 
 } // namespace
 

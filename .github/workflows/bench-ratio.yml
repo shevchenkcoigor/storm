@@ -19,7 +19,7 @@ name: Bench Ratio
 #
 # Two-stage shape: `build` compiles once and uploads storm_bench + storm_anchors
 # as an artifact; `run-category` fans out over the anchored categories (where,
-# select, insert, update, delete, edge) in parallel, each downloading that same
+# select, join, insert, update, delete, edge) in parallel, each downloading that same
 # artifact instead of rebuilding. Compilation (this is C++26 reflection —
 # minutes) dominates over actually running the anchored subset (about 1.5 min
 # for where/select, about 9 min for the INSERT sweep in the first CI run), so
@@ -141,10 +141,11 @@ jobs:
         # as having a raw counterpart. Source of truth is
         # benchmarks/anchors_raw.cpp's ->Name(...) registrations +
         # kBatchStandard / kBatchInsertEdge / kBatchUpdateEdge. Every anchored
-        # benchmark has an entry; the remaining categories (JOIN, AGGREGATE,
-        # LIKE/BETWEEN/..., ORDER BY, ...) have no anchor yet and are tracked in
-        # #780. Add one matrix entry per new category rather than folding it
-        # into an existing one, and re-check this list against anchors_raw.cpp
+        # benchmark has an entry; the remaining categories (the rest of JOIN,
+        # AGGREGATE, LIKE/BETWEEN/..., ORDER BY, ...) have no anchor yet and are
+        # tracked in #780 (SELECT_JOIN/select_join is anchored since #966). Add
+        # one matrix entry per new category rather than folding it into an
+        # existing one, and re-check this list against anchors_raw.cpp
         # when it changes. A name that one binary registers and the other does
         # not fails the step as a partial match (exit 2) on purpose.
         include:
@@ -152,6 +153,8 @@ jobs:
             filter: 'Storm/WHERE/(where_int_comparison_gt|where_bool_equality|where_double_comparison|where_int_less_than)/N:10000$'
           - category: select
             filter: 'Storm/SELECT/select/N:(100|1000|10000|100000)$'
+          - category: join
+            filter: 'Storm/SELECT_JOIN/select_join/N:(100|1000|10000|100000)$'
           - category: insert
             filter: 'Storm/INSERT/insert/N:(1|10|100|500|1000|5000|10000|50000|100000)$|Storm/INSERT/insert_no_return/N:(1|10|100|500|1000|5000|10000|50000|100000)$'
           - category: update

@@ -153,6 +153,39 @@ set_property(
 message(STATUS "Benchmark executable: storm_anchors")
 
 # ============================================================================
+# storm_sqlite_orm_bench — the same operations through sqlite_orm (#966)
+# ============================================================================
+# Registers the benchmarks storm_anchors mirrors, under the same names, so the
+# bench-sqlite-orm workflow can pair raw / Storm / sqlite_orm per benchmark.
+# Built like storm_anchors and for the same reasons: a plain .cpp, textual
+# includes only, no `import storm`, no dashboard reporter. Links the same SQLite
+# library as the other two binaries (link_sqlite).
+#
+# sqlite_orm's header goes on the include path as SYSTEM, so its warnings are
+# not promoted by -Werror; Storm-owned code in this target still is.
+# SQLITE_ORM_OMITS_CODECVT drops the library's std::wstring_convert code, which
+# C++26 removes and nothing here uses.
+add_executable(storm_sqlite_orm_bench
+               "${CMAKE_CURRENT_SOURCE_DIR}/sqlite_orm_bench.cpp")
+target_link_libraries(storm_sqlite_orm_bench
+                      PRIVATE pthread $<TARGET_FILE:benchmark::benchmark>)
+add_dependencies(storm_sqlite_orm_bench benchmark::benchmark)
+link_sqlite(storm_sqlite_orm_bench)
+apply_clang_flags(storm_sqlite_orm_bench)
+target_compile_options(storm_sqlite_orm_bench PRIVATE -Werror)
+target_compile_definitions(
+  storm_sqlite_orm_bench PRIVATE BENCHMARK_STATIC_DEFINE
+                                 SQLITE_ORM_OMITS_CODECVT)
+target_include_directories(
+  storm_sqlite_orm_bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
+                                 "${CMAKE_SOURCE_DIR}/third_party")
+target_include_directories(
+  storm_sqlite_orm_bench SYSTEM PRIVATE "${sqlite_orm_SOURCE_DIR}/include"
+                                        ${_benchmark_includes})
+
+message(STATUS "Benchmark executable: storm_sqlite_orm_bench")
+
+# ============================================================================
 # storm_bench_dashboard — Issue #247
 # ============================================================================
 # Phase 1 skeleton lives in its own subdirectory so the dashboard's reflection

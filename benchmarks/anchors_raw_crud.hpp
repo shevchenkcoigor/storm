@@ -195,13 +195,16 @@ constexpr std::array kBatchUpdateEdge = {198, 199, 200};
 // replicates all four steps — anchoring only the DELETE would read as a
 // nonsensical (wildly >100%-of-raw) ratio against what that name measures.
 //
-// Deliberately NOT mirrored, both negligible next to n SQLite statements:
-// Base::prepare(n) (base.cppm) default-constructs and destroys n Person
-// objects via std::vector::clear()+push_back() before the reinsert, and
-// Base::prepare_with_insert's id write-back walks the n selected rows
-// copying `row.id` into `data()[i].id`. Both bias toward the raw anchor
-// doing slightly LESS work than Storm, same direction as (and dwarfed by)
-// the index-maintenance cost below.
+// Deliberately NOT mirrored, so Storm's timed loop does MORE work than this
+// anchor (and than storm_sqlite_orm_bench) and its % of raw understates the
+// ORM: every iteration, Base::prepare(n) (base.cppm) destroys the n Person
+// rows and rebuilds all of them through create_model() — n
+// std::format("Person{}", i) calls plus n Person constructions — and
+// Base::prepare_with_insert walks the n selected rows copying `row.id` into
+// `data()[i].id`. The raw anchor computes each bound value in place and
+// builds no rows. That is per-row fixture work of the same order as a cheap
+// bind, not negligible next to n inserts; read it as fixture overhead, not
+// ORM overhead.
 
 // Bulk-INSERT chunk size for the reinsert step: MAX_DB_VARIABLES / field_count_
 // with field_count_ = 10 for Person (ALL non-relation members, INCLUDING the

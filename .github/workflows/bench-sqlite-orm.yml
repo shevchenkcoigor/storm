@@ -1,0 +1,205 @@
+name: Bench sqlite_orm
+
+# raw SQLite / Storm / sqlite_orm comparison (#966). Prints one table per
+# category: raw time, Storm % of raw, sqlite_orm % of raw, Storm's speedup over
+# sqlite_orm and the round-to-round spread of each ratio. A measurement, not a
+# gate: nothing here is compared against a threshold, and only unusable data
+# (benchmark names that do not pair across the three binaries, mixed units,
+# broken JSON) fails a job.
+#
+# NOT part of ci.yml's `CI gate` required set: it is a manual measurement and
+# its trigger below is path- and branch-restricted.
+#
+# Same shape as bench-ratio.yml, and for the same reasons (see its header):
+# `build` compiles once and uploads the three binaries; `run-category` fans out
+# over the categories in parallel, each downloading that artifact. Within a
+# category job the three binaries run INTERLEAVED in rounds (raw, Storm,
+# sqlite_orm, raw, Storm, sqlite_orm, ...) on one runner, so runner drift
+# cancels in the ratios. What each side does, and every known difference in
+# work between them, is in benchmarks/README.md ("Storm vs sqlite_orm").
+
+on:
+  # GitHub offers "Run workflow" only for a workflow file present on the
+  # default branch, so while this file lives only on the #966 branch the
+  # dispatch trigger is inert and the push trigger below is the way to run it.
+  workflow_dispatch: {}
+  # TEMPORARY: runs the measurement whenever the #966 branch is pushed, since
+  # that branch is not merged through a pull request. Drop this `push` trigger
+  # if the branch is ever merged; after that the workflow is dispatch-only.
+  push:
+    branches: [feature/966-bench-sqlite-orm]
+
+# A new push cancels the branch's previous measurement; a manual run gets a
+# group of its own (run_id), so it is never cancelled or queued behind one.
+concurrency:
+  group: bench-sqlite-orm-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build storm_bench + storm_anchors + storm_sqlite_orm_bench
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      # Keep in sync with bench-ratio.yml and ci.yml's `test` job pin.
+      image: ghcr.io/spiritecosse/storm-ci@sha256:ae4f62771d7611c663ccb8e0061af9acc8a8a3fe604eabde4285d11a77d37a61
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Link clang-p2996 next to source dir
+        run: ln -sfn /opt/clang-p2996 "$(dirname "$GITHUB_WORKSPACE")/clang-p2996"
+
+      - name: Create libc++ modules symlink for import std;
+        # Same rationale as ci.yml's test job (issue #326).
+        run: |
+          clang_root="$(dirname "$GITHUB_WORKSPACE")/clang-p2996"
+          share_dir="$clang_root/build/share/libc++"
+          link="$share_dir/v1"
+          target="$clang_root/build/modules/c++/v1"
+          if [ -d "$target" ] && [ ! -e "$link" ]; then
+            mkdir -p "$share_dir"
+            ln -sfn "$target" "$link"
+          fi
+
+      - name: Cache CPM packages
+        uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          # Same key as bench-ratio.yml: cmake/bench.cmake carries the
+          # sqlite_orm pin, so bumping it changes the key.
+          key: cpm-ninja-release-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
+          restore-keys: |
+            cpm-ninja-release-
+            cpm-
+
+      - name: Configure
+        run: cmake --preset ninja-release
+
+      - name: Build
+        run: cmake --build --preset ninja-release --target storm_bench storm_anchors storm_sqlite_orm_bench
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          # No run_attempt in the name, overwrite on re-run: see bench-ratio.yml.
+          name: bench-sqlite-orm-binaries-${{ github.run_id }}
+          path: |
+            build/release/benchmarks/storm_bench
+            build/release/benchmarks/storm_anchors
+            build/release/benchmarks/storm_sqlite_orm_bench
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  run-category:
+    name: "raw / Storm / sqlite_orm: ${{ matrix.category }}"
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      # Must keep `container:` — the binaries carry an rpath that only resolves
+      # in this container layout (see bench-ratio.yml's run-category comment).
+      image: ghcr.io/spiritecosse/storm-ci@sha256:ae4f62771d7611c663ccb8e0061af9acc8a8a3fe604eabde4285d11a77d37a61
+    strategy:
+      fail-fast: false
+      matrix:
+        # Exactly the benchmarks storm_sqlite_orm_bench registers (its
+        # ->Name(...) calls and register_batch_standard sweeps). Each also has
+        # a raw anchor and a Storm benchmark of the same name; a name one of
+        # the three binaries lacks fails the table step (exit 2) on purpose.
+        include:
+          - category: where
+            filter: 'Storm/WHERE/(where_int_comparison_gt|where_bool_equality|where_double_comparison|where_int_less_than)/N:10000$'
+          - category: select
+            filter: 'Storm/SELECT/select/N:(100|1000|10000|100000)$'
+          - category: join
+            filter: 'Storm/SELECT_JOIN/select_join/N:(100|1000|10000|100000)$'
+          - category: insert
+            filter: 'Storm/INSERT/insert/N:(1|10|100|500|1000|5000|10000|50000|100000)$'
+          - category: update
+            filter: 'Storm/UPDATE_PK/update_pk/N:(1|10|100|500|1000|5000|10000|50000|100000)$'
+          - category: delete
+            filter: 'Storm/DELETE_PK/delete_pk/N:(1|10|100|500|1000|5000|10000|50000|100000)$'
+    env:
+      LD_LIBRARY_PATH: /opt/clang-p2996/build/lib/x86_64-unknown-linux-gnu
+    steps:
+      - name: Link clang-p2996 next to source dir
+        # Runtime dependency: the binaries load libc++ through it.
+        run: ln -sfn /opt/clang-p2996 "$(dirname "$GITHUB_WORKSPACE")/clang-p2996"
+
+      - name: Fetch the table scripts
+        # Sparse: the table script and the ratio_gate.py it imports are the only
+        # sources this job needs. Done before the download so checkout cannot
+        # clobber the binaries.
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            benchmarks/scripts/sqlite_orm_compare.py
+            benchmarks/scripts/ratio_gate.py
+          sparse-checkout-cone-mode: false
+
+      - name: Download binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: bench-sqlite-orm-binaries-${{ github.run_id }}
+
+      - name: Make binaries executable
+        # actions/upload-artifact@v4 does not preserve the exec bit.
+        run: chmod +x storm_bench storm_anchors storm_sqlite_orm_bench
+
+      - name: Run raw, Storm and sqlite_orm, interleaved (${{ matrix.category }})
+        run: |
+          for round in 1 2 3; do
+            for side in raw storm orm; do
+              case "$side" in
+                raw) binary=./storm_anchors ;;
+                storm) binary=./storm_bench ;;
+                orm) binary=./storm_sqlite_orm_bench ;;
+              esac
+              "$binary" \
+                --benchmark_filter="${{ matrix.filter }}" \
+                --benchmark_repetitions=6 \
+                --benchmark_report_aggregates_only=true \
+                --benchmark_format=json \
+                --benchmark_out="${side}_${round}.json"
+            done
+          done
+
+      - name: Print the raw / Storm / sqlite_orm table
+        # sqlite_orm_compare.py exits 0 with the table or 2 on unusable data
+        # (tested by scripts/ci/tests/test_sqlite_orm_compare.py). It prints a
+        # markdown section; the job summary lives outside the workspace, so the
+        # step appends it here.
+        run: |
+          set +e
+          python3 benchmarks/scripts/sqlite_orm_compare.py \
+            --raw raw_1.json raw_2.json raw_3.json \
+            --storm storm_1.json storm_2.json storm_3.json \
+            --sqlite-orm orm_1.json orm_2.json orm_3.json \
+            --title "raw / Storm / sqlite_orm — run ${GITHUB_RUN_NUMBER} / ${MATRIX_CATEGORY}" \
+            > table_section.md
+          status=$?
+          set -e
+          cat table_section.md
+          cat table_section.md >> "$GITHUB_STEP_SUMMARY"
+          [ -s table_section.md ] || echo "## ${MATRIX_CATEGORY}: no table (exit ${status}), see the step log" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+        env:
+          MATRIX_CATEGORY: ${{ matrix.category }}
+
+      - name: Upload JSON
+        # always(): keep the per-round JSON when the table step fails too; it is
+        # what shows which benchmark did not pair.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-sqlite-orm-${{ matrix.category }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            raw_*.json
+            storm_*.json
+            orm_*.json
+          retention-days: 30

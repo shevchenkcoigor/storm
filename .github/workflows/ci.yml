@@ -813,9 +813,9 @@ jobs:
   # configure. This job has no `actions/cache` step on purpose: every
   # `cpmaddpackage` pin is cloned for real, and a dead ref fails `cmake --preset`.
   #
-  # Two presets cover all five pins: `ninja-release` fetches stduuid,
-  # cmake-scripts, googletest and benchmark (a superset of `ninja-debug`), and
-  # `ninja-python` adds nanobind. Configure only — nothing is built, so this
+  # Two presets cover all six pins: `ninja-release` fetches stduuid,
+  # cmake-scripts, googletest, benchmark and sqlite_orm (#966, benchmarks only;
+  # a superset of `ninja-debug`), and `ninja-python` adds nanobind. Configure only — nothing is built, so this
   # costs the container pull plus a few clones.
   #
   # Runs on the nightly `schedule` (an upstream deletion between PRs) and on PRs

@@ -136,10 +136,18 @@ The raw baseline covers these pinned benchmarks (exact Google Benchmark names wi
   real chunk boundary (`999/4` fields); `update_pk_edge`'s 199 is not — the
   UPDATE path has no chunk arithmetic at all — it's swept only so that Storm
   benchmark has a raw counterpart.
+- `Storm/SELECT_JOIN/select_join/N:<n>` for every `n` in `dataset_standard` (#966,
+  `anchors_raw_join.hpp`) — `FKMessage INNER JOIN User` on the `sender` FK, `N`
+  users and `N` messages as `QueryBenchmark::prepare_join_data` seeds them. The
+  query is the one Storm emits (`t1."id", t1."text"` plus the joined sender's
+  columns; the receiver FK is neither joined nor selected), and each row is
+  materialized into a `plf::hive` of an `FKMessage`-shaped struct with the
+  sender nested. `PRAGMA foreign_keys = ON`, as on every Storm connection.
 
 (#552 tier (a) — UPDATE_PK/DELETE_PK/their `_EDGE` sweeps, plus completing
-WHERE to all four benchmarks. Everything else — ~46 remaining categories
-including JOIN and AGGREGATE — is deliberately left unanchored; see #552 for
+WHERE to all four benchmarks; #966 added `select_join`. Everything else — the
+rest of JOIN, AGGREGATE and the other categories — is deliberately left
+unanchored; see #552 for
 the coverage analysis and why AGGREGATE/SETOP in particular are poor
 candidates despite their size.)
 
@@ -221,8 +229,14 @@ benchmarks/
 ├── anchors_raw.cpp             # `storm_anchors` binary — release-time raw SQLite spot checks
 ├── anchors_raw_insert.hpp      # INSERT-family anchors (textually included by anchors_raw.cpp, not standalone)
 ├── anchors_raw_crud.hpp        # UPDATE_PK/DELETE_PK anchors (ditto)
+├── anchors_raw_join.hpp        # SELECT_JOIN anchor (ditto, #966)
+├── sqlite_orm_bench.cpp        # `storm_sqlite_orm_bench` binary — the anchored benchmarks through sqlite_orm (#966)
+├── sqlite_orm_bench_join.hpp   # its SELECT_JOIN benchmark (textually included, not standalone)
+├── sqlite_orm_bench_crud.hpp   # its INSERT/UPDATE_PK/DELETE_PK benchmarks (ditto)
 ├── scripts/
 │   ├── yaml_to_json.py             # YAML → JSON converter (runs at build time)
+│   ├── ratio_gate.py               # storm/raw ratio gate (bench-ratio.yml)
+│   ├── sqlite_orm_compare.py       # raw / Storm / sqlite_orm table (bench-sqlite-orm.yml)
 │   ├── compare_against_baseline.sh # Regression diff (Mann-Whitney U-test) — engine for local-dev
 └── tests/
     ├── benchmark_tests.yaml   # Test definitions (human-friendly source of truth)
@@ -563,6 +577,72 @@ names.
 For current, verified efficiency numbers (not stale point-in-time snapshots), run the relevant
 category locally — see [Run Benchmarks by Category](#run-benchmarks-by-category) — or check the
 job summary of the latest `Bench Ratio` workflow run described under [Regression detection](#-regression-detection).
+
+## Storm vs sqlite_orm (#966)
+
+`storm_sqlite_orm_bench` runs the raw-anchored benchmarks through
+[sqlite_orm](https://github.com/fnc12/sqlite_orm) **v1.9.1** (pinned in `cmake/bench.cmake`,
+fetched by CPM for this binary only — it is never a dependency of `libstorm`). Each benchmark
+is registered under the exact Storm name, so the three binaries pair per benchmark:
+
+| Benchmark | Sizes |
+|---|---|
+| `Storm/SELECT/select` | `N:100, 1000, 10000, 100000` |
+| `Storm/WHERE/{where_int_comparison_gt, where_bool_equality, where_double_comparison, where_int_less_than}` | `N:10000` |
+| `Storm/SELECT_JOIN/select_join` | `N:100, 1000, 10000, 100000` |
+| `Storm/INSERT/insert`, `Storm/UPDATE_PK/update_pk`, `Storm/DELETE_PK/delete_pk` | `BATCH_STANDARD` (`N:1` … `N:100000`) |
+
+Not compared: `insert_no_return` and the `*_EDGE` sweeps. sqlite_orm has one insert path
+whatever happens to the id, and the edge sweeps only move a chunk boundary that the benchmark
+itself chooses on the sqlite_orm side, so both would time the same sqlite_orm code again.
+
+**Running it.** `.github/workflows/bench-sqlite-orm.yml`, on `workflow_dispatch` (usable only
+once the file is on the default branch) and (temporarily) on pushes to
+`feature/966-bench-sqlite-orm`. Not part of `CI gate`, no
+threshold. It builds `storm_bench`, `storm_anchors` and `storm_sqlite_orm_bench` once, then one
+job per category runs the three binaries interleaved (raw, Storm, sqlite_orm, × 3 rounds, 6
+repetitions each) and `benchmarks/scripts/sqlite_orm_compare.py` prints, per benchmark, the
+raw time, Storm % of raw, sqlite_orm % of raw, Storm's speedup over sqlite_orm (sqlite_orm
+time ÷ Storm time) and each ratio's spread across rounds into the job summary. A benchmark
+name missing from any of the three binaries, mixed time units or broken JSON fail the job
+(exit 2) rather than print a partial table. The script reuses `ratio_gate.py`'s pairing and is
+tested by `scripts/ci/tests/test_sqlite_orm_compare.py`. Never run it locally for numbers.
+
+**What the comparison is.** sqlite_orm's **best case** against Storm's **normal API**:
+sqlite_orm is driven the way only a caller tuning for speed would drive it (below), while Storm
+runs through its ordinary `QuerySet` calls, which prepare through the Connection's statement
+cache. Read a Storm-over-sqlite_orm speedup as a floor for typical sqlite_orm code, not an
+average.
+
+**How sqlite_orm is used.** As someone who cares about its speed would: one `:memory:` storage
+per benchmark invocation (sqlite_orm keeps an in-memory storage open for its lifetime), every
+timed statement built once with `storage.prepare()` outside the timed loop and run with
+`storage.execute()`, SELECT results collected straight into `plf::hive` through `get_all`'s
+container parameter (a two-line `push_back` → `insert` forwarder), schema created by
+`sync_schema()` with the same columns, constraints and indexes Storm emits.
+
+**Same on all three sides:** schema (plain `INTEGER PRIMARY KEY`, no `AUTOINCREMENT`; the four
+extra Person indexes for UPDATE_PK/DELETE_PK only; the JOIN tables' FK constraints, their
+`idx_fkmessage_sender_id` / `idx_fkmessage_receiver_id` indexes and `PRAGMA foreign_keys = ON`), data, the SQL each step executes, chunk sizes (249 rows for the 4-field INSERT, 99
+for the 10-field reinsert, 799 ids per `DELETE … IN`), transaction boundaries (only when a
+batch spans more than one statement; UPDATE batches with `n > 1` in one), a fresh database per
+INSERT invocation, and the timed sequence of DELETE_PK (clear + reinsert + reselect into a
+hive + delete).
+
+**Known differences in work (sqlite_orm best case vs Storm normal API):**
+
+| Where | raw | Storm | sqlite_orm |
+|---|---|---|---|
+| Prepared statements for a chunked batch (INSERT, DELETE_PK) | one per chunk size, rebound | one per chunk size, rebound (Connection cache) | one per chunk size, re-pointed before each execute: `get<0>/get<1>(stmt)` move an `insert_range`'s iterators to the next chunk; the `in()` list is `std::reference_wrapper<int>`s into a window the chunk's ids are copied into (an `n`-int copy the other sides skip) |
+| DELETE_PK timed fixture work | computes each bound value in place | **rebuilds all `n` rows every iteration** (`Base::prepare(n)`: `n` × `std::format("Person{}", i)` + a `Person` construction) and writes the reselected ids back into them | binds the same prebuilt rows every iteration |
+| UPDATE_PK per row | binds from the row | binds from the row | copy-assigns the row into the object the prepared `update(std::ref(slot))` refers to, then executes (string buffers are reused, so no allocation) |
+| `insert/N:1` id | `RETURNING id` | `RETURNING id` | `sqlite3_last_insert_rowid()` — sqlite_orm's `insert()` never emits `RETURNING` |
+| WHERE values | SQL literals | bound parameters | bound parameters |
+| JOIN result container | `plf::hive` of nested rows | `plf::hive<FKMessage>` | **`std::vector`** of the same nested shape, built by `select(struct_<T>(…), inner_join<User>(…))` — `select()` has no container parameter, and it `shrink_to_fit()`s the vector |
+| BLOB column | `std::vector<uint8_t>`, NULL | `std::vector<uint8_t>`, NULL | `std::optional<std::vector<char>>`, NULL — sqlite_orm's BLOB type is `vector<char>` and binds an empty one as a zero-length BLOB, so `optional` keeps the stored value NULL as on the other sides (no row ever carries BLOB bytes) |
+| Schema text | — | column-level `REFERENCES` for FKs | `NOT NULL` also on the `INTEGER PRIMARY KEY` (ignored for a rowid alias), table-level `FOREIGN KEY` clauses (the same constraint) |
+| Connection | `sqlite3_open` | `sqlite3_open_v2(…FULLMUTEX)`, `busy_timeout` 5000 | `sqlite3_open` — all serialized mode with the stock SQLite build; the busy timeout never fires on a private `:memory:` database |
+| Errors | `die()` on any failure | `std::expected` checked by the fixture | sqlite_orm throws; the benchmark lets it terminate the run |
 
 ## 📝 YAML Test Schema
 

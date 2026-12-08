@@ -101,7 +101,7 @@ class TriggerTest(unittest.TestCase):
         self.assertEqual(set(names(pcg.triggered_guards(["scripts/lib/testing.py"]))),
                          {"atlas migration check", "bench ratio gate", "clang-tidy runner", "cmake-format target", "coverage batch parallelism", "coverage gate",
                           "ninjalog stats", "self-heal configure", "SessionStart hook wiring",
-                          "shared test helpers", "time-trace capture"})
+                          "shared test helpers", "sqlite_orm comparison table", "time-trace capture"})
 
     def test_fake_repo_helper_triggers_every_checker_self_test_that_imports_it(self):
         # scripts/ci/tests/fake_repo.py is imported by these checker self-tests; editing it must
@@ -177,6 +177,20 @@ class TriggerTest(unittest.TestCase):
         hit = pcg.triggered_guards([".github/workflows/bench-ratio.yml"])
 
         self.assertEqual(sorted(names(hit)), ["bench ratio gate", "storm-ci digest pins"])
+
+    def test_sqlite_orm_comparison_guard_triggers_on_every_file_its_self_test_reads(self):
+        # The self-test reads the sqlite_orm and raw benchmark sources, sizes.cppm's
+        # BATCH_STANDARD, the workflow, and imports ratio_gate + test_ratio_gate + testing (#966).
+        for staged in ("benchmarks/scripts/sqlite_orm_compare.py", "benchmarks/scripts/ratio_gate.py",
+                       "benchmarks/sqlite_orm_bench.cpp", "benchmarks/sqlite_orm_bench_crud.hpp",
+                       "benchmarks/sqlite_orm_bench_join.hpp", "benchmarks/anchors_raw.cpp",
+                       "benchmarks/anchors_raw_join.hpp", "benchmarks/anchors_raw_insert.hpp",
+                       "benchmarks/sizes.cppm", "scripts/ci/tests/test_sqlite_orm_compare.py",
+                       "scripts/ci/tests/test_ratio_gate.py", "scripts/lib/testing.py",
+                       ".github/workflows/bench-sqlite-orm.yml"):
+            self.assertIn("sqlite_orm comparison table", names(pcg.triggered_guards([staged])), staged)
+        for staged in ("benchmarks/crud_benchmark.cppm", "benchmarks/README.md", ".github/workflows/ci.yml"):
+            self.assertNotIn("sqlite_orm comparison table", names(pcg.triggered_guards([staged])), staged)
 
     def test_orphaned_self_tests_trigger_on_their_scripts(self):
         for staged, guard in (("scripts/compile_time/ninjalog_stats.py", "ninjalog stats"),

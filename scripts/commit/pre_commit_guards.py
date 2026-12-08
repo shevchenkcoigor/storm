@@ -340,6 +340,18 @@ RATIO_GATE = Guard(
     "bench ratio gate self-test passed",
 )
 
+# --- raw / Storm / sqlite_orm table (#966) ---
+# benchmarks/scripts/sqlite_orm_compare.py prints bench-sqlite-orm.yml's table; it reuses
+# ratio_gate.py and its test reuses test_ratio_gate.py's anchor parser, so a change to any of
+# them, to the benchmark sources it reads (sizes.cppm: BATCH_STANDARD, copied into both
+# kBatchStandard arrays), or to the workflow reruns it.
+SQLITE_ORM_COMPARE = Guard(
+    "sqlite_orm comparison table",
+    r"^(benchmarks/(scripts/(sqlite_orm_compare|ratio_gate)\.py|sqlite_orm_bench(_[a-z]+)?\.(cpp|hpp)|anchors_raw(_[a-z]+)?\.(cpp|hpp)|sizes\.cppm)|scripts/ci/tests/test_(sqlite_orm_compare|ratio_gate)\.py|scripts/lib/testing\.py|\.github/workflows/bench-sqlite-orm\.yml)$",
+    (Step(None, script("scripts/ci/tests/test_sqlite_orm_compare.py"), "sqlite_orm comparison table self-test failed"),),
+    "sqlite_orm comparison table self-test passed",
+)
+
 TIME_TRACE = Guard(
     "time-trace capture",
     r"^scripts/(compile_time/(time_trace|compile_replay)\.py|compile_time/tests/test_time_trace\.py|lib/testing\.py)$",
@@ -422,7 +434,7 @@ GUARDS = (
     AGENT_FRONTMATTER, TIDY_SKIPLIST, SWEEP_WORKFLOW, TIDY_PR_STEP, FUZZ_JOB, SESSION_START_HOOK, SELF_HEAL, CMAKE_FORMAT_TARGET, PYYAML_CHECK,
     CPM_CACHE_CHECK, CPM_VENDORED, CPM_COLD_CACHE, COVERAGE_GATE, SMART_SKIP, ORM_BACKEND_IMPORTS, NO_STD_FORMAT,
     PRE_COMMIT_GUARDS,
-    CI_DIGESTS, COVERAGE_PARALLEL, NINJALOG_STATS, RATIO_GATE, TIME_TRACE, SONAR_GATE, SHARED_TEST_HELPERS,
+    CI_DIGESTS, COVERAGE_PARALLEL, NINJALOG_STATS, RATIO_GATE, SQLITE_ORM_COMPARE, TIME_TRACE, SONAR_GATE, SHARED_TEST_HELPERS,
     ATLAS_MIGRATION_CHECK, SPLIT_UNIFIED_CASES, YAML_DUPLICATES, BENCHMARK_YAML_TO_JSON,
 )
 

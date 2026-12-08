@@ -358,10 +358,11 @@ def indent_of(line):
     return len(line) - len(line.lstrip(" "))
 
 
-def workflow_gate_script():
-    """The `run: |` block of the workflow's gate step, dedented, exactly as the runner gets it."""
-    lines = WORKFLOW.read_text().split("\n")
-    step = next(i for i, line in enumerate(lines) if line.strip() == GATE_STEP_NAME)
+def workflow_gate_script(workflow=None, step_name=GATE_STEP_NAME):
+    """The `run: |` block of a workflow step (default: bench-ratio.yml's gate step), dedented,
+    exactly as the runner gets it. test_sqlite_orm_compare.py reuses it for its own workflow."""
+    lines = (workflow or WORKFLOW).read_text().split("\n")
+    step = next(i for i, line in enumerate(lines) if line.strip() == step_name)
     run = next(i for i in range(step, len(lines)) if lines[i].strip() == "run: |")
     body_indent = indent_of(lines[run + 1])
     body = []
@@ -372,7 +373,7 @@ def workflow_gate_script():
     return "\n".join(body)
 
 
-ANCHOR_SOURCES = ("anchors_raw.cpp", "anchors_raw_insert.hpp", "anchors_raw_crud.hpp")
+ANCHOR_SOURCES = ("anchors_raw.cpp", "anchors_raw_insert.hpp", "anchors_raw_crud.hpp", "anchors_raw_join.hpp")
 
 
 def anchor_sources_text():
@@ -393,16 +394,25 @@ def anchored_benchmark_ids():
         ids += ["%s/N:%d" % (name, n) for n in anchor_size_array(source, "kBatchStandard")]
     for name, array in re.findall(r'register_sized_anchor\("(Storm/[^"]+)",\s*&\w+,\s*(k\w+)\)', source):
         ids += ["%s/N:%d" % (name, n) for n in anchor_size_array(source, array)]
+    return ids + where_and_ranged_ids(source)
+
+
+def where_and_ranged_ids(source):
+    """The WHERE benchmarks (one kWhereSeedRows size each) and the RangeMultiplier/Range ones
+    a benchmark source registers; shared with test_sqlite_orm_compare.py."""
+    ids = []
     seed = int(re.search(r"kWhereSeedRows\s*=\s*([\d']+)", source).group(1).replace("'", ""))
     for name in re.findall(r'->Name\("(Storm/WHERE/[^"]+)"\)->Arg\(kWhereSeedRows\)', source):
         ids.append("%s/N:%d" % (name, seed))
-    select = re.search(r'Name\("(Storm/SELECT/select)"\)\s*->RangeMultiplier\((\d+)\)\s*->Range\(([\d\']+),\s*([\d\']+)\)', source)
-    assert select, "SELECT anchor registration changed shape - update this test"
-    step, low, high = int(select.group(2)), int(select.group(3).replace("'", "")), int(select.group(4).replace("'", ""))
-    size = low
-    while size <= high:
-        ids.append("%s/N:%d" % (select.group(1), size))
-        size *= step
+    ranged = re.findall(r'Name\("(Storm/[A-Z_]+/[a-z_]+)"\)\s*->RangeMultiplier\((\d+)\)\s*->Range\(([\d\']+),\s*([\d\']+)\)', source)
+    # SELECT/select and SELECT_JOIN/select_join (#966); a floor, so a parser that stops
+    # finding them fails here instead of silently shrinking the checked set.
+    assert len(ranged) >= 2, "ranged anchor registrations changed shape - update this test"
+    for name, step, low, high in ranged:
+        size = int(low.replace("'", ""))
+        while size <= int(high.replace("'", "")):
+            ids.append("%s/N:%d" % (name, size))
+            size *= int(step)
     return ids
 
 
@@ -507,11 +517,11 @@ class WorkflowStepTest(unittest.TestCase):
         filters = re.findall(r"^\s+filter: '([^']+)'$", WORKFLOW.read_text(), re.MULTILINE)
         benchmarks = anchored_benchmark_ids()
 
-        self.assertGreaterEqual(len(filters), 6)
-        # 50 today: WHERE 4, SELECT 4, insert 9 + insert_no_return 9, update 9, delete 9,
-        # insert_edge 3, update_pk_edge 3. A floor, so adding anchors never breaks this, but
-        # a parser that silently stops finding them does.
-        self.assertGreaterEqual(len(benchmarks), 50)
+        self.assertGreaterEqual(len(filters), 7)
+        # 54 today: WHERE 4, SELECT 4, SELECT_JOIN 4, insert 9 + insert_no_return 9, update 9,
+        # delete 9, insert_edge 3, update_pk_edge 3. A floor, so adding anchors never breaks
+        # this, but a parser that silently stops finding them does.
+        self.assertGreaterEqual(len(benchmarks), 54)
         unmatched = [b for b in benchmarks if not any(re.search(f, b) for f in filters)]
         self.assertEqual(unmatched, [])
 
