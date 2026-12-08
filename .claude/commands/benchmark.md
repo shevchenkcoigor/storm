@@ -14,7 +14,7 @@ Usage:
 
 ## Build (Release ONLY — never bench Debug)
 ```bash
-cmake --preset ninja-release && cmake --build --preset ninja-release
+cmake --preset ninja-release && cmake --build --preset ninja-release --target storm_bench storm_anchors
 ```
 
 ## Single-binary run

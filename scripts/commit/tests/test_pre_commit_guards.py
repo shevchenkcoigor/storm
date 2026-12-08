@@ -160,9 +160,10 @@ class TriggerTest(unittest.TestCase):
             self.assertNotIn(name, run)
 
     def test_workflow_edit_triggers_the_digest_check_and_the_tidy_pr_step_check(self):
-        # ci.yml pins the storm-ci image AND carries the per-PR clang-tidy step (#910) AND the fuzz job (#531).
+        # ci.yml pins the storm-ci image AND carries the per-PR clang-tidy step (#910) AND the fuzz job (#531)
+        # AND the coverage build command (#960).
         self.assertEqual(sorted(names(pcg.triggered_guards([".github/workflows/ci.yml"]))),
-                         ["clang-tidy PR step", "fuzz CI job", "storm-ci digest pins"])
+                         ["clang-tidy PR step", "coverage gate", "fuzz CI job", "storm-ci digest pins"])
 
     def test_fuzz_job_guard_triggers_on_every_file_its_self_test_reads(self):
         # The fuzz job's harness list must match fuzz/CMakeLists.txt (#531), and its self-test

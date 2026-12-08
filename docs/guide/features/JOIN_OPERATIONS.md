@@ -719,7 +719,7 @@ Run JOIN performance benchmarks:
 
 ```bash
 cmake --preset ninja-release -DENABLE_BENCH=ON
-cmake --build --preset ninja-release
+cmake --build --preset ninja-release --target storm_bench storm_anchors
 
 # Run all JOIN benchmarks (dataset sizes are configured in benchmarks/tests/benchmark_tests.yaml)
 ./build/release/benchmarks/storm_bench --benchmark_filter='Storm/.*JOIN.*'

@@ -233,7 +233,7 @@ CPM_COLD_CACHE = Guard(
 COVERAGE_GATE = Guard(
     "coverage gate",
     r"^(commit\.sh|scripts/coverage/(coverage_gate|coverage-run-batched)\.(py|sh)"
-    r"|scripts/coverage/tests/test_coverage_gate\.py|scripts/lib/testing\.py)$",
+    r"|scripts/coverage/tests/test_coverage_gate\.py|scripts/lib/testing\.py|\.github/workflows/ci\.yml)$",
     (Step(None, script("scripts/coverage/tests/test_coverage_gate.py"),
           "coverage gate self-test failed"),),
     "coverage gate self-test passed",

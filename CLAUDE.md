@@ -267,7 +267,7 @@ git add <files> && git commit -m "message"
 
 ### Benchmarking (Release only!)
 ```bash
-cmake --preset ninja-release && cmake --build --preset ninja-release
+cmake --preset ninja-release && cmake --build --preset ninja-release --target storm_bench storm_anchors
 ./build/release/benchmarks/storm_bench                                          # Full Google Benchmark run
 ./build/release/benchmarks/storm_bench --benchmark_filter='Storm/SELECT/.*'     # Category filter
 ./build/release/benchmarks/storm_bench --benchmark_repetitions=10               # Stats: median/mean/stddev

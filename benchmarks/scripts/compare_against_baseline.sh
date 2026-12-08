@@ -55,7 +55,7 @@ PYTHON="${PYTHON:-python3}"
 bench_bin="$BUILD_DIR/benchmarks/storm_bench"
 if [[ ! -x "$bench_bin" ]]; then
     echo "ERROR: $bench_bin not found or not executable" >&2
-    echo "Build first: cmake --preset ninja-release && cmake --build --preset ninja-release" >&2
+    echo "Build first: cmake --preset ninja-release && cmake --build --preset ninja-release --target storm_bench storm_anchors" >&2
     exit 1
 fi
 

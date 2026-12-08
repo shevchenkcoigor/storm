@@ -392,5 +392,16 @@ class NoBash4ConstructsTest(unittest.TestCase):
                 self.assertFalse(self.BASH4.search(line), "%s:%d: %s" % (relative, number, line))
 
 
+class CiCoverageBuildTest(unittest.TestCase):
+    def test_the_job_builds_only_the_binary_coverage_runs(self):
+        # The debug preset also enables tools, which the coverage run never executes (#960).
+        workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+        job = re.search(r"\n  coverage:\n(.*?)(?=\n  [A-Za-z0-9_-]+:\n|\Z)", workflow, re.DOTALL)
+        self.assertIsNotNone(job, "ci.yml has no `coverage:` job; update this test if it was renamed")
+        # Every build of the debug preset, in `run: |` blocks too; `ninja-debug-coverage` is another preset.
+        builds = re.findall(r"cmake --build --preset ninja-debug(?![-\w])[^\n]*", job.group(1))
+        self.assertEqual(builds, ["cmake --build --preset ninja-debug --target storm_tests"])
+
+
 if __name__ == "__main__":
     unittest.main()

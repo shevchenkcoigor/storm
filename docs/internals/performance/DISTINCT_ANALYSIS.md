@@ -135,7 +135,7 @@ Empty-table cases and further chain cases also live in `tests/test_cases/distinc
 
 ```bash
 cmake --preset ninja-release -DENABLE_BENCH=ON
-cmake --build --preset ninja-release
+cmake --build --preset ninja-release --target storm_bench storm_anchors
 ./build/release/benchmarks/storm_bench --benchmark_filter='Storm/DISTINCT/.*'  # DISTINCT operations
 ```
 

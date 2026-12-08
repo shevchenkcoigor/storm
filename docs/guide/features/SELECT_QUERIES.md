@@ -446,7 +446,7 @@ Run SELECT performance benchmarks:
 
 ```bash
 cmake --preset ninja-release -DENABLE_BENCH=ON
-cmake --build --preset ninja-release
+cmake --build --preset ninja-release --target storm_bench storm_anchors
 ./build/release/benchmarks/storm_bench --benchmark_filter='Storm/SELECT/.*'
 ./build/release/benchmarks/storm_anchors  # Raw SQLite baseline
 ```

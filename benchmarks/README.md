@@ -152,7 +152,7 @@ See [docs/internals/performance/BENCHMARK_DASHBOARD.md](../docs/internals/perfor
 **Local workflow** (compare two runs on one machine)
 
 ```bash
-cmake --preset ninja-release && cmake --build --preset ninja-release
+cmake --preset ninja-release && cmake --build --preset ninja-release --target storm_bench storm_anchors
 
 # 1. Run-only — produces current.json, no comparison.
 ./benchmarks/scripts/compare_against_baseline.sh
@@ -292,7 +292,7 @@ namespace storm::benchmark::sizes {
 
 ```bash
 cmake --preset ninja-release -DENABLE_BENCH=ON
-cmake --build --preset ninja-release
+cmake --build --preset ninja-release --target storm_bench storm_anchors
 ```
 
 **Why Release-Only:**
@@ -509,7 +509,7 @@ tests to it.
 ### Step 3: Rebuild and Run
 
 ```bash
-cmake --build --preset ninja-release
+cmake --build --preset ninja-release --target storm_bench storm_anchors
 ./build/release/benchmarks/storm_bench --benchmark_filter='Storm/<category>/<name>'
 ```
 

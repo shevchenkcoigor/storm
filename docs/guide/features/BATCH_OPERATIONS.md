@@ -389,7 +389,7 @@ Run batch operation benchmarks:
 ```bash
 # Build the release benchmarks
 cmake --preset ninja-release -DENABLE_BENCH=ON
-cmake --build --preset ninja-release
+cmake --build --preset ninja-release --target storm_bench storm_anchors
 
 # Storm ORM batch operations
 ./build/release/benchmarks/storm_bench

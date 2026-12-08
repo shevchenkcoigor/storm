@@ -75,7 +75,7 @@ Storm ORM follows **DRY (Don't Repeat Yourself)** and **KISS (Keep It Simple, St
 #    — register.cpp will pick it up automatically and route to the right fixture.
 
 # 3. Build and run performance tests (Google Benchmark CLI)
-cmake --preset ninja-release && cmake --build --preset ninja-release
+cmake --preset ninja-release && cmake --build --preset ninja-release --target storm_bench storm_anchors
 ./build/release/benchmarks/storm_bench --benchmark_filter='Storm/.*LIMIT.*' \
     --benchmark_repetitions=10 --benchmark_report_aggregates_only=true
 
@@ -333,7 +333,7 @@ Performance testing is **mandatory** for all new Storm ORM features. Target: ≥
 
 ```bash
 cmake --preset ninja-release -DENABLE_BENCH=ON
-cmake --build --preset ninja-release
+cmake --build --preset ninja-release --target storm_bench storm_anchors
 
 ./build/release/benchmarks/storm_bench                                       # All microbenchmarks
 ./build/release/benchmarks/storm_bench --benchmark_filter='Storm/.*JOIN.*'    # JOIN performance
@@ -389,7 +389,7 @@ Add an entry to `benchmarks/tests/benchmark_tests.yaml` describing the test
 
 ```bash
 cmake --preset ninja-release -DENABLE_BENCH=ON
-cmake --build --preset ninja-release
+cmake --build --preset ninja-release --target storm_bench storm_anchors
 ./build/release/benchmarks/storm_bench --benchmark_filter='Storm/.*LIMIT.*'
 ```
 
