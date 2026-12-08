@@ -470,31 +470,6 @@ export namespace storm::orm::statements {
             return result;
         }
 
-        // ---- Inline extraction for simple aggregate (no trailing reset) ----
-        // OPTIMIZATION: Step + extract single result row without trailing reset.
-        // The next call will reset at the top, eliminating double-reset overhead.
-        template <std::size_t... Is>
-        [[nodiscard]] __attribute__((always_inline)) static auto
-        extract_simple_no_reset(Statement* stmt, std::index_sequence<Is...> /*unused*/)
-                -> std::expected<ResultType, Error> {
-            int step_result = stmt->step_raw();
-
-            if (step_result != Statement::ROW_AVAILABLE) [[unlikely]] {
-                stmt->reset();
-                if (step_result == Statement::NO_MORE_ROWS) {
-                    return ResultType{};
-                }
-                return std::unexpected(Error{step_result, stmt->get_error_message()});
-            }
-
-            if constexpr (NumOps == 1) {
-                return ColumnExtractor::template extract_column_value<ResultType>(stmt, 0);
-            } else {
-                return ResultType{ColumnExtractor::template extract_column_value<
-                        OpResult<std::tuple_element_t<Is, std::tuple<Ops...>>>>(stmt, Is)...};
-            }
-        }
-
         // ---- Execution Paths ----
         [[nodiscard]] __attribute__((hot)) auto execute_simple() -> std::expected<ResultType, Error> {
             if constexpr (HasGroupBy) {
@@ -512,22 +487,11 @@ export namespace storm::orm::statements {
                     append_modifiers<false>(sql);
                     return prepare_and_extract(sql);
                 }
-                return prepare_and_extract(base_sql_);
-            } else {
-                // Issue #269: an earlier thread-local Statement* cache here was
-                // a use-after-free waiting to happen — when the default Connection
-                // was torn down, the cached pointer dangled, and the next
-                // Connection allocated at the same address let the identity check
-                // pass and reset() be called on freed memory. Routing through
-                // prepare_cached() matches every other statement class and keeps
-                // the per-connection cache as the single source of truth.
-                auto prepare_result = conn_->prepare_cached(base_sql_);
-                if (!prepare_result) [[unlikely]] {
-                    return std::unexpected(prepare_result.error());
-                }
-                // prepare_cached already reset the statement on cache hit.
-                return extract_simple_no_reset(*prepare_result, std::make_index_sequence<NumOps>{});
             }
+            // Issue #269: always go through prepare_cached(), never a Statement* kept
+            // here. Issue #952: extraction resets the statement, or SQLite keeps the
+            // read transaction open until this SQL runs again.
+            return prepare_and_extract(base_sql_);
         }
 
         // Append HAVING + GROUP BY modifiers (ORDER BY / LIMIT / OFFSET) to the
