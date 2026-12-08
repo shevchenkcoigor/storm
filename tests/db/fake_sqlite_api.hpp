@@ -21,6 +21,7 @@ namespace fake_sqlite {
         int exec_rc         = SQLITE_OK;
         int prepare_rc      = SQLITE_OK;
         int step_rc         = SQLITE_OK;
+        int reset_rc        = SQLITE_OK; // reset_statement (#953)
         int bind_int_rc     = SQLITE_OK;
         int bind_int64_rc   = SQLITE_OK;
         int bind_double_rc  = SQLITE_OK;
@@ -47,6 +48,7 @@ namespace fake_sqlite {
 
         int prepare_calls     = 0;
         int step_calls        = 0;
+        int reset_calls       = 0;
         int exec_calls        = 0;
         int bind_int_calls    = 0;
         int bind_int64_calls  = 0;
@@ -109,6 +111,13 @@ namespace fake_sqlite {
             }
             return plan.step_rc != SQLITE_OK ? plan.step_rc : Real::step(stmt);
         }
+        // Always resets the real statement, then reports the armed code if any: a
+        // failed commit still leaves the statement reset.
+        static auto reset_statement(sqlite3_stmt* stmt) noexcept -> int {
+            ++plan.reset_calls;
+            const int rc = Real::reset_statement(stmt);
+            return plan.reset_rc != SQLITE_OK ? plan.reset_rc : rc;
+        }
         static auto bind_int(sqlite3_stmt* stmt, int idx, int value) noexcept -> int {
             ++plan.bind_int_calls;
             if (plan.bind_int_fail_on == plan.bind_int_calls) {
@@ -169,6 +178,9 @@ namespace fake_sqlite {
         }
         static auto exec_error_message(std::string_view msg) -> void {
             FakeSqliteApi::plan.exec_error_message = std::string{msg};
+        }
+        static auto reset_statement_returns(int rc) -> void {
+            FakeSqliteApi::plan.reset_rc = rc;
         }
         static auto prepare_returns(int rc) -> void {
             FakeSqliteApi::plan.prepare_rc = rc;

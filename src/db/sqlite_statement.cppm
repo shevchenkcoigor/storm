@@ -55,6 +55,11 @@ export namespace storm::db::sqlite {
         [[nodiscard]] __attribute__((always_inline)) static auto step(sqlite3_stmt* stmt) noexcept -> int {
             return sqlite3_step(stmt);
         }
+        // Named reset_statement, not reset: a test policy's reset() clears its own plan.
+        template <typename = void>
+        [[nodiscard]] __attribute__((always_inline)) static auto reset_statement(sqlite3_stmt* stmt) noexcept -> int {
+            return sqlite3_reset(stmt);
+        }
         template <typename = void>
         [[nodiscard]] __attribute__((always_inline)) static auto
         bind_int(sqlite3_stmt* stmt, int idx, int value) noexcept -> int {
@@ -211,6 +216,13 @@ export namespace storm::db::sqlite {
 
         template <typename = void> __attribute__((always_inline)) auto reset() noexcept -> void {
             sqlite3_reset(raw_);
+        }
+
+        // reset() that keeps sqlite3_reset's result: SQLITE_OK (0) or an error code (#953).
+        // An autocommit write stopped at SQLITE_ROW (RETURNING) commits here, so this is
+        // the only place a failed commit is reported.
+        template <typename = void> [[nodiscard]] __attribute__((always_inline)) auto reset_raw() noexcept -> int {
+            return Api::reset_statement(raw_);
         }
 
         template <typename = void> __attribute__((always_inline)) auto finalize() noexcept -> void {
