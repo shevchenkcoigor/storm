@@ -5,8 +5,8 @@
 // compilation unit: textually included from inside anchors_raw.cpp's unnamed
 // namespace, after die()/open_memory_db()/exec()/prepare()/step_done_or_die()
 // are already declared, so it relies on those (and on <benchmark/benchmark.h>,
-// <sqlite3.h>, <format>, <string>, <array> already being included there) — do
-// not #include this file from anywhere else.
+// <sqlite3.h>, <format>, <string>, <array>, <span>, <vector> already being
+// included there) — do not #include this file from anywhere else.
 
 // The INSERT anchors model BenchPerson (id + name + age + salary, no UNIQUE),
 // a deliberately narrow 4-field table — distinct from the full-Person table
@@ -40,33 +40,65 @@ auto build_bulk_insert_sql(int rows, bool returning) -> std::string {
     return sql;
 }
 
-// Bind `rows` (name, age, salary) tuples into a prepared multi-row INSERT,
-// 1-based placeholder per column. Names carry a per-call counter so rows
-// accumulate without a UNIQUE collision (the table has no UNIQUE(name)),
-// matching the Storm fixture's stamp_unique_names.
-auto bind_bulk_rows(sqlite3_stmt* ins, int rows, int& counter) -> void {
-    for (int i = 0; i < rows; ++i) {
-        const std::string name = std::format("P{}", counter++);
-        const int         base = i * 3;
-        sqlite3_bind_text(ins, base + 1, name.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int(ins, base + 2, 30);
-        sqlite3_bind_double(ins, base + 3, 50'000.0);
+// One BenchPerson row as the Storm fixture holds it (CrudBenchmark::
+// create_model): the rows are built once, outside the timed loop, and every
+// iteration binds from them. `name` is restamped per iteration (stamp_names).
+struct InsertRow {
+    std::string name;
+    int         age    = 0;
+    double      salary = 0.0;
+};
+
+// The Storm fixture's BenchPerson dataset for N rows: index 0..N-1, name
+// "P<index>" (overwritten by the first stamp), age 20 + index % 50, salary
+// 30000 + index * 1000 (crud_benchmark.cppm create_model, base.cppm prepare).
+auto make_insert_rows(int n) -> std::vector<InsertRow> {
+    std::vector<InsertRow> rows;
+    rows.reserve(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        rows.push_back(
+                InsertRow{.name = std::format("P{}", i), .age = 20 + (i % 50), .salary = 30000.0 + (i * 1000.0)}
+        );
+    }
+    return rows;
+}
+
+// Stamp a fresh counter-based name into every row, in its own pass before any
+// bind, exactly as the Storm fixture's stamp_unique_names does — rows
+// accumulate without a UNIQUE collision (the table has no UNIQUE(name)).
+auto stamp_names(std::vector<InsertRow>& rows, int& counter) -> void {
+    for (auto& row : rows) {
+        row.name = std::format("P{}", counter++);
     }
 }
 
-// Step a bound multi-row INSERT to completion. RETURNING yields one row per
-// inserted tuple (read each id so the optimizer can't elide it) before
-// SQLITE_DONE; plain INSERT steps straight to SQLITE_DONE. Reset is the
-// caller's job (run_chunked_pass resets every statement after its
-// process_full/process_rem callback returns) — not done here, to avoid a
-// double reset.
-auto step_bulk_insert(sqlite3* db, sqlite3_stmt* ins, bool returning) -> void {
-    if (returning) {
-        while (sqlite3_step(ins) == SQLITE_ROW) {
-            benchmark::DoNotOptimize(sqlite3_column_int(ins, 0));
-        }
-    } else if (sqlite3_step(ins) != SQLITE_DONE) {
-        die(db, "insert step");
+// Bind `rows` (name, age, salary) tuples into a prepared multi-row INSERT,
+// 1-based placeholder per column. Text is bound with its size and
+// SQLITE_TRANSIENT, as Storm's sqlite bind_text does.
+auto bind_bulk_rows(sqlite3_stmt* ins, std::span<const InsertRow> rows) -> void {
+    int base = 0;
+    for (auto const& row : rows) {
+        sqlite3_bind_text(ins, base + 1, row.name.data(), static_cast<int>(row.name.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_int(ins, base + 2, row.age);
+        sqlite3_bind_double(ins, base + 3, row.salary);
+        base += 3;
+    }
+}
+
+// Single-row INSERT ... RETURNING id, the way Storm's execute_single does it:
+// step once to the RETURNING row, read the int64 id, then reset and check the
+// reset's result — SQLite commits an autocommit write stopped at SQLITE_ROW
+// on that reset, so a failed commit only shows up there (#953). The reset is
+// done here, so this path does not go through run_chunked_pass (which would
+// reset a second time).
+auto run_insert_returning_one(sqlite3* db, sqlite3_stmt* ins, InsertRow const& row) -> void {
+    bind_bulk_rows(ins, std::span(&row, 1));
+    if (sqlite3_step(ins) != SQLITE_ROW) {
+        die(db, "insert returning step");
+    }
+    benchmark::DoNotOptimize(sqlite3_column_int64(ins, 0));
+    if (sqlite3_reset(ins) != SQLITE_OK) {
+        die(db, "insert returning reset");
     }
 }
 
@@ -89,9 +121,9 @@ struct ChunkPlan {
 // execute_bulk (no txn) vs execute_chunked_bulk_*/execute_chunked (txn)
 // split (insert.cppm / erase.cppm) shared by every chunked bulk anchor in
 // this file. `process_full`/`process_rem` each bind AND step their
-// statement (they know whether/how to check the result — e.g. INSERT's
-// RETURNING loop vs a plain step_done_or_die); this driver only resets
-// afterward and manages the transaction boundary.
+// statement (they know how to check the result — every caller today uses
+// step_done_or_die); this driver only resets afterward and manages the
+// transaction boundary.
 template <typename ProcessFull, typename ProcessRem>
 auto run_chunked_pass(sqlite3* db, ChunkPlan const& plan, ProcessFull&& process_full, ProcessRem&& process_rem)
         -> void {
@@ -141,33 +173,41 @@ auto make_insert_plan(sqlite3* db, int n, bool returning) -> InsertPlan {
     };
 }
 
-// One timed batch: step every chunk in the plan, wrapped in BEGIN/COMMIT only
-// when plan.chunked — matching Storm's execute_bulk (no txn) vs
-// execute_chunked_bulk_* (txn) split.
-auto run_insert_chunks(sqlite3* db, InsertPlan const& plan, int& counter) -> void {
+// One timed batch over `rows` (already stamped). The RETURNING plan is only
+// built for N=1 (see run_insert_benchmark) and runs Storm's single-row path;
+// otherwise step every chunk in the plan, each binding the next slice of
+// `rows`, wrapped in BEGIN/COMMIT only when plan.chunked — matching Storm's
+// execute_bulk (no txn) vs execute_chunked_bulk_* (txn) split.
+auto run_insert_chunks(sqlite3* db, InsertPlan const& plan, std::span<const InsertRow> rows) -> void {
+    if (plan.returning) {
+        run_insert_returning_one(db, plan.rem_stmt, rows.front());
+        return;
+    }
+    std::size_t offset = 0;
     run_chunked_pass(
             db,
             plan,
             [&](sqlite3_stmt* stmt) {
-                bind_bulk_rows(stmt, kInsertChunkRows, counter);
-                step_bulk_insert(db, stmt, plan.returning);
+                bind_bulk_rows(stmt, rows.subspan(offset, kInsertChunkRows));
+                offset += kInsertChunkRows;
+                step_done_or_die(db, stmt, "insert step");
             },
             [&](sqlite3_stmt* stmt) {
-                bind_bulk_rows(stmt, plan.remainder_rows, counter);
-                step_bulk_insert(db, stmt, plan.returning);
+                bind_bulk_rows(stmt, rows.subspan(offset));
+                step_done_or_die(db, stmt, "insert step");
             }
     );
 }
 
-// Shared batch INSERT driver for both anchors. Builds the table and the
-// chunk plan once, then per timed iteration inserts state.range(0) rows the
-// way Storm does (see run_insert_chunks). Only the bind + step + (optional)
-// BEGIN/COMMIT is timed, mirroring the Storm fixture (setup outside the loop,
-// cached prepares).
+// Shared batch INSERT driver for both anchors. Builds the table, the chunk
+// plan and the row array once, then per timed iteration stamps fresh names
+// and inserts state.range(0) rows the way Storm does (see run_insert_chunks).
+// The name stamp + bind + step + (optional) BEGIN/COMMIT is timed, mirroring
+// the Storm fixture's run_once() (setup outside the loop, cached prepares).
 //
 // `returning` selects the insert() vs insert_no_return() anchor, but RETURNING
 // is only actually emitted at N=1. The Storm fixture dispatches N=1 through
-// the single-row insert(obj).execute() path (RETURNING id, execute_single_*)
+// the single-row insert(obj).execute() path (RETURNING id, execute_single)
 // and N>1 through the bulk insert(span).execute() VOID path — which has no
 // RETURNING clause (queryset.cppm: the default bulk .execute() returns void).
 // So at N>1 both anchors are plain bulk inserts; only N=1 of the insert
@@ -178,12 +218,14 @@ auto run_insert_benchmark(benchmark::State& state, bool returning) -> void {
     sqlite3*   db            = open_memory_db();
     exec(db, kCreateBenchPerson);
 
-    InsertPlan const plan = make_insert_plan(db, n, use_returning);
+    InsertPlan const       plan = make_insert_plan(db, n, use_returning);
+    std::vector<InsertRow> rows = make_insert_rows(n);
 
     int counter = 0;
     // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores) -- Google Benchmark loop idiom: `_` is the iteration token, never read
     for (auto _ : state) {
-        run_insert_chunks(db, plan, counter);
+        stamp_names(rows, counter);
+        run_insert_chunks(db, plan, rows);
     }
     state.SetItemsProcessed(static_cast<std::int64_t>(state.iterations()) * n);
     state.SetComplexityN(state.range(0));
@@ -229,7 +271,7 @@ auto BM_Raw_Insert_No_Return(benchmark::State& state) -> void {
     run_insert_benchmark(state, /*returning=*/false);
 }
 
-// Storm/INSERT/insert/N:<n> — bulk INSERT … RETURNING id (mirrors Storm's insert() path)
+// Storm/INSERT/insert/N:<n> — single-row INSERT … RETURNING id at N=1, plain bulk INSERT for N>1
 auto BM_Raw_Insert_Returning(benchmark::State& state) -> void {
     run_insert_benchmark(state, /*returning=*/true);
 }
