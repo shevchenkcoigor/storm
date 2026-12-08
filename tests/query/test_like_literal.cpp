@@ -80,17 +80,7 @@ namespace {
 
         // Ids of the rows a WHERE returns, sorted, so a test states the expected set directly.
         template <typename Filter> static auto ids_where(Filter&& filter) -> std::vector<int> {
-            QuerySet<Person, ConnType> qs;
-            auto                       result = qs.where(std::forward<Filter>(filter)).select().execute();
-            EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message());
-            std::vector<int> ids;
-            if (result.has_value()) {
-                for (const auto& person : result.value()) {
-                    ids.push_back(person.id);
-                }
-            }
-            std::ranges::sort(ids);
-            return ids;
+            return storm::test::sorted_ids_where<Person, ConnType>(std::forward<Filter>(filter));
         }
 
         static auto all_ids() -> std::vector<int> {

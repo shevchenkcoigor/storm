@@ -15,6 +15,7 @@
  * Usage: ASSERT_TRUE((storm::test::batch_insert<Person, ConnType>(people)));
  */
 
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <span>
 #include <vector>
@@ -70,6 +71,23 @@ template <typename Model, typename ConnType> auto batch_remove(const std::vector
         return false;
     }
     return true;
+}
+
+/// Ids of the rows a WHERE returns, sorted, so a test states the expected set directly.
+/// On failure, records the error via EXPECT_TRUE and returns an empty vector.
+template <typename Model, typename ConnType, typename Filter>
+auto sorted_ids_where(Filter &&filter) -> std::vector<int> {
+    storm::QuerySet<Model, ConnType> qs;
+    auto result = qs.where(std::forward<Filter>(filter)).select().execute();
+    EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message());
+    std::vector<int> ids;
+    if (result.has_value()) {
+        for (const auto &row : result.value()) {
+            ids.push_back(row.id);
+        }
+    }
+    std::ranges::sort(ids);
+    return ids;
 }
 
 } // namespace storm::test
