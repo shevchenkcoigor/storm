@@ -231,6 +231,24 @@ namespace {
         EXPECT_EQ(*result, 0);
     }
 
+    // #953: INSERT ... RETURNING commits at the reset after its row, so a failed
+    // commit is reported by sqlite3_reset alone. The real step yields the row and the
+    // fake reports an I/O error from the reset; the id must not be returned. (The real
+    // reset underneath still commits, so the table is not checked here; the
+    // real-database test in tests/crud/test_returning_commit_error.cpp does that.)
+    TEST_F(ORMMockErrorTest, InsertReturningFailsWhenCommitAtResetFails) {
+        FakeSqliteConfig::reset_statement_returns(SQLITE_IOERR);
+
+        QuerySet<MockPerson> qs;
+        MockPerson const     person{.id = 0, .name = "Alice", .age = 30};
+
+        auto result = qs.insert(person).execute();
+
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error().code(), SQLITE_IOERR);
+        EXPECT_EQ(FakeSqliteApi::plan.reset_calls, 1);
+    }
+
     TEST_F(ORMMockErrorTest, InsertFailsOnStepError) {
         // Let prepare and binding succeed, but fail on step
         FakeSqliteConfig::step_returns(SQLITE_IOERR);

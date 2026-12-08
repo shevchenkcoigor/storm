@@ -357,7 +357,9 @@ export namespace storm::orm::statements {
             if constexpr (R == ReturnId::Yes) {
                 if (rc == Statement::ROW_AVAILABLE) [[likely]] {
                     const auto id = stmt->extract_int64(0);
-                    stmt->reset();
+                    if (const int commit_rc = reset_after_row(stmt); commit_rc != 0) [[unlikely]] {
+                        return make_error(commit_rc, stmt);
+                    }
                     return id;
                 }
                 stmt->reset();
@@ -392,16 +394,34 @@ export namespace storm::orm::statements {
         // a row means "inserted" (value = new id), no row means "skipped" (nullopt).
         [[nodiscard]] static __attribute__((always_inline)) auto finish_optional_id_step(Statement* stmt)
                 -> std::expected<std::optional<std::int64_t>, Error> {
-            const int                   rc = stmt->step_raw();
-            std::optional<std::int64_t> out;
+            const int rc = stmt->step_raw();
             if (rc == Statement::ROW_AVAILABLE) {
-                out = stmt->extract_int64(0);
+                const std::int64_t id = stmt->extract_int64(0);
+                if (const int commit_rc = reset_after_row(stmt); commit_rc != 0) [[unlikely]] {
+                    return make_error(commit_rc, stmt);
+                }
+                return id;
             }
             stmt->reset();
-            if (rc == Statement::ROW_AVAILABLE || rc == Statement::NO_MORE_ROWS) {
-                return out;
+            if (rc == Statement::NO_MORE_ROWS) {
+                return std::nullopt;
             }
             return make_error(rc, stmt);
+        }
+
+        // Reset a write that stopped at its RETURNING row; 0 means it stands (#953).
+        // SQLite commits an autocommit write when the statement is reset, not at the
+        // step that produced the row, so a failed commit (SQLITE_BUSY, I/O error) is
+        // only reported here; it rolls the write back. A write stepped to
+        // NO_MORE_ROWS has already committed inside that step. PostgreSQL has
+        // committed before the row arrives and has no reset_raw().
+        [[nodiscard]] static __attribute__((always_inline)) auto reset_after_row(Statement* stmt) noexcept -> int {
+            if constexpr (requires { stmt->reset_raw(); }) {
+                return stmt->reset_raw();
+            } else {
+                stmt->reset();
+                return 0;
+            }
         }
 
         // Upsert DO NOTHING — RETURNING yields the new id, or no row when skipped.
@@ -478,7 +498,10 @@ export namespace storm::orm::statements {
                     const int rc = stmt->step_raw();
                     if (rc == Statement::ROW_AVAILABLE) {
                         const std::int64_t id = stmt->extract_int64(0);
-                        stmt->reset();
+                        if (const int commit_rc = BasicInsertStatement::reset_after_row(stmt); commit_rc != 0)
+                                [[unlikely]] {
+                            return Result(BasicInsertStatement::make_error(commit_rc, stmt));
+                        }
                         return Result(id);
                     }
                     stmt->reset();
