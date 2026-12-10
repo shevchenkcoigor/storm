@@ -179,9 +179,11 @@ class TriggerTest(unittest.TestCase):
         self.assertEqual(sorted(names(hit)), ["bench ratio gate", "storm-ci digest pins"])
 
     def test_sqlite_orm_comparison_guard_triggers_on_every_file_its_self_test_reads(self):
-        # The self-test reads the sqlite_orm and raw benchmark sources, sizes.cppm's
-        # BATCH_STANDARD, the workflow, and imports ratio_gate + test_ratio_gate + testing (#966).
+        # Its two self-tests (comparison table, RETURNING cost) read the sqlite_orm and raw
+        # benchmark sources, sizes.cppm's BATCH_STANDARD, the workflow, and import
+        # ratio_gate + test_ratio_gate + testing (#966).
         for staged in ("benchmarks/scripts/sqlite_orm_compare.py", "benchmarks/scripts/ratio_gate.py",
+                       "benchmarks/scripts/returning_cost.py", "scripts/ci/tests/test_returning_cost.py",
                        "benchmarks/sqlite_orm_bench.cpp", "benchmarks/sqlite_orm_bench_crud.hpp",
                        "benchmarks/sqlite_orm_bench_join.hpp", "benchmarks/anchors_raw.cpp",
                        "benchmarks/anchors_raw_join.hpp", "benchmarks/anchors_raw_insert.hpp",

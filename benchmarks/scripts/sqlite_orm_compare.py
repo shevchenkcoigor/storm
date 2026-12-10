@@ -118,9 +118,9 @@ def run(args):
     rows = compare([ratio_gate.load_json(p) for p in args.raw],
                    [ratio_gate.load_json(p) for p in args.storm],
                    [ratio_gate.load_json(p) for p in args.sqlite_orm])
-    print("## %s\n\nsqlite_orm's best case (every statement prepared once, outside the timed "
-          "loop) against Storm's normal API; see benchmarks/README.md for the known differences "
-          "in work. %d interleaved rounds (raw, Storm, sqlite_orm, repeated). A ratio is the "
+    print("## %s\n\nBoth libraries driven through their normal API: sqlite_orm prepares its "
+          "statement again on every call, Storm reuses one from its Connection-level cache; see "
+          "benchmarks/README.md for the known differences in work. %d interleaved rounds (raw, Storm, sqlite_orm, repeated). A ratio is the "
           "median of its per-round values; speedup above 1 means Storm is faster.\n\n%s"
           % (args.title, len(args.raw), format_table(rows, rounds=len(args.raw))))
     return EXIT_OK

@@ -120,6 +120,11 @@ jobs:
             filter: 'Storm/SELECT_JOIN/select_join/N:(100|1000|10000|100000)$'
           - category: insert
             filter: 'Storm/INSERT/insert/N:(1|10|100|500|1000|5000|10000|50000|100000)$'
+            # The cost of RETURNING on a single-row INSERT: storm_anchors runs
+            # its insert/N:1 anchor and the same INSERT without RETURNING
+            # (Raw/INSERT/insert_rowid) back to back in each round, and
+            # returning_cost.py prints their per-round ratio.
+            returning_filter: '^(Storm/INSERT/insert|Raw/INSERT/insert_rowid)/N:1$'
           - category: update
             filter: 'Storm/UPDATE_PK/update_pk/N:(1|10|100|500|1000|5000|10000|50000|100000)$'
           - category: delete
@@ -132,13 +137,14 @@ jobs:
         run: ln -sfn /opt/clang-p2996 "$(dirname "$GITHUB_WORKSPACE")/clang-p2996"
 
       - name: Fetch the table scripts
-        # Sparse: the table script and the ratio_gate.py it imports are the only
-        # sources this job needs. Done before the download so checkout cannot
+        # Sparse: the two table scripts and the ratio_gate.py they import are
+        # the only sources this job needs. Done before the download so checkout cannot
         # clobber the binaries.
         uses: actions/checkout@v4
         with:
           sparse-checkout: |
             benchmarks/scripts/sqlite_orm_compare.py
+            benchmarks/scripts/returning_cost.py
             benchmarks/scripts/ratio_gate.py
           sparse-checkout-cone-mode: false
 
@@ -167,7 +173,17 @@ jobs:
                 --benchmark_format=json \
                 --benchmark_out="${side}_${round}.json"
             done
+            if [ -n "$RETURNING_FILTER" ]; then
+              ./storm_anchors \
+                --benchmark_filter="$RETURNING_FILTER" \
+                --benchmark_repetitions=6 \
+                --benchmark_report_aggregates_only=true \
+                --benchmark_format=json \
+                --benchmark_out="returning_${round}.json"
+            fi
           done
+        env:
+          RETURNING_FILTER: ${{ matrix.returning_filter }}
 
       - name: Print the raw / Storm / sqlite_orm table
         # sqlite_orm_compare.py exits 0 with the table or 2 on unusable data
@@ -191,6 +207,23 @@ jobs:
         env:
           MATRIX_CATEGORY: ${{ matrix.category }}
 
+      - name: Print the RETURNING cost table
+        # insert job only. returning_cost.py exits 0 with the table or 2 on
+        # unusable data (tested by scripts/ci/tests/test_returning_cost.py).
+        if: matrix.returning_filter != ''
+        run: |
+          set +e
+          python3 benchmarks/scripts/returning_cost.py \
+            --rounds returning_1.json returning_2.json returning_3.json \
+            --title "RETURNING cost, single-row INSERT — run ${GITHUB_RUN_NUMBER}" \
+            > returning_section.md
+          status=$?
+          set -e
+          cat returning_section.md
+          cat returning_section.md >> "$GITHUB_STEP_SUMMARY"
+          [ -s returning_section.md ] || echo "## RETURNING cost: no table (exit ${status}), see the step log" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
       - name: Upload JSON
         # always(): keep the per-round JSON when the table step fails too; it is
         # what shows which benchmark did not pair.
@@ -202,4 +235,5 @@ jobs:
             raw_*.json
             storm_*.json
             orm_*.json
+            returning_*.json
           retention-days: 30

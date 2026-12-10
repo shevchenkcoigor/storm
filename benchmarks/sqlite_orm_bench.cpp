@@ -23,12 +23,15 @@
  * places where sqlite_orm cannot do the same work are listed in
  * benchmarks/README.md ("Storm vs sqlite_orm"), and each is marked here.
  *
- * sqlite_orm is used the way a user who cares about speed would: one storage
- * kept open (":memory:" storages stay open for their whole lifetime), every
- * timed statement prepared once outside the timed loop with
- * storage.prepare() and run with storage.execute(), and results collected
- * into the same plf::hive container Storm returns (get_all's container
- * parameter; HiveSink below supplies the push_back it calls).
+ * Both libraries are driven through their NORMAL API, since that is how Storm
+ * is measured and Storm offers no user-held prepared statement: here the
+ * ordinary storage calls (get_all, select, insert, insert_range, update,
+ * remove, remove_all), each of which prepares its statement afresh, where
+ * Storm reuses one from its Connection-level cache. One storage per benchmark
+ * invocation, kept open (open_forever(); a ":memory:" storage stays open for
+ * its lifetime anyway), and SELECT results collected into the same plf::hive
+ * container Storm returns (get_all's container parameter; HiveSink below
+ * supplies the push_back it calls).
  *
  * A plain .cpp with textual includes only and no `import storm`, like
  * storm_anchors, so it is built and measured independently of Storm's code.
@@ -44,9 +47,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <format>
-#include <functional>
 #include <optional>
-#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -114,8 +115,9 @@ namespace {
     // create it (none of their predicates leads one of Storm's indexes).
     //
     // Storage factories return the make_storage() prvalue and the caller runs
-    // sync_schema(): copying a ":memory:" storage opens a NEW, empty database,
-    // so a storage must never be returned by name (no guaranteed elision).
+    // open_and_sync(): copying a ":memory:" storage opens a NEW, empty
+    // database, so a storage must never be returned by name (no guaranteed
+    // elision).
     auto make_select_storage() {
         return orm::make_storage(":memory:", person_table());
     }
@@ -135,21 +137,37 @@ namespace {
         );
     }
 
+    // Keep the connection open for the storage's lifetime, then create the
+    // schema.
+    template <typename Storage> auto open_and_sync(Storage& storage) -> void {
+        storage.open_forever();
+        storage.sync_schema();
+    }
+
+    auto at(auto const& rows, std::size_t offset) {
+        return rows.begin() + static_cast<std::ptrdiff_t>(offset);
+    }
+
+    // Call `run(offset, count)` for each consecutive `chunk_rows` slice of
+    // `total` rows, the last one shorter when the size does not divide evenly.
+    template <typename Run> auto for_each_chunk(std::size_t total, std::size_t chunk_rows, Run run) -> void {
+        for (std::size_t offset = 0; offset < total; offset += chunk_rows) {
+            run(offset, std::min(chunk_rows, total - offset));
+        }
+    }
+
     // Rows per multi-row INSERT when seeding outside the timed loop: 99 rows of
     // 9 bound columns stays under SQLite's historic 999-variable limit on any
     // build. Seeding is untimed, so only correctness matters here.
-    constexpr int kSeedChunkRows = 999 / 10;
+    constexpr std::size_t kSeedChunkRows = 999 / 10;
 
     // Insert `rows` in kSeedChunkRows-row statements inside one transaction.
     // Setup only.
     template <typename Storage, typename Row> auto seed_rows(Storage& storage, std::vector<Row> const& rows) -> void {
         storage.begin_transaction();
-        for (std::size_t offset = 0; offset < rows.size(); offset += kSeedChunkRows) {
-            std::size_t const end = std::min(rows.size(), offset + kSeedChunkRows);
-            storage.insert_range(
-                    rows.begin() + static_cast<std::ptrdiff_t>(offset), rows.begin() + static_cast<std::ptrdiff_t>(end)
-            );
-        }
+        for_each_chunk(rows.size(), kSeedChunkRows, [&](std::size_t offset, std::size_t count) {
+            storage.insert_range(at(rows, offset), at(rows, offset + count));
+        });
         storage.commit();
     }
 
@@ -181,31 +199,26 @@ namespace {
     }
 
     // Shared SELECT driver, the counterpart of run_select_benchmark in
-    // anchors_raw.cpp: seed state.range(0) rows, prepare the query once, and
-    // time only its execution. `make_query` returns the sqlite_orm expression
-    // to prepare; `matches` is the same predicate in C++, used once, untimed,
-    // to check the query returns exactly the rows it should.
-    template <typename MakeQuery, typename Matches>
+    // anchors_raw.cpp: seed state.range(0) rows and time the query. `query`
+    // runs it through the storage's normal API (so it is prepared on every
+    // call); `matches` is the same predicate in C++, used once, untimed, to
+    // check the query returns exactly the rows it should.
+    template <typename Query, typename Matches>
     auto run_select_benchmark(
-            benchmark::State& state,
-            MakeQuery         make_query,
-            Matches           matches,
-            bool              assert_full_count,
-            std::int64_t      items_per_row
+            benchmark::State& state, Query query, Matches matches, bool assert_full_count, std::int64_t items_per_row
     ) -> void {
         auto const seed_rows_count = static_cast<std::size_t>(state.range(0));
         auto       storage         = make_select_storage();
-        storage.sync_schema();
+        open_and_sync(storage);
         std::vector<PersonRow> const seed = make_query_rows(static_cast<int>(seed_rows_count));
         seed_rows(storage, seed);
-        auto stmt = storage.prepare(make_query());
-        if (storage.execute(stmt).size() != static_cast<std::size_t>(std::ranges::count_if(seed, matches))) {
+        if (query(storage).size() != static_cast<std::size_t>(std::ranges::count_if(seed, matches))) {
             die("select returned an unexpected row count");
         }
 
         // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores) -- Google Benchmark loop idiom: `_` is the iteration token, never read
         for (auto _ : state) {
-            auto rows = storage.execute(stmt);
+            auto rows = query(storage);
             benchmark::DoNotOptimize(rows);
             if (assert_full_count && rows.size() != seed_rows_count) {
                 die("select row count mismatch");
@@ -221,7 +234,9 @@ namespace {
     auto BM_Orm_Where_IntGt(benchmark::State& state) -> void {
         run_select_benchmark(
                 state,
-                [] { return orm::get_all<PersonRow, PersonHive>(orm::where(orm::c(&PersonRow::age) > 30)); },
+                [](auto& storage) {
+                    return storage.template get_all<PersonRow, PersonHive>(orm::where(orm::c(&PersonRow::age) > 30));
+                },
                 [](PersonRow const& row) { return row.age > 30; },
                 /*assert_full_count=*/false,
                 1
@@ -232,7 +247,11 @@ namespace {
     auto BM_Orm_Where_BoolEq(benchmark::State& state) -> void {
         run_select_benchmark(
                 state,
-                [] { return orm::get_all<PersonRow, PersonHive>(orm::where(orm::c(&PersonRow::is_active) == true)); },
+                [](auto& storage) {
+                    return storage.template get_all<PersonRow, PersonHive>(
+                            orm::where(orm::c(&PersonRow::is_active) == true)
+                    );
+                },
                 [](PersonRow const& row) { return row.is_active; },
                 /*assert_full_count=*/false,
                 1
@@ -243,7 +262,11 @@ namespace {
     auto BM_Orm_Where_DoubleGe(benchmark::State& state) -> void {
         run_select_benchmark(
                 state,
-                [] { return orm::get_all<PersonRow, PersonHive>(orm::where(orm::c(&PersonRow::salary) >= 50'000.0)); },
+                [](auto& storage) {
+                    return storage.template get_all<PersonRow, PersonHive>(
+                            orm::where(orm::c(&PersonRow::salary) >= 50'000.0)
+                    );
+                },
                 [](PersonRow const& row) { return row.salary >= 50'000.0; },
                 /*assert_full_count=*/false,
                 1
@@ -254,7 +277,9 @@ namespace {
     auto BM_Orm_Where_IntLt(benchmark::State& state) -> void {
         run_select_benchmark(
                 state,
-                [] { return orm::get_all<PersonRow, PersonHive>(orm::where(orm::c(&PersonRow::age) < 25)); },
+                [](auto& storage) {
+                    return storage.template get_all<PersonRow, PersonHive>(orm::where(orm::c(&PersonRow::age) < 25));
+                },
                 [](PersonRow const& row) { return row.age < 25; },
                 /*assert_full_count=*/false,
                 1
@@ -265,7 +290,7 @@ namespace {
     auto BM_Orm_Select_All(benchmark::State& state) -> void {
         run_select_benchmark(
                 state,
-                [] { return orm::get_all<PersonRow, PersonHive>(); },
+                [](auto& storage) { return storage.template get_all<PersonRow, PersonHive>(); },
                 [](PersonRow const&) { return true; },
                 /*assert_full_count=*/true,
                 state.range(0)

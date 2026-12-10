@@ -219,11 +219,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("bench-sqlite-orm", ci)
         self.assertNotIn("storm_sqlite_orm_bench", ci)
 
-    def test_sparse_checkout_fetches_the_script_and_what_it_imports(self):
+    def test_sparse_checkout_fetches_the_scripts_and_what_they_import(self):
         block = self.text[self.text.index("sparse-checkout: |"):]
-        paths = [line.strip() for line in block.split("\n")[1:3]]
+        paths = [line.strip() for line in block.split("\n")[1:4]]
 
         self.assertEqual(paths, ["benchmarks/scripts/sqlite_orm_compare.py",
+                                 "benchmarks/scripts/returning_cost.py",
                                  "benchmarks/scripts/ratio_gate.py"])
         for path in paths:
             self.assertTrue((REPO_ROOT / path).is_file(), path)

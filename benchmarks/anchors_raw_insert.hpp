@@ -275,3 +275,34 @@ auto BM_Raw_Insert_No_Return(benchmark::State& state) -> void {
 auto BM_Raw_Insert_Returning(benchmark::State& state) -> void {
     run_insert_benchmark(state, /*returning=*/true);
 }
+
+// Raw/INSERT/insert_rowid/N:1 (#966) — Storm/INSERT/insert/N:1's raw anchor
+// with one change, to isolate what RETURNING costs a single-row INSERT: no
+// RETURNING clause, so the step runs to SQLITE_DONE and the id is read with
+// sqlite3_last_insert_rowid() (what sqlite_orm's insert() does). Same table,
+// row, name stamp and checked reset. Deliberately NOT under a Storm/ name:
+// Storm has no such benchmark, so it must stay out of the Storm-name filters
+// and ratio_gate's pairing; bench-sqlite-orm.yml runs it next to
+// Storm/INSERT/insert/N:1 and benchmarks/scripts/returning_cost.py compares the two.
+auto BM_Raw_Insert_Rowid(benchmark::State& state) -> void {
+    sqlite3* db = open_memory_db();
+    exec(db, kCreateBenchPerson);
+    sqlite3_stmt*          ins     = prepare(db, build_bulk_insert_sql(1, /*returning=*/false).c_str());
+    std::vector<InsertRow> rows    = make_insert_rows(1);
+    int                    counter = 0;
+
+    // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores) -- Google Benchmark loop idiom: `_` is the iteration token, never read
+    for (auto _ : state) {
+        stamp_names(rows, counter);
+        bind_bulk_rows(ins, rows);
+        step_done_or_die(db, ins, "insert rowid step");
+        benchmark::DoNotOptimize(sqlite3_last_insert_rowid(db));
+        if (sqlite3_reset(ins) != SQLITE_OK) {
+            die(db, "insert rowid reset");
+        }
+    }
+    state.SetItemsProcessed(static_cast<std::int64_t>(state.iterations()));
+
+    sqlite3_finalize(ins);
+    sqlite3_close(db);
+}

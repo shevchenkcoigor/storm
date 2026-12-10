@@ -7,18 +7,10 @@
 //
 // Each mirrors the raw anchor of the same name (anchors_raw_insert.hpp,
 // anchors_raw_crud.hpp): same model, data, chunk sizes and transaction
-// boundaries. sqlite_orm's own API has no chunking and no statement cache, so
-// both are done here, with every statement prepared outside the timed loop:
-//   - a chunked multi-row INSERT / IN-list DELETE keeps one prepared statement
-//     per chunk SIZE (two at most), as Storm and the raw anchor do, and points
-//     it at the next chunk before each execute. sqlite_orm binds at execute
-//     time, so that is: for insert_range, its get<0>/get<1>(statement)
-//     accessors for the range's iterators; for in(), a list of
-//     std::reference_wrapper<int> into a window the chunk's ids are copied into.
-//   - a single-row statement is prepared once over std::ref(slot), and each
-//     row is copy-assigned into `slot` before execute (UPDATE_PK). The copy
-//     reuses the slot's string buffers; Storm and the raw anchor bind straight
-//     from the row instead.
+// boundaries. sqlite_orm's API has no chunking of its own, so the chunks are
+// cut here and each one is a normal storage call (insert_range, remove_all
+// with an in() list), which prepares its statement on every call; Storm
+// reuses one per chunk size from its Connection cache.
 
 // --- INSERT ----------------------------------------------------------------
 
@@ -59,73 +51,26 @@ auto make_insert_rows(int n) -> std::vector<InsertPerson> {
     return rows;
 }
 
-auto at(auto const& rows, std::size_t offset) {
-    return rows.begin() + static_cast<std::ptrdiff_t>(offset);
-}
-
-// A chunked batch prepared the way Storm and the raw anchor prepare it: `full`
-// serves every full chunk, `rem` the shorter tail, each re-pointed at its
-// chunk before it runs.
-template <typename Stmt> struct ChunkPlan {
-    std::optional<Stmt> full;
-    std::optional<Stmt> rem;
-    std::size_t         full_chunks = 0;
-    std::size_t         chunk_rows  = 0;
-    std::size_t         rem_rows    = 0;
-};
-
-// `prepare_shape(offset, count)` prepares the statement for `count` rows
-// starting at `offset`; called at most twice, outside the timed loop.
-template <typename PrepareShape>
-auto make_chunk_plan(std::size_t total, std::size_t chunk_rows, PrepareShape prepare_shape) {
-    ChunkPlan<decltype(prepare_shape(std::size_t{}, std::size_t{}))> plan;
-    plan.full_chunks = total / chunk_rows;
-    plan.chunk_rows  = chunk_rows;
-    plan.rem_rows    = total % chunk_rows;
-    if (plan.full_chunks > 0) {
-        plan.full.emplace(prepare_shape(0, chunk_rows));
-    }
-    if (plan.rem_rows > 0) {
-        plan.rem.emplace(prepare_shape(plan.full_chunks * chunk_rows, plan.rem_rows));
-    }
-    return plan;
-}
-
-// Run every chunk — `point(stmt, offset, count)` re-points the statement,
-// then it executes — inside one transaction when more than one statement
-// runs: Storm's execute_bulk (no transaction) vs execute_chunked_bulk_*.
-template <typename Storage, typename Stmt, typename Point>
-auto run_chunk_plan(Storage& storage, ChunkPlan<Stmt>& plan, Point point) -> void {
-    bool const chunked = plan.full_chunks + (plan.rem ? 1U : 0U) > 1;
+// Call `run(offset, count)` for each chunk of `total` rows, inside one
+// transaction when there is more than one chunk: Storm's execute_bulk (no
+// transaction) vs execute_chunked_bulk_*.
+template <typename Storage, typename Run>
+auto run_chunked(Storage& storage, std::size_t total, std::size_t chunk_rows, Run run) -> void {
+    bool const chunked = total > chunk_rows;
     if (chunked) {
         storage.begin_transaction();
     }
-    for (std::size_t c = 0; c < plan.full_chunks; ++c) {
-        point(*plan.full, c * plan.chunk_rows, plan.chunk_rows);
-        storage.execute(*plan.full);
-    }
-    if (plan.rem) {
-        point(*plan.rem, plan.full_chunks * plan.chunk_rows, plan.rem_rows);
-        storage.execute(*plan.rem);
-    }
+    for_each_chunk(total, chunk_rows, run);
     if (chunked) {
         storage.commit();
     }
 }
 
-// Multi-row INSERT of `rows` in `chunk_rows`-row statements.
+// Multi-row INSERT of `rows` in `chunk_rows`-row insert_range calls.
 template <typename Storage, typename Row>
-auto make_insert_plan(Storage& storage, std::vector<Row> const& rows, std::size_t chunk_rows) {
-    return make_chunk_plan(rows.size(), chunk_rows, [&storage, &rows](std::size_t offset, std::size_t count) {
-        return storage.prepare(orm::insert_range(at(rows, offset), at(rows, offset + count)));
-    });
-}
-
-template <typename Storage, typename Row, typename Stmt>
-auto run_insert_plan(Storage& storage, std::vector<Row> const& rows, ChunkPlan<Stmt>& plan) -> void {
-    run_chunk_plan(storage, plan, [&rows](Stmt& stmt, std::size_t offset, std::size_t count) {
-        orm::get<0>(stmt) = at(rows, offset);
-        orm::get<1>(stmt) = at(rows, offset + count);
+auto insert_chunked(Storage& storage, std::vector<Row> const& rows, std::size_t chunk_rows) -> void {
+    run_chunked(storage, rows.size(), chunk_rows, [&storage, &rows](std::size_t offset, std::size_t count) {
+        storage.insert_range(at(rows, offset), at(rows, offset + count));
     });
 }
 
@@ -137,7 +82,7 @@ auto run_insert_plan(Storage& storage, std::vector<Row> const& rows, ChunkPlan<S
 auto BM_Orm_Insert(benchmark::State& state) -> void {
     int const n       = static_cast<int>(state.range(0));
     auto      storage = make_insert_storage();
-    storage.sync_schema();
+    open_and_sync(storage);
 
     std::vector<InsertPerson> rows    = make_insert_rows(n);
     int                       counter = 0;
@@ -150,21 +95,19 @@ auto BM_Orm_Insert(benchmark::State& state) -> void {
     };
 
     if (n == 1) {
-        auto stmt = storage.prepare(orm::insert(std::ref(rows.front())));
         // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores) -- Google Benchmark loop idiom: `_` is the iteration token, never read
         for (auto _ : state) {
             stamp();
-            benchmark::DoNotOptimize(storage.execute(stmt));
+            benchmark::DoNotOptimize(storage.insert(rows.front()));
         }
     } else {
-        auto plan = make_insert_plan(storage, rows, kInsertChunkRows);
         // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores) -- Google Benchmark loop idiom: `_` is the iteration token, never read
         for (auto _ : state) {
             stamp();
-            run_insert_plan(storage, rows, plan);
+            insert_chunked(storage, rows, kInsertChunkRows);
         }
     }
-    // Untimed: every iteration inserted all n rows, through every re-pointed chunk.
+    // Untimed: every iteration inserted all n rows.
     if (std::cmp_not_equal(storage.count<InsertPerson>(), state.iterations() * static_cast<std::uint64_t>(n))) {
         die("insert row count mismatch");
     }
@@ -208,16 +151,15 @@ auto make_update_targets(int n) -> std::vector<PersonRow> {
 }
 
 // Storm/UPDATE_PK/update_pk/N:<n> — UPDATE person SET <9 columns> WHERE id=?
-// per row, one prepared statement, inside one transaction when n > 1.
+// per row, one storage.update(row) call each, inside one transaction when
+// n > 1.
 auto BM_Orm_Update_Pk(benchmark::State& state) -> void {
     int const n       = static_cast<int>(state.range(0));
     auto      storage = make_write_storage();
-    storage.sync_schema();
+    open_and_sync(storage);
     seed_rows(storage, make_crud_rows(n));
 
     std::vector<PersonRow> const targets = make_update_targets(n);
-    PersonRow                    slot    = targets.front();
-    auto                         stmt    = storage.prepare(orm::update(std::ref(slot)));
 
     // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores) -- Google Benchmark loop idiom: `_` is the iteration token, never read
     for (auto _ : state) {
@@ -225,8 +167,7 @@ auto BM_Orm_Update_Pk(benchmark::State& state) -> void {
             storage.begin_transaction();
         }
         for (auto const& row : targets) {
-            slot = row;
-            storage.execute(stmt);
+            storage.update(row);
         }
         if (n > 1) {
             storage.commit();
@@ -251,7 +192,7 @@ constexpr std::size_t kDeleteChunkRows = (999 * 4 / 5) / 1;
 auto BM_Orm_Delete_Pk(benchmark::State& state) -> void {
     int const n       = static_cast<int>(state.range(0));
     auto      storage = make_write_storage();
-    storage.sync_schema();
+    open_and_sync(storage);
 
     std::vector<PersonRow> const rows = make_crud_rows(n);
     std::vector<int>             ids(static_cast<std::size_t>(n));
@@ -259,48 +200,29 @@ auto BM_Orm_Delete_Pk(benchmark::State& state) -> void {
         ids[static_cast<std::size_t>(i)] = i + 1;
     }
 
-    // The IN list binds through std::reference_wrapper<int> elements, so each
-    // chunk size reads its ids from a window the chunk's ids are copied into.
-    // The windows never resize, so the references stay valid.
-    std::vector<int> full_window(kDeleteChunkRows);
-    std::vector<int> rem_window(static_cast<std::size_t>(n) % kDeleteChunkRows);
-    auto             window_for = [&](std::size_t count) -> std::vector<int>& {
-        return count == kDeleteChunkRows ? full_window : rem_window;
-    };
-
-    auto       clear        = storage.prepare(orm::remove_all<PersonRow>());
-    auto       reinserts    = make_insert_plan(storage, rows, kCrudInsertChunkRows);
-    auto       reselect     = storage.prepare(orm::get_all<PersonRow, PersonHive>());
-    auto       single       = storage.prepare(orm::remove<PersonRow>(1));
-    auto       deletes      = make_chunk_plan(ids.size(), kDeleteChunkRows, [&](std::size_t, std::size_t count) {
-        std::vector<int>& window = window_for(count);
-        return storage.prepare(
-                orm::remove_all<PersonRow>(orm::where(
-                        orm::in(&PersonRow::id, std::vector<std::reference_wrapper<int>>(window.begin(), window.end()))
-                ))
-        );
-    });
-    auto const point_delete = [&](auto&, std::size_t offset, std::size_t count) {
-        std::copy_n(at(ids, offset), count, window_for(count).begin());
-    };
-
-    run_insert_plan(storage, rows, reinserts); // pre-loop seed, as Trampoline::setup() does
+    insert_chunked(storage, rows, kCrudInsertChunkRows); // pre-loop seed, as Trampoline::setup() does
 
     // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores) -- Google Benchmark loop idiom: `_` is the iteration token, never read
     for (auto _ : state) {
-        storage.execute(clear);
-        run_insert_plan(storage, rows, reinserts);
-        auto selected = storage.execute(reselect);
+        storage.remove_all<PersonRow>();
+        insert_chunked(storage, rows, kCrudInsertChunkRows);
+        auto selected = storage.get_all<PersonRow, PersonHive>();
         if (selected.size() != static_cast<std::size_t>(n)) {
             die("delete_pk reinsert row count mismatch");
         }
         if (n == 1) {
-            storage.execute(single);
+            storage.remove<PersonRow>(ids.front());
         } else {
-            run_chunk_plan(storage, deletes, point_delete);
+            // in() takes its list by value: each chunk's ids are copied into a
+            // new vector, which the normal API cannot avoid.
+            run_chunked(storage, ids.size(), kDeleteChunkRows, [&storage, &ids](std::size_t offset, std::size_t count) {
+                storage.remove_all<PersonRow>(
+                        orm::where(orm::in(&PersonRow::id, std::vector<int>(at(ids, offset), at(ids, offset + count))))
+                );
+            });
         }
     }
-    // Untimed: the last iteration's deletes hit every row, so no id window went stale.
+    // Untimed: the last iteration's deletes hit every row.
     if (storage.count<PersonRow>() != 0) {
         die("delete_pk left rows behind");
     }

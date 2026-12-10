@@ -451,6 +451,8 @@ auto main(int argc, char** argv) -> int { // NOLINT(bugprone-exception-escape)
     register_batch_standard_anchor("Storm/INSERT/insert", &BM_Raw_Insert_Returning);
     register_batch_standard_anchor("Storm/UPDATE_PK/update_pk", &BM_Raw_Update_Pk);
     register_batch_standard_anchor("Storm/DELETE_PK/delete_pk", &BM_Raw_Delete_Pk);
+    // Raw-only, N=1 only: insert/N:1 without RETURNING (#966, see BM_Raw_Insert_Rowid).
+    benchmark::RegisterBenchmark("Raw/INSERT/insert_rowid", &BM_Raw_Insert_Rowid)->Arg(1)->ArgName("N");
     // insert_edge/update_pk_edge reuse the plain insert/update_pk anchors
     // verbatim (same operation, benchmark_tests.yaml) under the edge-size
     // sweeps instead of BATCH_STANDARD.

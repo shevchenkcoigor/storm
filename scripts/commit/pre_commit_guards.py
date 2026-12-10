@@ -341,14 +341,18 @@ RATIO_GATE = Guard(
 )
 
 # --- raw / Storm / sqlite_orm table (#966) ---
-# benchmarks/scripts/sqlite_orm_compare.py prints bench-sqlite-orm.yml's table; it reuses
-# ratio_gate.py and its test reuses test_ratio_gate.py's anchor parser, so a change to any of
-# them, to the benchmark sources it reads (sizes.cppm: BATCH_STANDARD, copied into both
+# benchmarks/scripts/sqlite_orm_compare.py prints bench-sqlite-orm.yml's table and
+# returning_cost.py its insert job's RETURNING-cost table; both reuse ratio_gate.py and their
+# tests reuse test_ratio_gate.py's anchor parser, so a change to any of
+# them, to the benchmark sources they read (sizes.cppm: BATCH_STANDARD, copied into both
 # kBatchStandard arrays), or to the workflow reruns it.
 SQLITE_ORM_COMPARE = Guard(
     "sqlite_orm comparison table",
-    r"^(benchmarks/(scripts/(sqlite_orm_compare|ratio_gate)\.py|sqlite_orm_bench(_[a-z]+)?\.(cpp|hpp)|anchors_raw(_[a-z]+)?\.(cpp|hpp)|sizes\.cppm)|scripts/ci/tests/test_(sqlite_orm_compare|ratio_gate)\.py|scripts/lib/testing\.py|\.github/workflows/bench-sqlite-orm\.yml)$",
-    (Step(None, script("scripts/ci/tests/test_sqlite_orm_compare.py"), "sqlite_orm comparison table self-test failed"),),
+    r"^(benchmarks/(scripts/(sqlite_orm_compare|returning_cost|ratio_gate)\.py|sqlite_orm_bench(_[a-z]+)?\.(cpp|hpp)|anchors_raw(_[a-z]+)?\.(cpp|hpp)|sizes\.cppm)|scripts/ci/tests/test_(sqlite_orm_compare|returning_cost|ratio_gate)\.py|scripts/lib/testing\.py|\.github/workflows/bench-sqlite-orm\.yml)$",
+    (
+        Step(None, script("scripts/ci/tests/test_sqlite_orm_compare.py"), "sqlite_orm comparison table self-test failed"),
+        Step(None, script("scripts/ci/tests/test_returning_cost.py"), "RETURNING cost table self-test failed"),
+    ),
     "sqlite_orm comparison table self-test passed",
 )
 

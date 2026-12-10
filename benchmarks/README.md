@@ -143,6 +143,11 @@ The raw baseline covers these pinned benchmarks (exact Google Benchmark names wi
   columns; the receiver FK is neither joined nor selected), and each row is
   materialized into a `plf::hive` of an `FKMessage`-shaped struct with the
   sender nested. `PRAGMA foreign_keys = ON`, as on every Storm connection.
+- `Raw/INSERT/insert_rowid/N:1` (#966, `anchors_raw_insert.hpp`) — NOT an anchor
+  of any Storm benchmark: `insert/N:1` without `RETURNING`, the id read with
+  `sqlite3_last_insert_rowid()`. Only bench-sqlite-orm.yml's RETURNING-cost table
+  runs it (see "Storm vs sqlite_orm" below); its `Raw/` name keeps it out of every
+  `Storm/` filter and of `ratio_gate`'s pairing.
 
 (#552 tier (a) — UPDATE_PK/DELETE_PK/their `_EDGE` sweeps, plus completing
 WHERE to all four benchmarks; #966 added `select_join`. Everything else — the
@@ -608,18 +613,29 @@ name missing from any of the three binaries, mixed time units or broken JSON fai
 (exit 2) rather than print a partial table. The script reuses `ratio_gate.py`'s pairing and is
 tested by `scripts/ci/tests/test_sqlite_orm_compare.py`. Never run it locally for numbers.
 
-**What the comparison is.** sqlite_orm's **best case** against Storm's **normal API**:
-sqlite_orm is driven the way only a caller tuning for speed would drive it (below), while Storm
-runs through its ordinary `QuerySet` calls, which prepare through the Connection's statement
-cache. Read a Storm-over-sqlite_orm speedup as a floor for typical sqlite_orm code, not an
-average.
+**RETURNING cost (insert job only).** In each round the insert job also runs `storm_anchors`
+once more with just `Storm/INSERT/insert/N:1` (single-row `INSERT … RETURNING id`) and
+`Raw/INSERT/insert_rowid/N:1` (the same INSERT without `RETURNING`, the id read with
+`sqlite3_last_insert_rowid()`, as sqlite_orm does), back to back in one process.
+`benchmarks/scripts/returning_cost.py` prints both median times per round, their ratio
+(RETURNING ÷ rowid) and the median of those ratios as a second table in the job summary,
+failing closed (exit 2) like the main table. `insert_rowid` is raw-only and deliberately not a
+`Storm/` name, so no Storm-name filter or `ratio_gate` pairing ever sees it. Tested by
+`scripts/ci/tests/test_returning_cost.py`.
 
-**How sqlite_orm is used.** As someone who cares about its speed would: one `:memory:` storage
-per benchmark invocation (sqlite_orm keeps an in-memory storage open for its lifetime), every
-timed statement built once with `storage.prepare()` outside the timed loop and run with
-`storage.execute()`, SELECT results collected straight into `plf::hive` through `get_all`'s
-container parameter (a two-line `push_back` → `insert` forwarder), schema created by
-`sync_schema()` with the same columns, constraints and indexes Storm emits.
+**What the comparison is.** Both libraries driven through their **normal API**: Storm through
+its ordinary `QuerySet` calls, sqlite_orm through its ordinary storage calls (`get_all` with
+`where`, `select` with `inner_join`, `insert`, `insert_range`, `update`, `remove`,
+`remove_all`). Storm has no user-held prepared statement, so neither side gets one. The main
+difference in work that follows: **sqlite_orm prepares its statement again on every call**,
+while Storm reuses a statement from its Connection-level cache.
+
+**How sqlite_orm is used.** One `:memory:` storage per benchmark invocation, kept open
+(`open_forever()`; an in-memory storage stays open for its lifetime anyway), schema created by
+`sync_schema()` with the same columns, constraints and indexes Storm emits, SELECT results
+collected straight into `plf::hive` through `get_all`'s container parameter (a two-line
+`push_back` → `insert` forwarder). Chunking is done in the benchmark, since sqlite_orm has
+none: one `insert_range` / `remove_all(where(in(…)))` call per chunk.
 
 **Same on all three sides:** schema (plain `INTEGER PRIMARY KEY`, no `AUTOINCREMENT`; the four
 extra Person indexes for UPDATE_PK/DELETE_PK only; the JOIN tables' FK constraints, their
@@ -629,13 +645,13 @@ batch spans more than one statement; UPDATE batches with `n > 1` in one), a fres
 INSERT invocation, and the timed sequence of DELETE_PK (clear + reinsert + reselect into a
 hive + delete).
 
-**Known differences in work (sqlite_orm best case vs Storm normal API):**
+**Known differences in work (both through their normal API):**
 
 | Where | raw | Storm | sqlite_orm |
 |---|---|---|---|
-| Prepared statements for a chunked batch (INSERT, DELETE_PK) | one per chunk size, rebound | one per chunk size, rebound (Connection cache) | one per chunk size, re-pointed before each execute: `get<0>/get<1>(stmt)` move an `insert_range`'s iterators to the next chunk; the `in()` list is `std::reference_wrapper<int>`s into a window the chunk's ids are copied into (an `n`-int copy the other sides skip) |
+| Statement preparation | each prepared once before timing, rebound | from the Connection statement cache, rebound | **prepared again on every call** (every SELECT, every row of UPDATE_PK, every INSERT/DELETE chunk) and finalized after it |
+| DELETE_PK `IN` list | ids bound from the array | ids bound from the rows | `in()` takes its list by value, so each chunk's ids are copied into a new `std::vector<int>` |
 | DELETE_PK timed fixture work | computes each bound value in place | **rebuilds all `n` rows every iteration** (`Base::prepare(n)`: `n` × `std::format("Person{}", i)` + a `Person` construction) and writes the reselected ids back into them | binds the same prebuilt rows every iteration |
-| UPDATE_PK per row | binds from the row | binds from the row | copy-assigns the row into the object the prepared `update(std::ref(slot))` refers to, then executes (string buffers are reused, so no allocation) |
 | `insert/N:1` id | `RETURNING id` | `RETURNING id` | `sqlite3_last_insert_rowid()` — sqlite_orm's `insert()` never emits `RETURNING` |
 | WHERE values | SQL literals | bound parameters | bound parameters |
 | JOIN result container | `plf::hive` of nested rows | `plf::hive<FKMessage>` | **`std::vector`** of the same nested shape, built by `select(struct_<T>(…), inner_join<User>(…))` — `select()` has no container parameter, and it `shrink_to_fit()`s the vector |

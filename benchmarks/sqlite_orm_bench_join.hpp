@@ -72,7 +72,7 @@ auto make_join_storage() {
 auto BM_Orm_Select_Join(benchmark::State& state) -> void {
     int const n       = static_cast<int>(state.range(0));
     auto      storage = make_join_storage();
-    storage.sync_schema();
+    open_and_sync(storage);
 
     std::vector<OrmUser> users;
     users.reserve(static_cast<std::size_t>(n));
@@ -91,18 +91,14 @@ auto BM_Orm_Select_Join(benchmark::State& state) -> void {
     seed_rows(storage, users);
     seed_rows(storage, messages);
 
-    auto stmt = storage.prepare(
-            orm::select(
-                    orm::struct_<JoinedMessage>(
-                            &OrmMessage::id, &OrmMessage::text, &OrmUser::id, &OrmUser::name, &OrmUser::age
-                    ),
-                    orm::inner_join<OrmUser>(orm::on(orm::c(&OrmUser::id) == &OrmMessage::sender_id))
-            )
-    );
-
     // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores) -- Google Benchmark loop idiom: `_` is the iteration token, never read
     for (auto _ : state) {
-        auto rows = storage.execute(stmt);
+        auto rows = storage.select(
+                orm::struct_<JoinedMessage>(
+                        &OrmMessage::id, &OrmMessage::text, &OrmUser::id, &OrmUser::name, &OrmUser::age
+                ),
+                orm::inner_join<OrmUser>(orm::on(orm::c(&OrmUser::id) == &OrmMessage::sender_id))
+        );
         benchmark::DoNotOptimize(rows);
         if (rows.size() != static_cast<std::size_t>(n)) {
             die("select_join row count mismatch");
