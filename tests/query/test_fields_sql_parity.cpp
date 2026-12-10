@@ -244,7 +244,7 @@ namespace {
     // expected text, not both sides at once. to_sql() on a write path inlines the bound values.
     static constexpr std::string_view upsert_prefix =
             R"(INSERT INTO "person" ("name", "age", "salary", "is_active", "years_experience", "department", "score", "nickname", "avatar") )"
-            "VALUES ('Ann', 30, 0.0, 0, 0, '', NULL, NULL, NULL) ";
+            "VALUES ('Ann', 30, 0.0, 0, 0, '', NULL, NULL, x'') ";
 
     TEST_F(FieldsSqlParity, UpsertOnConflictDoUpdate) {
         const Person p{.id = 1, .name = "Ann", .age = 30};

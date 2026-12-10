@@ -222,9 +222,8 @@ export namespace storm::orm::utilities {
                                                                  // namespace-scope module templates
     [[nodiscard]] auto bind_blob_like(StmtType& stmt, int param_index, const T& value)
             -> std::expected<void, ErrorType> {
-        if (value.empty()) {
-            return stmt.bind_blob(param_index, nullptr, 0);
-        }
+        // An empty value may have data() == nullptr; every backend binds that as an
+        // empty BLOB, not NULL (#881).
         return stmt.bind_blob(param_index, value.data(), value.size());
     }
 
