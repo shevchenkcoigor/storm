@@ -75,10 +75,15 @@ export namespace storm::db::sqlite {
         bind_double(sqlite3_stmt* stmt, int idx, double value) noexcept -> int {
             return sqlite3_bind_double(stmt, idx, value);
         }
+        // sqlite3_bind_text/_blob bind SQL NULL for a NULL data pointer whatever the
+        // length (#881). An empty value often has no storage — a default-constructed
+        // string_view, an empty std::vector — so substitute a non-NULL pointer: an
+        // empty value binds as '' / X'', never as NULL. bind_null is the only NULL.
         template <typename = void>
         [[nodiscard]] __attribute__((always_inline)) static auto
         bind_text(sqlite3_stmt* stmt, int idx, std::string_view value) noexcept -> int {
-            return sqlite3_bind_text(stmt, idx, value.data(), static_cast<int>(value.size()), SQLITE_TRANSIENT);
+            const char* data = value.data() != nullptr ? value.data() : "";
+            return sqlite3_bind_text(stmt, idx, data, static_cast<int>(value.size()), SQLITE_TRANSIENT);
         }
         template <typename = void>
         [[nodiscard]] __attribute__((always_inline)) static auto bind_null(sqlite3_stmt* stmt, int idx) noexcept
@@ -90,7 +95,10 @@ export namespace storm::db::sqlite {
                 sqlite3_stmt* stmt, int idx, const void* data, std::size_t size
         ) noexcept // NOSONAR(cpp:S5008) - SQLite BLOB API
                 -> int {
-            return sqlite3_bind_blob(stmt, idx, data, static_cast<int>(size), SQLITE_TRANSIENT);
+            // See bind_text (#881). Substitute only for an EMPTY value: (nullptr, n>0) is
+            // passed through unchanged, so the one-byte literal is never read past.
+            const void* bytes = data == nullptr && size == 0 ? "" : data;
+            return sqlite3_bind_blob(stmt, idx, bytes, static_cast<int>(size), SQLITE_TRANSIENT);
         }
         static auto expanded_sql(sqlite3_stmt* stmt) noexcept -> char* {
             return sqlite3_expanded_sql(stmt);
