@@ -512,23 +512,35 @@ export namespace storm::orm::statements {
 
         template <std::size_t Idx> using FKBase_at = BaseStatement<FK_type<Idx>>;
 
-        static consteval auto count_non_fk_fields() -> std::size_t {
-            std::size_t count = 0;
-            for (std::size_t i = 0; i < Base::field_count_; ++i) {
-                if (!Base::is_fk_field(Base::all_members_[i])) {
-                    count++;
-                }
-            }
-            return count;
+        // True when `member` is one of the FKs this statement joins. Every OTHER base
+        // member — a regular column, or an FK left unjoined — is read from t1 (#901).
+        static consteval auto is_joined_fk(std::meta::info member) -> bool {
+            return ((member == FKFields) || ...);
         }
 
-        static constexpr std::size_t non_fk_field_count_ = count_non_fk_fields();
+        // SQL columns member I of T contributes to the base (t1) block: none for a joined
+        // FK (its target's columns follow instead), its key width for an unjoined FK
+        // (N for a composite target), 1 for a regular column.
+        template <std::size_t I> static consteval auto base_member_column_count() -> std::size_t {
+            if constexpr (is_joined_fk(Base::all_members_[I])) {
+                return 0;
+            } else {
+                return static_cast<std::size_t>(relation_member_width<Base, T, I>());
+            }
+        }
+
+        template <std::size_t... Is>
+        static consteval auto count_base_columns(std::index_sequence<Is...> /*unused*/) -> std::size_t {
+            return (base_member_column_count<Is>() + ... + 0);
+        }
+
+        static constexpr std::size_t base_column_count_ = count_base_columns(typename Base::field_indices_t{});
 
         // LCOV_EXCL_START - compile-time only (initializes constexpr column_offsets_)
         // Constexpr storage for column offsets
         static constexpr auto calculate_column_offsets() {
             std::array<std::size_t, fk_count_> offsets{};
-            std::size_t                        current_offset = non_fk_field_count_;
+            std::size_t                        current_offset = base_column_count_;
             std::size_t                        idx            = 0;
 
             [&]<std::size_t... Is>(std::index_sequence<Is...> /*unused*/) {
@@ -653,16 +665,27 @@ export namespace storm::orm::statements {
             return prefix;
         }
 
-        static consteval auto calculate_select_fields_size() -> std::size_t {
-            std::size_t total = 0;
-
-            // Base fields
-            for (std::size_t i = 0; i < Base::field_count_; ++i) {
-                auto member = Base::all_members_[i];
-                if (!Base::is_fk_field(member)) {
-                    total += (total > 0 ? 2 : 0) + 3 + storm::meta::column_name_size(member);
-                }
+        // ", t1.<col>" for base member I, or nothing for a joined FK. An unjoined FK writes
+        // its key column(s) exactly as a plain SELECT lists them — "<fk>_id", or one
+        // "<fk>_<part>" per part of a composite target (#901).
+        template <std::size_t I> static consteval void append_base_member_columns(auto& result) {
+            if constexpr (!is_joined_fk(Base::all_members_[I])) {
+                append_one_relation_member_columns<Base, I>(result, join_base_alias_prefix);
             }
+        }
+
+        // "t1.<col>, t1.<col>, …" — the base block, in member order, no leading separator.
+        // One writer serves both the sizer and the buffer, so the two cannot disagree.
+        template <std::size_t... Is>
+        static consteval void append_base_columns(auto& result, std::index_sequence<Is...> /*unused*/) {
+            detail::LeadingSeparatorDropper<std::remove_reference_t<decltype(result)>> sink{result};
+            (append_base_member_columns<Is>(sink), ...);
+        }
+
+        static consteval auto calculate_select_fields_size() -> std::size_t {
+            RelationColumnsSizer base_sizer;
+            append_base_columns(base_sizer, typename Base::field_indices_t{});
+            std::size_t total = base_sizer.len;
 
             // FK fields — each joined target's columns, written by append_relation_columns
             // (#744: an FK member of the target is "<fk>_id" / one column per key part).
@@ -677,19 +700,7 @@ export namespace storm::orm::statements {
             constexpr std::size_t        fields_size = calculate_select_fields_size();
             ConstexprString<fields_size> result;
 
-            // Base fields
-            bool first = true;
-            for (std::size_t i = 0; i < Base::field_count_; ++i) {
-                auto member = Base::all_members_[i];
-                if (!Base::is_fk_field(member)) {
-                    if (!first) {
-                        result.append(", ");
-                    }
-                    result.append(join_base_alias_prefix);
-                    storm::meta::append_column_name(result, member);
-                    first = false;
-                }
-            }
+            append_base_columns(result, typename Base::field_indices_t{});
 
             // FK fields — one ", t<alias>.<col>" per column of each joined target
             for_each_fk_field([&]<std::size_t I>() {
@@ -757,8 +768,12 @@ export namespace storm::orm::statements {
             if constexpr (MemberIdx < Base::field_count_) {
                 constexpr auto member = Base::all_members_[MemberIdx];
 
-                if constexpr (Base::is_fk_field(member)) {
-                    return;
+                if constexpr (is_joined_fk(member)) {
+                    return; // filled from its joined columns by extract_fk_at
+                } else if constexpr (Base::is_fk_field(member)) {
+                    // Unjoined FK (#901): its key column(s), read exactly as a plain
+                    // SELECT reads them; advances col_idx by the key's width.
+                    Base::template extract_column_fast<MemberIdx>(stmt, obj, col_idx);
                 } else {
                     using FieldType = std::remove_cvref_t<decltype(obj.[:member:])>;
                     obj.[:member:]  = ColumnExtractor::template extract_column_value<FieldType>(stmt, col_idx);
@@ -799,12 +814,12 @@ export namespace storm::orm::statements {
             (extract_fk_at<Is>(stmt, obj), ...);
         }
 
-        // FIX: Initialize all FK fields to default values before extraction
-        // This ensures non-JOINed FK fields have proper default values instead of garbage
+        // Reset each JOINED FK member before extraction. An unjoined FK needs no reset:
+        // extract_column_at assigns it in full from its key column(s) (#901).
         template <std::size_t MemberIdx> __attribute__((always_inline)) static void init_fk_field_at(T& obj) noexcept {
             if constexpr (MemberIdx < Base::field_count_) {
                 constexpr auto member = Base::all_members_[MemberIdx];
-                if constexpr (Base::is_fk_field(member)) {
+                if constexpr (is_joined_fk(member)) {
                     using FieldType = std::remove_cvref_t<decltype(obj.[:member:])>;
                     obj.[:member:]  = FieldType{}; // Default-construct FK object
                 }
@@ -822,7 +837,7 @@ export namespace storm::orm::statements {
         // Template methods enable cross-module inlining without LTO
         __attribute__((hot)) __attribute__((flatten)) static auto extract_joined_row(Statement* stmt, T& obj) noexcept
                 -> void {
-            // Initialize ALL FK fields to defaults first
+            // Reset the joined FK fields first
             init_all_fk_fields(obj, typename Base::field_indices_t{});
             // Extract base fields and FK fields using Statement methods
             extract_t_fields(stmt, obj, typename Base::field_indices_t{});

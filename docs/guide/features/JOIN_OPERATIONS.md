@@ -41,10 +41,32 @@ if (result) {
 
 **SQL Generated**:
 ```sql
-SELECT t1."id", t1."content", t1."sender_id", t2."id", t2."username", t2."level"
+SELECT t1."id", t1."content", t2."id", t2."username", t2."level"
 FROM "message" t1
 INNER JOIN "user" t2 ON t2."id" = t1."sender_id"
 ```
+
+A joined FK is read from the joined table (`t2."id"`), so its own `t1."sender_id"`
+column is not selected.
+
+**FKs the query does not join keep their key (#901)**: every FK member that is not
+named in `join<>()` is read exactly as a plain `select()` reads it — its key column(s)
+are selected from `t1` and only the target's primary key is filled in; the rest of that
+target object stays default-constructed, as in a plain select. A nullable FK that is
+NULL in the row comes back as `std::nullopt`, and a composite-key target gets every key
+part. With `Message { id; content; sender; receiver; }`:
+
+```sql
+-- join<fields::Message.sender>(): receiver.id is populated, receiver.username is ""
+SELECT t1."id", t1."content", t1."receiver_id", t2."id", t2."username", t2."level"
+FROM "message" t1
+INNER JOIN "user" t2 ON t2."id" = t1."sender_id"
+```
+
+So an entity loaded through a join can be passed to `update()` without overwriting its
+unjoined FKs. Before #901 those members were reset to a default object (`receiver.id == 0`),
+so an `update()` of the loaded entity either failed with a foreign-key
+violation or wrote `receiver_id = 0` back.
 
 **Performance**: 4.4M rows/sec (59% of raw SQLite for INNER JOIN)
 
@@ -71,7 +93,7 @@ if (result) {
 
 **SQL Generated**:
 ```sql
-SELECT t1."id", t1."content", t1."sender_id", t1."receiver_id",
+SELECT t1."id", t1."content",
        t2."id", t2."username", t2."level",
        t3."id", t3."username", t3."level"
 FROM "message" t1
@@ -683,7 +705,7 @@ auto result = message_qs.join<fields::Message.sender>()
 
 **SQL Generated**:
 ```sql
-SELECT t1."id", t1."content", t1."sender_id", t2."id", t2."username", t2."level"
+SELECT t1."id", t1."content", t2."id", t2."username", t2."level"
 FROM "message" t1
 INNER JOIN "user" t2 ON t2."id" = t1."sender_id"
 WHERE ("level" > ? AND t1."content" LIKE ?)
