@@ -13,14 +13,27 @@ on:
   push:
     tags:
       - 'clang-rev-*'
+  # A PR touching the image rebuilds it and publishes it as :pr-<N> (never
+  # :latest), so the PR can pin the printed digest in a follow-up commit and
+  # run all of CI on the new image before it is merged (#990).
+  pull_request:
+    paths:
+      - 'docker/ci/**'
+      - '.github/workflows/docker-ci-image.yml'
 
 permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: docker-ci-image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build and publish storm-ci
+    # A fork's or Dependabot's PR token cannot write packages, so only other same-repo PRs publish.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -37,7 +50,13 @@ jobs:
         id: tags
         env:
           INPUT_CLANG_REV: ${{ inputs.clang_rev }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          # A PR publishes only :pr-<N>; :latest stays what the docs point at.
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+              echo "tags=ghcr.io/spiritecosse/storm-ci:pr-${PR_NUMBER}" >> "$GITHUB_OUTPUT"
+              exit 0
+          fi
           tags=("ghcr.io/spiritecosse/storm-ci:latest")
           # Tag-triggered runs: use the git tag as the rev tag.
           if [[ "${GITHUB_REF}" == refs/tags/clang-rev-* ]]; then
@@ -84,7 +103,7 @@ jobs:
             echo
             echo "Pin this in **all three** workflows, then let \`scripts/ci/check_ci_digests.py\` confirm they agree:"
             echo
-            echo "- \`.github/workflows/ci.yml\` (3 occurrences)"
+            echo "- \`.github/workflows/ci.yml\` (6)"
             echo "- \`.github/workflows/clang-tidy-sweep.yml\` (1)"
             echo "- \`.github/workflows/bench-ratio.yml\` (2)"
           } >> "$GITHUB_STEP_SUMMARY"
