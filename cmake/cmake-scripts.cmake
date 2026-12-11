@@ -8,6 +8,6 @@ cpmaddpackage(
   GITHUB_REPOSITORY
   StableCoder/cmake-scripts
   GIT_TAG
-  95f2126620678779f172ccda6135e2f1d51f2220
+  c012a75c255e57523c9e2faacd86356439318542
   GIT_SHALLOW
   FALSE)
