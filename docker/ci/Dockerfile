@@ -21,16 +21,16 @@
 ARG CACERTS=scratch
 FROM ${CACERTS} AS cacerts
 
-FROM manjarolinux/base:20260315
+FROM archlinux:base
 
 # Trust any *.crt supplied via the `cacerts` build context above (a no-op
 # when CACERTS defaults to `scratch` — nothing to copy) before touching the
-# network to install system dependencies. valgrind is included for future
-# CodSpeed Macro / cachegrind work; lcov so the same image works for coverage
-# builds. github-cli + jq + python-numpy/scipy are for the bench.yml
-# regression gate (#241): gh fetches the develop-baseline-latest artifact and
-# posts the PR comment, jq renders the comparison table, numpy/scipy back
-# compare.py's Mann-Whitney U-test in benchmarks/scripts/compare_against_baseline.sh.
+# network to install system dependencies. valgrind for hotspot analysis
+# (docs/internals/performance/PERFORMANCE.md); lcov so the same image works for
+# coverage builds; github-cli + jq for the workflows that call gh/jq. The base
+# is rolling, so a rebuild can change CMake's version (4.4.3 -> 4.5.1 broke the
+# sanitizer probes): re-check CMakeLists.txt's import-std UUID on every bump.
+# python-numpy because the Python bindings' select_array() imports it.
 COPY --from=cacerts / /tmp/extra-ca/
 RUN find /tmp/extra-ca -name '*.crt' -exec cp {} /etc/ca-certificates/trust-source/anchors/ \; \
     && trust extract-compat \
@@ -38,12 +38,12 @@ RUN find /tmp/extra-ca -name '*.crt' -exec cp {} /etc/ca-certificates/trust-sour
     && pacman -Syu --noconfirm \
     && pacman -S --noconfirm --needed \
         cmake ninja gcc sqlite postgresql-libs \
-        python python-yaml python-numpy python-scipy git valgrind lcov \
+        python python-yaml python-numpy git valgrind lcov \
         github-cli jq \
     && pacman -Scc --noconfirm
 
 # Prebuilt clang-p2996 from the sibling data-only image.
-COPY --from=ghcr.io/spiritecosse/storm-clang:latest \
+COPY --from=ghcr.io/shevchenkcoigor/storm-clang:latest \
      /opt/clang-p2996 /opt/clang-p2996
 
 # Post-COPY setup, in ONE layer (docker:S7031 forbids consecutive RUNs, and
@@ -55,7 +55,7 @@ COPY --from=ghcr.io/spiritecosse/storm-clang:latest \
 # On (2): pip is the only source — neither `cmake-format` nor `cmakelang` exists
 # in the Arch repos or the AUR, so pacman cannot supply it. It goes in its own
 # venv rather than system-wide via `pip --break-system-packages`, so it cannot
-# collide with the pacman-managed python packages above (python-numpy/scipy);
+# collide with the pacman-managed python packages above (python-numpy);
 # the symlink is what puts it on PATH, which is all StableCoder's
 # find_program(CMAKE_FORMAT_EXE "cmake-format") needs to create the target.
 #
@@ -108,7 +108,10 @@ RUN ln -s clang-21 /opt/clang-p2996/build/bin/clang \
     && ln -s /opt/cmakelang/bin/cmake-format /usr/local/bin/cmake-format \
     && printf 'if(A)\nmessage("x")\nendif()\n' > /tmp/smoke.cmake \
     && cmake-format /tmp/smoke.cmake > /dev/null \
-    && rm /tmp/smoke.cmake
+    && rm /tmp/smoke.cmake \
+    && cmake --version && ninja --version \
+    && for t in clang++ clang-scan-deps clang-tidy clang-format; do /opt/clang-p2996/build/bin/$t --version > /dev/null; done \
+    && printf 'int main(){}' | /opt/clang-p2996/build/bin/clang++ -x c++ - -o /tmp/smoke && /tmp/smoke && rm /tmp/smoke
 
 ENV LIBCXX_ROOT=/opt/clang-p2996 \
     PATH=/opt/clang-p2996/build/bin:$PATH

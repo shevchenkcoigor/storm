@@ -13,14 +13,27 @@ on:
   push:
     tags:
       - 'clang-rev-*'
+  # A PR touching the image rebuilds it and publishes it as :pr-<N> (never
+  # :latest), so the PR can pin the printed digest in a follow-up commit and
+  # run all of CI on the new image before it is merged (#990).
+  pull_request:
+    paths:
+      - 'docker/ci/**'
+      - '.github/workflows/docker-ci-image.yml'
 
 permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: docker-ci-image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build and publish storm-ci
+    # A fork's or Dependabot's PR token cannot write packages, so only other same-repo PRs publish.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -37,11 +50,20 @@ jobs:
         id: tags
         env:
           INPUT_CLANG_REV: ${{ inputs.clang_rev }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          # GITHUB_TOKEN can only write packages under the repository owner's
+          # namespace, so storm-ci is published there (#990).
+          IMAGE: ghcr.io/${{ github.repository_owner }}/storm-ci
         run: |
-          tags=("ghcr.io/spiritecosse/storm-ci:latest")
+          # A PR publishes only :pr-<N>; :latest stays what the docs point at.
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+              echo "tags=${IMAGE}:pr-${PR_NUMBER}" >> "$GITHUB_OUTPUT"
+              exit 0
+          fi
+          tags=("${IMAGE}:latest")
           # Tag-triggered runs: use the git tag as the rev tag.
           if [[ "${GITHUB_REF}" == refs/tags/clang-rev-* ]]; then
-              tags+=("ghcr.io/spiritecosse/storm-ci:${GITHUB_REF_NAME}")
+              tags+=("${IMAGE}:${GITHUB_REF_NAME}")
           fi
           # workflow_dispatch with non-empty input: validate (alphanumerics,
           # dot, dash, underscore only) and add as an additional tag.
@@ -50,7 +72,7 @@ jobs:
                   echo "Invalid clang_rev: must match [A-Za-z0-9._-]+" >&2
                   exit 1
               fi
-              tags+=("ghcr.io/spiritecosse/storm-ci:${INPUT_CLANG_REV}")
+              tags+=("${IMAGE}:${INPUT_CLANG_REV}")
           fi
           # Emit comma-joined list for docker/build-push-action.
           (IFS=,; echo "tags=${tags[*]}") >> "$GITHUB_OUTPUT"
@@ -63,6 +85,7 @@ jobs:
           file: docker/ci/Dockerfile
           push: true
           tags: ${{ steps.tags.outputs.tags }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
       # Publishing is only half the job: the digest then has to be pinned in
       # ci.yml, clang-tidy-sweep.yml and bench-ratio.yml, and until #643
@@ -74,17 +97,18 @@ jobs:
       - name: Report digest to pin
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/storm-ci
         run: |
           {
             echo "## storm-ci published"
             echo
             echo '```'
-            echo "ghcr.io/spiritecosse/storm-ci@${DIGEST}"
+            echo "${IMAGE}@${DIGEST}"
             echo '```'
             echo
             echo "Pin this in **all three** workflows, then let \`scripts/ci/check_ci_digests.py\` confirm they agree:"
             echo
-            echo "- \`.github/workflows/ci.yml\` (3 occurrences)"
+            echo "- \`.github/workflows/ci.yml\` (6)"
             echo "- \`.github/workflows/clang-tidy-sweep.yml\` (1)"
             echo "- \`.github/workflows/bench-ratio.yml\` (2)"
           } >> "$GITHUB_STEP_SUMMARY"

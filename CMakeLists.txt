@@ -2,7 +2,8 @@ cmake_minimum_required(VERSION 3.30)
 
 # Gate for CMake's experimental `import std;` support. Must be set BEFORE
 # project(). The UUID is CMake-version-specific — see issue #326. Verified for
-# CMake 4.4.0. Bump UUID if the minimum-supported CMake changes.
+# CMake 4.4.0 and 4.5.1 (every preset configures on both). Bump UUID if the
+# minimum-supported CMake changes.
 set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "f35a9ac6-8463-4d38-8eec-5d6008153e7d")
 
 # Pin the import-std descriptor to clang-p2996's libc++.modules.json before

@@ -269,7 +269,7 @@ jobs:
     container:
       # Pinned to a specific digest so develop is unaffected by storm-ci image
       # rebuilds. Bump this when publishing a new image (see docker-ci-image.yml).
-      image: ghcr.io/spiritecosse/storm-ci@sha256:ae4f62771d7611c663ccb8e0061af9acc8a8a3fe604eabde4285d11a77d37a61
+      image: ghcr.io/shevchenkcoigor/storm-ci@sha256:f30e22f375c02a47139756ad7a0f7d6026dd95d71c9a2cc7dc3f73d68affd884
     steps:
       - name: Checkout
         if: env.RUN_HEAVY != 'false'
@@ -302,7 +302,7 @@ jobs:
     container:
       # Pinned to a specific digest so develop is unaffected by storm-ci image
       # rebuilds. Bump this when publishing a new image (see docker-ci-image.yml).
-      image: ghcr.io/spiritecosse/storm-ci@sha256:ae4f62771d7611c663ccb8e0061af9acc8a8a3fe604eabde4285d11a77d37a61
+      image: ghcr.io/shevchenkcoigor/storm-ci@sha256:f30e22f375c02a47139756ad7a0f7d6026dd95d71c9a2cc7dc3f73d68affd884
 
     services:
       postgres:
@@ -453,7 +453,7 @@ jobs:
     timeout-minutes: 60
     container:
       # Keep in sync with the `test` job's pin — scripts/ci/check_ci_digests.py asserts they agree.
-      image: ghcr.io/spiritecosse/storm-ci@sha256:ae4f62771d7611c663ccb8e0061af9acc8a8a3fe604eabde4285d11a77d37a61
+      image: ghcr.io/shevchenkcoigor/storm-ci@sha256:f30e22f375c02a47139756ad7a0f7d6026dd95d71c9a2cc7dc3f73d68affd884
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -556,7 +556,7 @@ jobs:
       # Keep in sync with the `test` job's pin — scripts/ci/check_ci_digests.py asserts they agree.
       # lcov/genhtml ship in the image already (docker/ci/Dockerfile), so this
       # job needs no image change.
-      image: ghcr.io/spiritecosse/storm-ci@sha256:ae4f62771d7611c663ccb8e0061af9acc8a8a3fe604eabde4285d11a77d37a61
+      image: ghcr.io/shevchenkcoigor/storm-ci@sha256:f30e22f375c02a47139756ad7a0f7d6026dd95d71c9a2cc7dc3f73d68affd884
 
     # A real PostgreSQL is REQUIRED for the 100% gate, not an optimization. The
     # PG Connection's constexpr transaction-nesting methods
@@ -714,7 +714,7 @@ jobs:
     timeout-minutes: 60
     container:
       # Keep in sync with the `test` job's pin — scripts/ci/check_ci_digests.py asserts they agree.
-      image: ghcr.io/spiritecosse/storm-ci@sha256:ae4f62771d7611c663ccb8e0061af9acc8a8a3fe604eabde4285d11a77d37a61
+      image: ghcr.io/shevchenkcoigor/storm-ci@sha256:f30e22f375c02a47139756ad7a0f7d6026dd95d71c9a2cc7dc3f73d68affd884
     steps:
       - name: Checkout
         if: env.RUN_HEAVY != 'false'
@@ -840,7 +840,7 @@ jobs:
     timeout-minutes: 20
     container:
       # Keep in sync with the `test` job's pin — scripts/ci/check_ci_digests.py asserts they agree.
-      image: ghcr.io/spiritecosse/storm-ci@sha256:ae4f62771d7611c663ccb8e0061af9acc8a8a3fe604eabde4285d11a77d37a61
+      image: ghcr.io/shevchenkcoigor/storm-ci@sha256:f30e22f375c02a47139756ad7a0f7d6026dd95d71c9a2cc7dc3f73d68affd884
     steps:
       - name: Checkout
         if: env.RUN_COLD_CPM != 'false'

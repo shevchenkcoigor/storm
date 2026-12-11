@@ -329,7 +329,7 @@ route is the prebuilt Docker image, which already contains the toolchain:
 
 ```bash
 git clone https://github.com/shevchenkcoigor/storm.git && cd storm
-docker run --rm -v "$(pwd):/storm" -w /storm ghcr.io/spiritecosse/storm-ci:latest \
+docker run --rm -v "$(pwd):/storm" -w /storm ghcr.io/shevchenkcoigor/storm-ci:latest \
     bash -c "cmake --preset ninja-release && cmake --build --preset ninja-release"
 ```
 

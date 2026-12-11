@@ -190,7 +190,7 @@ Per-benchmark deltas are computed as `(current - baseline) / |baseline|`; the ga
 | `BENCH_MIN_TIME` | (empty) | Google Benchmark `--benchmark_min_time` (e.g. `0.5s`). |
 | `PYTHON` | `python3` | Override e.g. `/path/to/venv/bin/python` if numpy/scipy aren't system-installed. |
 
-`compare.py` requires `numpy` and `scipy` (used for the geometric mean and U-test respectively). Install via your distro's package manager (`pacman -S python-numpy python-scipy`, `apt install python3-numpy python3-scipy`, etc.) or a venv.
+`compare.py` requires `numpy` and `scipy` (used for the geometric mean and U-test respectively). The `storm-ci` image ships numpy but not scipy, so inside it use a venv with scipy. Install via your distro's package manager (`pacman -S python-numpy python-scipy`, `apt install python3-numpy python3-scipy`, etc.) or a venv.
 
 ### Storm/raw ratio gate (`.github/workflows/bench-ratio.yml`, #752)
 
