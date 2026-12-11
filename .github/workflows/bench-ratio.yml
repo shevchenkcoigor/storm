@@ -78,7 +78,7 @@ jobs:
       image: ghcr.io/spiritecosse/storm-ci@sha256:ae4f62771d7611c663ccb8e0061af9acc8a8a3fe604eabde4285d11a77d37a61
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Link clang-p2996 next to source dir
         run: ln -sfn /opt/clang-p2996 "$(dirname "$GITHUB_WORKSPACE")/clang-p2996"
@@ -190,7 +190,7 @@ jobs:
         # Sparse: this job deliberately has no full checkout (it only runs the
         # binaries the build job produced); the gate script is the one source file
         # it needs. Done before the download so checkout cannot clobber the binaries.
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           sparse-checkout: benchmarks/scripts/ratio_gate.py
           sparse-checkout-cone-mode: false
