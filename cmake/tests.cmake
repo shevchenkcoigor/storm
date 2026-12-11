@@ -7,7 +7,7 @@ if(ENABLE_TESTS)
     GITHUB_REPOSITORY
     google/googletest
     GIT_TAG
-    v1.15.2
+    v1.18.0
     GIT_SHALLOW
     FALSE
     OPTIONS
