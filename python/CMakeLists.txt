@@ -16,7 +16,7 @@ cpmaddpackage(
   GITHUB_REPOSITORY
   wjakob/nanobind
   GIT_TAG
-  v2.4.0
+  v3.1.0
   GIT_SHALLOW
   FALSE)
 
