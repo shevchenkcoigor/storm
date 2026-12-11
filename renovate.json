@@ -2,7 +2,6 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "enabledManagers": ["custom.regex"],
   "dependencyDashboard": true,
-  "schedule": ["before 6am on monday"],
   "customManagers": [
     {
       "customType": "regex",
