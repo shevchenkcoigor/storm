@@ -392,7 +392,7 @@ jobs:
 
       - name: Cache CPM packages
         if: env.RUN_HEAVY != 'false'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/CPM
           key: cpm-${{ matrix.preset }}-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
@@ -485,7 +485,7 @@ jobs:
           fi
 
       - name: Cache CPM packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/CPM
           key: cpm-ninja-release-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
@@ -605,7 +605,7 @@ jobs:
 
       - name: Cache CPM packages
         if: env.RUN_HEAVY != 'false'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/CPM
           key: cpm-ninja-debug-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
@@ -742,7 +742,7 @@ jobs:
 
       - name: Cache CPM packages
         if: env.RUN_HEAVY != 'false'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/CPM
           key: cpm-ninja-fuzz-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
