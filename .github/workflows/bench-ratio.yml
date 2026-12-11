@@ -75,7 +75,7 @@ jobs:
     container:
       # Keep in sync with ci.yml's `test` job pin — same image, same toolchain,
       # so this measures the runner, not a toolchain difference.
-      image: ghcr.io/shevchenkcoigor/storm-ci@sha256:16c5124adb1674a820d5c08c0e8f8248f77e61adb4c4c8be96a7b76f1a4936ee
+      image: ghcr.io/shevchenkcoigor/storm-ci@sha256:f30e22f375c02a47139756ad7a0f7d6026dd95d71c9a2cc7dc3f73d68affd884
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -133,7 +133,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
-      image: ghcr.io/shevchenkcoigor/storm-ci@sha256:16c5124adb1674a820d5c08c0e8f8248f77e61adb4c4c8be96a7b76f1a4936ee
+      image: ghcr.io/shevchenkcoigor/storm-ci@sha256:f30e22f375c02a47139756ad7a0f7d6026dd95d71c9a2cc7dc3f73d68affd884
     strategy:
       fail-fast: false
       matrix:
