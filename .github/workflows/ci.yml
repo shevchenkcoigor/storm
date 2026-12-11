@@ -90,7 +90,7 @@ jobs:
       run_tidy: ${{ steps.detect.outputs.run_tidy }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -202,7 +202,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # The hosted image ships cmake; ninja is installed only if it is absent, so
       # an image change cannot turn a guard red for a reason unrelated to it.
@@ -236,7 +236,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Wait for the SonarCloud check on the PR head
         env:
@@ -273,7 +273,7 @@ jobs:
     steps:
       - name: Checkout
         if: env.RUN_HEAVY != 'false'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Test host-layout resolution + import-std symlink behavior
         if: env.RUN_HEAVY != 'false'
@@ -356,7 +356,7 @@ jobs:
     steps:
       - name: Checkout
         if: env.RUN_HEAVY != 'false'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Link clang-p2996 next to source dir
         if: env.RUN_HEAVY != 'false'
@@ -456,7 +456,7 @@ jobs:
       image: ghcr.io/spiritecosse/storm-ci@sha256:ae4f62771d7611c663ccb8e0061af9acc8a8a3fe604eabde4285d11a77d37a61
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # `<base>...HEAD` needs the merge base, which a depth-1 checkout lacks.
           fetch-depth: 0
@@ -581,7 +581,7 @@ jobs:
     steps:
       - name: Checkout
         if: env.RUN_HEAVY != 'false'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Link clang-p2996 next to source dir
         if: env.RUN_HEAVY != 'false'
@@ -718,7 +718,7 @@ jobs:
     steps:
       - name: Checkout
         if: env.RUN_HEAVY != 'false'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Link clang-p2996 next to source dir
         if: env.RUN_HEAVY != 'false'
@@ -844,7 +844,7 @@ jobs:
     steps:
       - name: Checkout
         if: env.RUN_COLD_CPM != 'false'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Link clang-p2996 next to source dir
         if: env.RUN_COLD_CPM != 'false'
@@ -970,7 +970,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # The assertion below is negative — "no dependency has a bad result" —
       # which on its own would pass vacuously if `needs:` were emptied, and
