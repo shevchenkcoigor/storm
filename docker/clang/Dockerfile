@@ -3,7 +3,7 @@
 #
 # Build context: the clang-p2996 repository root (where build/ lives).
 #
-#   docker build --load -t ghcr.io/spiritecosse/storm-clang:latest \
+#   docker build --load -t ghcr.io/shevchenkcoigor/storm-clang:latest \
 #       -f storm/docker/clang/Dockerfile ../clang-p2996
 #
 # NO WORKFLOW BUILDS THIS FILE. docker-ci-image.yml builds docker/ci/Dockerfile

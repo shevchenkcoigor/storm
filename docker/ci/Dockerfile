@@ -41,7 +41,7 @@ RUN find /tmp/extra-ca -name '*.crt' -exec cp {} /etc/ca-certificates/trust-sour
     && pacman -Scc --noconfirm
 
 # Prebuilt clang-p2996 from the sibling data-only image.
-COPY --from=ghcr.io/spiritecosse/storm-clang:latest \
+COPY --from=ghcr.io/shevchenkcoigor/storm-clang:latest \
      /opt/clang-p2996 /opt/clang-p2996
 
 # Post-COPY setup, in ONE layer (docker:S7031 forbids consecutive RUNs, and
