@@ -7,7 +7,7 @@ if(ENABLE_BENCH)
     GITHUB_REPOSITORY
     google/benchmark
     GIT_TAG
-    v1.9.5
+    v1.10.0
     GIT_SHALLOW
     FALSE
     OPTIONS
