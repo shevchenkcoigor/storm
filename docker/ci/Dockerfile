@@ -27,7 +27,9 @@ FROM archlinux:base
 # when CACERTS defaults to `scratch` — nothing to copy) before touching the
 # network to install system dependencies. valgrind for hotspot analysis
 # (docs/internals/performance/PERFORMANCE.md); lcov so the same image works for
-# coverage builds; github-cli + jq for the workflows that call gh/jq;
+# coverage builds; github-cli + jq for the workflows that call gh/jq. The base
+# is rolling, so a rebuild can change CMake's version (4.4.3 -> 4.5.1 broke the
+# sanitizer probes): re-check CMakeLists.txt's import-std UUID on every bump.
 # python-numpy because the Python bindings' select_array() imports it.
 COPY --from=cacerts / /tmp/extra-ca/
 RUN find /tmp/extra-ca -name '*.crt' -exec cp {} /etc/ca-certificates/trust-source/anchors/ \; \
