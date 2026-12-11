@@ -49,12 +49,12 @@ cd storm
 
 # One-shot release build inside the image.
 docker run --rm -v "$(pwd):/storm" -w /storm \
-    ghcr.io/spiritecosse/storm-ci:latest \
+    ghcr.io/shevchenkcoigor/storm-ci:latest \
     bash -c "cmake --preset ninja-release && cmake --build --preset ninja-release"
 
 # Or drop into an interactive shell for iterative work.
 docker run --rm -it -v "$(pwd):/storm" -w /storm \
-    ghcr.io/spiritecosse/storm-ci:latest
+    ghcr.io/shevchenkcoigor/storm-ci:latest
 ```
 
 The image's entrypoint creates the `${sourceDir}/../clang-p2996` symlink Storm's
