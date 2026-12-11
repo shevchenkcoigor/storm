@@ -1,0 +1,21 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "enabledManagers": ["custom.regex"],
+  "schedule": ["before 6am on monday"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^cmake/[^/]+\\.cmake$/", "/^python/CMakeLists\\.txt$/"],
+      "matchStrings": ["GITHUB_REPOSITORY\\s+(?<depName>\\S+)\\s+GIT_TAG\\s+(?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
+      "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^cmake/cmake-scripts\\.cmake$/"],
+      "matchStrings": ["GITHUB_REPOSITORY\\s+(?<depName>\\S+)\\s+GIT_TAG\\s+(?<currentDigest>[a-f0-9]{40})"],
+      "datasourceTemplate": "git-refs",
+      "packageNameTemplate": "https://github.com/{{{depName}}}",
+      "currentValueTemplate": "main"
+    }
+  ]
+}
