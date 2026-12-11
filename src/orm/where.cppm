@@ -424,7 +424,7 @@ export namespace storm::orm::where {
 
     // Build a value-owning BetweenExpr from its bounds. Both bounds go through normalize_operand
     // (#406): text operands are copied into an owning std::string (closes the deferred-bind dangle
-    // #352 fixed for comparisons) and enums fold to int — the same rules as make_comparison_expr.
+    // #352 fixed for comparisons) and enums fold to int/int64_t — the same rules as make_comparison_expr.
     template <typename V>
     [[nodiscard]] auto
     make_between_expr(const std::string& field_name, V&& min_val, V&& max_val, std::string_view owner) -> Expr {
