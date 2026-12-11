@@ -22,7 +22,7 @@ jobs:
     container:
       # Same pinned storm-ci image as ci.yml — keep digests in sync when bumping.
       # Enforced by scripts/ci/check_ci_digests.py (pre-commit + ci.yml's script-guards job).
-      image: ghcr.io/spiritecosse/storm-ci@sha256:ae4f62771d7611c663ccb8e0061af9acc8a8a3fe604eabde4285d11a77d37a61
+      image: ghcr.io/shevchenkcoigor/storm-ci@sha256:16c5124adb1674a820d5c08c0e8f8248f77e61adb4c4c8be96a7b76f1a4936ee
 
     steps:
       - name: Checkout
