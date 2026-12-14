@@ -251,6 +251,21 @@ auto common = qs1.where(...).intersect_(qs2.where(...)).select().execute();
 auto diff   = qs1.where(...).except_(qs2.where(...)).select().execute();
 ```
 
+An FK join on a set-operation operand filters which base rows participate. The result
+contains the base model only; the joined object is not loaded, and its FK member contains
+the referenced key as in an ordinary `select()`. `left_join` keeps base rows whose optional
+FK is null, while `join` excludes rows without a matching related row. A many-to-many
+operand currently returns one base row per related row rather than one per base entity
+(#1008), its relation container is not filled, and it can only be combined with an operand over
+the same relations.
+
+`order_by` on a set operation accepts only columns of the set operation's own model (its FK
+members included): the operands select no other columns, so
+`join<fields::Message.sender>().union_(...).order_by<fields::Person.name>()` is a compile
+error. On PostgreSQL, ordering over many-to-many operands by a column name the related model
+also has (for example `id`) fails as ambiguous, because those operands still select the
+related columns (#1008).
+
 ## Transactions
 
 ```cpp

@@ -85,6 +85,9 @@ export namespace storm::orm::statements {
         // Per-row extractor for FK joins. nullptr for m2m wrappers (the two-query
         // m2m path extracts base rows via Base::extract_all_columns, never this).
         auto (*extract_row_fn)(ErasedStatementPtr, ErasedObjectPtr) -> void = nullptr;
+        // Base-only SELECT list for a set-operation operand. nullptr for m2m and
+        // reverse-FK wrappers, whose set-op handling retains the complete SQL.
+        auto (*get_operand_sql_fn)() -> const std::string& = nullptr;
 
         // Many-to-many two-query predicate-pushdown extension (#391, #392).
         // build_q1_sql_fn produces the base-entity SELECT — its text depends only
@@ -269,6 +272,8 @@ export namespace storm::orm::statements {
         using FieldType       = std::remove_cvref_t<decltype(rel.[:member:])>;
         if constexpr (meta::is_fk_field(member)) {
             extract_relation_fk_column<RelatedBase, Related, FieldType, member>(stmt, rel, col);
+        } else if constexpr (storm::meta::has_full_unsigned_attr(member)) {
+            extract_full_unsigned_into<member, FieldType>(stmt, rel, col);
         } else {
             rel.[:member:] = ColumnExtractor::template extract_column_value<FieldType>(stmt, col);
         }
@@ -713,27 +718,22 @@ export namespace storm::orm::statements {
         static constexpr auto join_sql_array      = build_join_sql_array();
         static constexpr auto select_fields_array = build_select_fields_array();
 
-        // NEW: Compile-time complete SQL generation
-        static consteval auto calculate_complete_sql_size() -> std::size_t {
+        // "SELECT <list> FROM <table> t1 <joins>" — shared by the complete SQL (base +
+        // joined columns) and the set-operation operand SQL (base columns only, #970).
+        static consteval auto select_from_join_size(std::size_t select_list_size) -> std::size_t {
             using utilities::sql_len::FROM;
             using utilities::sql_len::SELECT;
             using utilities::sql_len::SMALL_BUFFER;
-            std::size_t total = 0;
-            total += SELECT; // "SELECT "
-            total += calculate_select_fields_size();
-            total += FROM; // " FROM "
-            total += Base::table_name_.size();
-            total += 3; // " t1"
-            total += calculate_join_sql_size();
-            return total + SMALL_BUFFER;
+            // " t1" after the table name is 3 bytes.
+            return SELECT + select_list_size + FROM + Base::table_name_.size() + 3 + calculate_join_sql_size() +
+                   SMALL_BUFFER;
         }
 
-        static consteval auto build_complete_sql_array() {
-            constexpr std::size_t     sql_size = calculate_complete_sql_size();
-            ConstexprString<sql_size> result;
+        template <std::size_t SqlSize> static consteval auto build_select_from_join(const auto& append_select_list) {
+            ConstexprString<SqlSize> result;
 
             result.append("SELECT ");
-            result.append(select_fields_array);
+            append_select_list(result);
             result.append(" FROM ");
             result.append(Base::table_name_);
             result.append(" t1");
@@ -742,12 +742,25 @@ export namespace storm::orm::statements {
             return result;
         }
 
-        static constexpr auto complete_sql_array = build_complete_sql_array();
+        static constexpr auto complete_sql_array =
+                build_select_from_join<select_from_join_size(calculate_select_fields_size())>([](auto& result) {
+                    result.append(select_fields_array);
+                });
+
+        static constexpr auto operand_sql_array =
+                build_select_from_join<select_from_join_size(base_select_list_size<Base>(join_base_alias_prefix))>(
+                        [](auto& result) { append_base_select_list<Base>(result, join_base_alias_prefix); }
+                );
 
       public:
         // Get complete pre-computed SELECT...JOIN SQL with lazy initialization
         static auto get_complete_sql() -> const std::string& {
             static const std::string str{complete_sql_array.data.data(), complete_sql_array.len};
+            return str;
+        }
+
+        static auto get_operand_sql() -> const std::string& {
+            static const std::string str{operand_sql_array.data.data(), operand_sql_array.len};
             return str;
         }
 
@@ -766,18 +779,11 @@ export namespace storm::orm::statements {
         template <std::size_t MemberIdx>
         __attribute__((always_inline)) static void extract_column_at(Statement* stmt, T& obj, int& col_idx) noexcept {
             if constexpr (MemberIdx < Base::field_count_) {
-                constexpr auto member = Base::all_members_[MemberIdx];
-
-                if constexpr (is_joined_fk(member)) {
-                    return; // filled from its joined columns by extract_fk_at
-                } else if constexpr (Base::is_fk_field(member)) {
-                    // Unjoined FK (#901): its key column(s), read exactly as a plain
-                    // SELECT reads them; advances col_idx by the key's width.
+                // A joined FK is filled from its joined columns by extract_fk_at. Every
+                // other member — an unjoined FK (#901), a full_unsigned or regular column —
+                // is read exactly as a plain SELECT reads it, advancing col_idx by its width.
+                if constexpr (!is_joined_fk(Base::all_members_[MemberIdx])) {
                     Base::template extract_column_fast<MemberIdx>(stmt, obj, col_idx);
-                } else {
-                    using FieldType = std::remove_cvref_t<decltype(obj.[:member:])>;
-                    obj.[:member:]  = ColumnExtractor::template extract_column_value<FieldType>(stmt, col_idx);
-                    col_idx++;
                 }
             }
         }
@@ -855,7 +861,8 @@ export namespace storm::orm::statements {
                 +[]() -> const std::string& { return JS::get_complete_sql(); },
                 +[](ErasedStatementPtr stmt, ErasedObjectPtr obj) -> void {
                     JS::extract_joined_row(static_cast<typename ConnType::Statement*>(stmt), *static_cast<T*>(obj));
-                }
+                },
+                +[]() -> const std::string& { return JS::get_operand_sql(); }
         };
     }
 

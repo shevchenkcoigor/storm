@@ -111,6 +111,20 @@ export namespace storm::orm::statements {
     template <auto... Args>
     concept OrderBySelectorsAreSingleColumn = (OrderByArgIsSingleColumn<Args> && ...);
 
+    // Every field arg in the pack is a column of `Model` itself (#970). A set operation's
+    // operands select only T's base columns — even an FK-joined operand — so a selector of
+    // another model (the joined Person behind Message::sender) names no column of the
+    // combined result: SQLite rejects it at run time, and PostgreSQL would resolve the bare
+    // name against T's own same-named column and sort by that, silently. Modifier args
+    // (bool / Collate) pass through, as in OrderByArgIsSingleColumn.
+    template <typename Model, auto Arg>
+    concept OrderByArgIsColumnOf =
+            !detail::is_field_arg<Arg>() ||
+            (storm::meta::FieldSelector<decltype(Arg)> && is_column_of<Model>(storm::meta::selector_info<Arg>()));
+
+    template <typename Model, auto... Args>
+    concept OrderBySelectorsAreColumnsOf = (OrderByArgIsColumnOf<Model, Args> && ...);
+
     template <auto... Args>
         requires OrderBySelectorsAreSingleColumn<Args...>
     struct OrderByClause {
