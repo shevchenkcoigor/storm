@@ -251,6 +251,14 @@ auto common = qs1.where(...).intersect_(qs2.where(...)).select().execute();
 auto diff   = qs1.where(...).except_(qs2.where(...)).select().execute();
 ```
 
+An FK join on a set-operation operand filters which base rows participate. The result
+contains the base model only; the joined object is not loaded, and its FK member contains
+the referenced key as in an ordinary `select()`. `left_join` keeps base rows whose optional
+FK is null, while `join` excludes rows without a matching related row. A many-to-many
+operand currently returns one base row per related row rather than one per base entity
+(#1008), its relation container is not filled, and it can only be combined with an operand over
+the same relations.
+
 ## Transactions
 
 ```cpp

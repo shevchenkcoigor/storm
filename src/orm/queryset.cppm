@@ -347,9 +347,11 @@ export namespace storm {
         {
             if (q_.join_wrapper.has_value()) {
                 // Base table aliased t1: its WHERE columns are qualified (#785).
-                std::string sql = q_.join_wrapper->get_complete_sql();
+                const auto& join = *q_.join_wrapper;
+                std::string sql =
+                        join.get_operand_sql_fn != nullptr ? join.get_operand_sql_fn() : join.get_complete_sql();
                 orm::statements::BaseStatement<T>::append_join_where(sql, q_.where_expr);
-                return {std::move(sql), q_.where_expr};
+                return {.sql = std::move(sql), .where_expr = q_.where_expr, .base_aliased_t1 = true};
             }
             std::string sql = Select::get_select_sql();
             if (q_.where_expr) {

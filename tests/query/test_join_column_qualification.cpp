@@ -31,8 +31,32 @@ struct Letter {
     [[= storm::fk<>]] Person receiver;
 };
 
+struct OptionalLetter {
+    [[= storm::primary]] int                id{};
+    int                                     value{};
+    [[= storm::fk<>]] std::optional<Person> sender;
+};
+
+struct UnsignedRecord;
+
+struct UnsignedOwner {
+    [[= storm::primary]] int                                              id{};
+    [[= storm::full_unsigned]] std::uint64_t                              amount{};
+    [[= storm::full_unsigned]] std::optional<std::uint64_t>               nullable_amount;
+    [[= storm::reverse_fk<^^UnsignedRecord>]] std::vector<UnsignedRecord> records;
+};
+
+struct UnsignedRecord {
+    [[= storm::primary]] int                       id{};
+    [[= storm::full_unsigned]] std::uint64_t       amount{};
+    [[= storm::fk<>]] std::optional<UnsignedOwner> owner;
+};
+
 namespace fields {
-    inline constexpr auto Letter = storm::fields_of<::Letter>;
+    inline constexpr auto Letter         = storm::fields_of<::Letter>;
+    inline constexpr auto OptionalLetter = storm::fields_of<::OptionalLetter>;
+    inline constexpr auto UnsignedOwner  = storm::fields_of<::UnsignedOwner>;
+    inline constexpr auto UnsignedRecord = storm::fields_of<::UnsignedRecord>;
 } // namespace fields
 
 namespace {
@@ -40,6 +64,10 @@ namespace {
     constexpr std::string_view kJoinSelect =
             R"(SELECT t1."id", t1."content", t1."value", t2."id", t2."name", t2."age", t2."salary",)"
             R"( t2."is_active", t2."years_experience", t2."department", t2."score", t2."nickname", t2."avatar")"
+            R"( FROM "message" t1 INNER JOIN "person" t2 ON t2."id" = t1."sender_id")";
+
+    constexpr std::string_view kJoinOperandSelect =
+            R"(SELECT t1."id", t1."content", t1."value", t1."sender_id")"
             R"( FROM "message" t1 INNER JOIN "person" t2 ON t2."id" = t1."sender_id")";
 
     constexpr std::string_view kJoinFrom = R"( FROM "message" t1 INNER JOIN "person" t2 ON t2."id" = t1."sender_id")";
@@ -394,7 +422,8 @@ TYPED_TEST(JoinQualifyTest, SetOpJoinOperandWhereIsQualified) {
                          .union_(rhs.template join<fields::Message.sender>().where(fields::Message.value > 15));
 
     EXPECT_EQ(
-            setop.sql(), std::format(R"({} WHERE t1."id" > ? UNION {} WHERE t1."value" > ?)", kJoinSelect, kJoinSelect)
+            setop.sql(),
+            std::format(R"({} WHERE t1."id" > ? UNION {} WHERE t1."value" > ?)", kJoinOperandSelect, kJoinOperandSelect)
     );
     auto result = setop.execute();
     ASSERT_TRUE(result.has_value()) << result.error().message();
@@ -449,7 +478,10 @@ namespace {
 // alice→bob, bob→alice, alice→alice.
 template <typename ConnType> class MultiFkJoinQualifyTest : public StormTestFixture<Person, ConnType, Letter> {
   public:
+    std::vector<std::int64_t> person_ids;
     std::vector<std::int64_t> letter_ids;
+    std::vector<int>          letter_senders;
+    std::vector<int>          letter_receivers;
 
   protected:
     auto on_after_setup(const std::shared_ptr<ConnType>& /*conn*/) -> void override {
@@ -458,12 +490,16 @@ template <typename ConnType> class MultiFkJoinQualifyTest : public StormTestFixt
         ASSERT_TRUE(alice.has_value()) << alice.error().message();
         auto bob = person_qs.insert(Person{.id = 0, .name = "bob", .age = 5}).execute();
         ASSERT_TRUE(bob.has_value()) << bob.error().message();
+        person_ids.emplace_back(alice.value());
+        person_ids.emplace_back(bob.value());
         const auto a = static_cast<int>(alice.value());
         const auto b = static_cast<int>(bob.value());
 
         const std::array<std::tuple<int, int, int>, 3> rows{{{a, b, 10}, {b, a, 20}, {a, a, 30}}};
         QuerySet<Letter, ConnType>                     letter_qs;
         for (const auto& [sender, receiver, value] : rows) {
+            letter_senders.emplace_back(sender);
+            letter_receivers.emplace_back(receiver);
             auto id = letter_qs
                               .insert(
                                       Letter{.id       = 0,
@@ -519,6 +555,128 @@ TYPED_TEST(MultiFkJoinQualifyTest, LeftJoinWhereAndOrderByAreQualified) {
     EXPECT_EQ(result->begin()->sender.name, "bob");
 }
 
+TYPED_TEST(MultiFkJoinQualifyTest, SetOpFkJoinPreservesBaseForeignKeyValues) {
+    QuerySet<Letter, TypeParam> lhs;
+    QuerySet<Letter, TypeParam> rhs;
+    auto                        result = lhs.template join<fields::Letter.sender>()
+                          .where(fields::Letter.value < 30)
+                          .union_(rhs.template join<fields::Letter.sender>().where(fields::Letter.value > 10))
+                          .execute();
+
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_EQ(result->size(), 3U);
+
+    const std::array<std::tuple<int, int, int>, 3> expected{
+            {{10, static_cast<int>(this->person_ids[0]), static_cast<int>(this->person_ids[1])},
+             {20, static_cast<int>(this->person_ids[1]), static_cast<int>(this->person_ids[0])},
+             {30, static_cast<int>(this->person_ids[0]), static_cast<int>(this->person_ids[0])}}
+    };
+    for (const auto& [value, sender, receiver] : expected) {
+        const auto row = std::ranges::find(*result, value, &Letter::value);
+        ASSERT_NE(row, result->end());
+        EXPECT_EQ(row->sender.id, sender);
+        EXPECT_EQ(row->receiver.id, receiver);
+    }
+}
+
+TYPED_TEST(MultiFkJoinQualifyTest, SetOpMixesJoinedAndPlainOperandsInEitherOrder) {
+    QuerySet<Letter, TypeParam> plain;
+    QuerySet<Letter, TypeParam> joined;
+
+    auto joined_first = joined.template join<fields::Letter.sender>()
+                                .where(fields::Letter.value > 0)
+                                .union_(plain.where(fields::Letter.value > 0))
+                                .execute();
+    ASSERT_TRUE(joined_first.has_value()) << joined_first.error().message();
+    ASSERT_EQ(joined_first->size(), 3U);
+
+    auto plain_first = plain.where(fields::Letter.value > 0)
+                               .union_(joined.template join<fields::Letter.sender>().where(fields::Letter.value > 0))
+                               .execute();
+    ASSERT_TRUE(plain_first.has_value()) << plain_first.error().message();
+    ASSERT_EQ(plain_first->size(), 3U);
+
+    auto plain_first_ordered =
+            plain.where(fields::Letter.value > 0)
+                    .union_(joined.template join<fields::Letter.sender>().where(fields::Letter.value > 0))
+                    .template order_by<fields::Letter.id>()
+                    .limit(1)
+                    .offset(1)
+                    .execute();
+    ASSERT_TRUE(plain_first_ordered.has_value()) << plain_first_ordered.error().message();
+    ASSERT_EQ(plain_first_ordered->size(), 1U);
+    EXPECT_EQ(plain_first_ordered->begin()->value, 20);
+    EXPECT_EQ(plain_first_ordered->begin()->sender.id, this->person_ids[1]);
+    EXPECT_EQ(plain_first_ordered->begin()->receiver.id, this->person_ids[0]);
+
+    for (const auto* rows : {&*joined_first, &*plain_first}) {
+        for (const auto& row : *rows) {
+            const auto row_index = static_cast<std::size_t>((row.value / 10) - 1);
+            ASSERT_LT(row_index, this->letter_ids.size());
+            EXPECT_EQ(row.sender.id, this->letter_senders[row_index]);
+            EXPECT_EQ(row.receiver.id, this->letter_receivers[row_index]);
+        }
+    }
+}
+
+TYPED_TEST(MultiFkJoinQualifyTest, SetOpOperatorsKeepExpectedRowsAndForeignKeys) {
+    QuerySet<Letter, TypeParam> lhs;
+    QuerySet<Letter, TypeParam> rhs;
+
+    auto except_result =
+            lhs.template join<fields::Letter.sender>()
+                    .where(fields::Letter.value > 10)
+                    .except_(rhs.template join<fields::Letter.receiver>().where(fields::Letter.value == 20))
+                    .execute();
+    ASSERT_TRUE(except_result.has_value()) << except_result.error().message();
+    ASSERT_EQ(except_result->size(), 1U);
+    EXPECT_EQ(except_result->begin()->value, 30);
+    EXPECT_EQ(except_result->begin()->sender.id, this->person_ids[0]);
+    EXPECT_EQ(except_result->begin()->receiver.id, this->person_ids[0]);
+
+    auto intersect_result = lhs.template join<fields::Letter.sender, fields::Letter.receiver>()
+                                    .where(fields::Letter.value > 10)
+                                    .intersect_(rhs.where(fields::Letter.value > 15))
+                                    .execute();
+    ASSERT_TRUE(intersect_result.has_value()) << intersect_result.error().message();
+    ASSERT_EQ(intersect_result->size(), 2U);
+    for (const auto& row : *intersect_result) {
+        EXPECT_GT(row.value, 10);
+        EXPECT_EQ(row.sender.id, row.value == 20 ? this->person_ids[1] : this->person_ids[0]);
+        EXPECT_EQ(row.receiver.id, this->person_ids[0]);
+    }
+
+    auto union_all_result =
+            lhs.template join<fields::Letter.receiver>()
+                    .where(fields::Letter.value > 0)
+                    .union_all(rhs.template join<fields::Letter.sender>().where(fields::Letter.value > 0))
+                    .execute();
+    ASSERT_TRUE(union_all_result.has_value()) << union_all_result.error().message();
+    ASSERT_EQ(union_all_result->size(), 6U);
+    for (const auto& row : *union_all_result) {
+        EXPECT_EQ(row.sender.id, row.value == 20 ? this->person_ids[1] : this->person_ids[0]);
+        EXPECT_EQ(row.receiver.id, row.value == 10 ? this->person_ids[1] : this->person_ids[0]);
+    }
+}
+
+TYPED_TEST(MultiFkJoinQualifyTest, SetOpOrderLimitAndOffsetApplyToJoinedOperands) {
+    QuerySet<Letter, TypeParam> lhs;
+    QuerySet<Letter, TypeParam> rhs;
+    auto                        query = lhs.template join<fields::Letter.sender>()
+                         .where(fields::Letter.value > 0)
+                         .union_(rhs.template join<fields::Letter.receiver>().where(fields::Letter.value > 0))
+                         .template order_by<fields::Letter.id>()
+                         .limit(1)
+                         .offset(1);
+    auto result = query.execute();
+
+    ASSERT_TRUE(result.has_value()) << result.error().message() << " SQL: " << query.sql();
+    ASSERT_EQ(result->size(), 1U);
+    EXPECT_EQ(result->begin()->value, 20);
+    EXPECT_EQ(result->begin()->sender.id, this->person_ids[1]);
+    EXPECT_EQ(result->begin()->receiver.id, this->person_ids[0]);
+}
+
 TYPED_TEST(MultiFkJoinQualifyTest, SumAndCountAreQualified) {
     QuerySet<Letter, TypeParam> qs;
     auto joined = qs.where(fields::Letter.id > 0).template join<fields::Letter.sender, fields::Letter.receiver>();
@@ -556,6 +714,134 @@ TYPED_TEST(MultiFkJoinQualifyTest, LeftJoinGroupByHavingIsQualified) {
     auto groups = agg.execute();
     ASSERT_TRUE(groups.has_value()) << groups.error().message();
     EXPECT_EQ(groups->size(), 3U);
+}
+
+template <typename ConnType> class OptionalFkSetOpTest : public StormTestFixture<Person, ConnType, OptionalLetter> {
+  public:
+    std::int64_t sender_id{};
+
+  protected:
+    auto on_after_setup(const std::shared_ptr<ConnType>& /*conn*/) -> void override {
+        QuerySet<Person, ConnType> person_qs;
+        auto                       sender = person_qs.insert(Person{.id = 0, .name = "sender", .age = 10}).execute();
+        ASSERT_TRUE(sender.has_value()) << sender.error().message();
+        sender_id = sender.value();
+
+        QuerySet<OptionalLetter, ConnType> letter_qs;
+        auto                               linked =
+                letter_qs
+                        .insert(
+                                OptionalLetter{.id = 0, .value = 1, .sender = Person{.id = static_cast<int>(sender_id)}}
+                        )
+                        .execute();
+        ASSERT_TRUE(linked.has_value()) << linked.error().message();
+        auto unlinked = letter_qs.insert(OptionalLetter{.id = 0, .value = 2, .sender = std::nullopt}).execute();
+        ASSERT_TRUE(unlinked.has_value()) << unlinked.error().message();
+    }
+};
+
+TYPED_TEST_SUITE(OptionalFkSetOpTest, DatabaseTypes);
+
+TYPED_TEST(OptionalFkSetOpTest, LeftJoinedNullOptionalForeignKeySurvivesSetOperation) {
+    QuerySet<OptionalLetter, TypeParam> lhs;
+    QuerySet<OptionalLetter, TypeParam> rhs;
+    auto                                result = lhs.template left_join<fields::OptionalLetter.sender>()
+                          .where(fields::OptionalLetter.value > 0)
+                          .union_(rhs.where(fields::OptionalLetter.value > 0))
+                          .execute();
+
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_EQ(result->size(), 2U);
+    for (const auto& row : *result) {
+        if (row.value == 1) {
+            ASSERT_TRUE(row.sender.has_value());
+            EXPECT_EQ(row.sender->id, this->sender_id);
+        } else {
+            EXPECT_EQ(row.value, 2);
+            EXPECT_FALSE(row.sender.has_value());
+        }
+    }
+}
+
+template <typename ConnType>
+class FullUnsignedJoinExtractTest : public StormTestFixture<UnsignedOwner, ConnType, UnsignedRecord> {
+  public:
+    std::vector<std::uint64_t>                boundary_values;
+    std::vector<std::optional<std::uint64_t>> nullable_values;
+
+  protected:
+    auto on_after_setup(const std::shared_ptr<ConnType>& /*conn*/) -> void override {
+        boundary_values = {0, static_cast<std::uint64_t>(INT64_MAX) + 1, UINT64_MAX};
+        nullable_values = {std::nullopt, std::uint64_t{0}, UINT64_MAX};
+        QuerySet<UnsignedOwner, ConnType>  owner_qs;
+        QuerySet<UnsignedRecord, ConnType> record_qs;
+        for (std::size_t index = 0; index < boundary_values.size(); ++index) {
+            auto owner =
+                    owner_qs
+                            .insert(UnsignedOwner{
+                                    .id = 0, .amount = boundary_values[index], .nullable_amount = nullable_values[index]
+                            })
+                            .execute();
+            ASSERT_TRUE(owner.has_value()) << owner.error().message();
+            auto record = record_qs
+                                  .insert(UnsignedRecord{
+                                          .id     = 0,
+                                          .amount = boundary_values[index],
+                                          .owner  = UnsignedOwner{.id = static_cast<int>(owner.value())}
+                                  })
+                                  .execute();
+            ASSERT_TRUE(record.has_value()) << record.error().message();
+        }
+        auto unlinked =
+                record_qs.insert(UnsignedRecord{.id = 0, .amount = UINT64_MAX, .owner = std::nullopt}).execute();
+        ASSERT_TRUE(unlinked.has_value()) << unlinked.error().message();
+    }
+};
+
+TYPED_TEST_SUITE(FullUnsignedJoinExtractTest, DatabaseTypes);
+
+TYPED_TEST(FullUnsignedJoinExtractTest, FullUnsignedValuesSurviveFkJoinAndOptionalLeftJoin) {
+    QuerySet<UnsignedRecord, TypeParam> qs;
+    auto                                joined = qs.template join<fields::UnsignedRecord.owner>()
+                          .template order_by<fields::UnsignedRecord.id>()
+                          .select()
+                          .execute();
+    ASSERT_TRUE(joined.has_value()) << joined.error().message();
+    ASSERT_EQ(joined->size(), 3U);
+    for (const auto& row : *joined) {
+        const auto index = std::ranges::find(this->boundary_values, row.amount) - this->boundary_values.begin();
+        ASSERT_LT(index, this->boundary_values.size());
+        ASSERT_TRUE(row.owner.has_value());
+        EXPECT_EQ(row.owner->amount, this->boundary_values[index]);
+        EXPECT_EQ(row.owner->nullable_amount, this->nullable_values[index]);
+    }
+
+    auto left_joined = qs.template left_join<fields::UnsignedRecord.owner>().select().execute();
+    ASSERT_TRUE(left_joined.has_value()) << left_joined.error().message();
+    ASSERT_EQ(left_joined->size(), 4U);
+    EXPECT_EQ(std::ranges::count_if(*left_joined, [](const auto& row) { return !row.owner.has_value(); }), 1);
+    for (const auto& row : *left_joined) {
+        if (row.owner.has_value()) {
+            EXPECT_TRUE(std::ranges::contains(this->boundary_values, row.amount));
+        } else {
+            EXPECT_EQ(row.amount, UINT64_MAX);
+        }
+    }
+}
+
+TYPED_TEST(FullUnsignedJoinExtractTest, FullUnsignedRelatedValueSurvivesReverseFkJoin) {
+    QuerySet<UnsignedOwner, TypeParam> qs;
+    auto                               result = qs.template join<fields::UnsignedOwner.records>()
+                          .template order_by<fields::UnsignedOwner.id>()
+                          .select()
+                          .execute();
+
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_EQ(result->size(), this->boundary_values.size());
+    for (const auto& owner : *result) {
+        ASSERT_EQ(owner.records.size(), 1U);
+        EXPECT_EQ(owner.amount, owner.records.front().amount);
+    }
 }
 
 // NOLINTEND(misc-const-correctness)

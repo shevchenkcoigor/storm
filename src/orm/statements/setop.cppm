@@ -23,6 +23,8 @@ export namespace storm::orm::statements {
     template <typename T> struct SetOpOperand {
         std::string                      sql;
         orm::where::ExpressionVariantPtr where_expr;
+        // True when the operand's FROM aliases T's table t1 (any join: FK, m2m, reverse-FK).
+        bool base_aliased_t1 = false;
     };
 
     template <typename T, storm::db::DatabaseConnection ConnType> class SetOpBuilder : private BaseStatement<T> {
@@ -102,14 +104,14 @@ export namespace storm::orm::statements {
             // inheritance reset() exists to prevent. execute_query_loop() resets on
             // its way out, so the flag never outlives this call.
             //
-            // The invariant that makes the base model's whole-row classification the
-            // right question is NOT "every operand selects the same column list" — an
-            // operand carrying a join contributes its join's complete SQL, which is
-            // base + JOINED columns (see QuerySet::capture_operand). It is that the
-            // reader here only ever consumes the LEADING field_count_ columns, via
-            // extract_all_columns, and both join SQL builders emit the base model's
-            // columns first. So the columns actually decoded are always exactly T's
-            // own, whatever trails them.
+            // Every operand's SELECT list STARTS with T's base columns in declaration
+            // order, and extract_all_columns decodes only those leading columns. A plain
+            // operand, an FK-join operand (its base-only operand SQL, see
+            // QuerySet::capture_operand) and a reverse-FK operand select nothing else; an
+            // m2m operand still selects the related model's columns after them (#1008),
+            // which are never decoded but do count as result columns, so it only combines
+            // with an operand over the same relations (#1008). The whole-row classification of
+            // T is the right question for every column actually read.
             Base::request_binary_results(*stmt, Base::pg_binary_safe_row_);
             return execute_query_loop(*stmt);
         }
@@ -138,7 +140,18 @@ export namespace storm::orm::statements {
                 sql += operands_[i].sql;
             }
 
-            Base::template append_order_by<ConnType>(sql, order_by_wrapper_);
+            // SQLite resolves a compound's ORDER BY expressions against the leftmost
+            // SELECT, so qualify with t1 when that operand aliases T's table t1.
+            // PostgreSQL resolves them against the output column names: never qualify.
+            bool qualify_with_t1 = false;
+            if constexpr (!db::SupportsPgDialect<ConnType>) {
+                qualify_with_t1 = !operands_.empty() && operands_.front().base_aliased_t1;
+            }
+            if (qualify_with_t1) {
+                Base::template append_join_order_by<ConnType>(sql, order_by_wrapper_);
+            } else {
+                Base::template append_order_by<ConnType>(sql, order_by_wrapper_);
+            }
             Base::template append_limit_offset<ConnType>(sql, limit_value_, offset_value_);
 
             return sql;
