@@ -187,6 +187,17 @@ export namespace storm::orm::utilities {
 
     template <typename T> constexpr bool is_integer_source_v = is_int_source_v<T> || is_int64_source_v<T>;
 
+    // An enum is stored 64-bit when its underlying type's range does not fit int: anything wider
+    // than int, and a 32-bit UNSIGNED type (uint32_t, char32_t), whose values above INT_MAX a
+    // 32-bit bind wraps negative — the #729 rule for unsigned int, applied to enums (#973).
+    // Shared by bind_enum, normalize_operand (WHERE) and ColumnExtractor::extract_enum so the
+    // three always agree.
+    template <typename E>
+        requires std::is_enum_v<E>
+    constexpr bool enum_stored_as_int64_v = sizeof(std::underlying_type_t<E>) > sizeof(int) ||
+                                            (sizeof(std::underlying_type_t<E>) == sizeof(int) &&
+                                             std::is_unsigned_v<std::underlying_type_t<E>>);
+
     template <typename T>
     constexpr bool is_blob_source_v =
             std::is_same_v<T, std::vector<std::uint8_t>> || std::is_same_v<T, std::vector<unsigned char>> ||
@@ -210,10 +221,10 @@ export namespace storm::orm::utilities {
     template <typename T, typename StmtType, typename ErrorType>
     [[nodiscard]] auto bind_enum(StmtType& stmt, int param_index, T value) -> std::expected<void, ErrorType> {
         using Underlying = std::underlying_type_t<T>;
-        if constexpr (sizeof(Underlying) <= sizeof(int)) {
-            return stmt.bind_int(param_index, static_cast<int>(static_cast<Underlying>(value)));
-        } else {
+        if constexpr (enum_stored_as_int64_v<T>) {
             return stmt.bind_int64(param_index, static_cast<std::int64_t>(static_cast<Underlying>(value)));
+        } else {
+            return stmt.bind_int(param_index, static_cast<int>(static_cast<Underlying>(value)));
         }
     }
 

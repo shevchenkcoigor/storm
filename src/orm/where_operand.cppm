@@ -24,7 +24,8 @@ export namespace storm::orm::where {
     // outlive the operand source buffer (#352), so string_view/const char*/char[] operands are
     // copied into an owning std::string. UUID is excluded from that fold (#609) so it keeps
     // ComparisonExpr<UUID>'s own bind dispatch. Enum -> int, or int64_t when its underlying
-    // type is wider than int — the width rule bind_enum uses for the stored value (#923);
+    // type's range does not fit int (wider than int, or 32-bit unsigned) — the width rule
+    // bind_enum uses for the stored value (utilities::enum_stored_as_int64_v, #923, #973);
     // narrow ints fold to int, unsigned int and 64-bit types to int64_t (#407, #729); bool
     // keeps its own arm; everything else is decayed.
     template <typename V>
@@ -33,10 +34,10 @@ export namespace storm::orm::where {
         using D = std::decay_t<V>;
         if constexpr (std::is_enum_v<D>) {
             using Underlying = std::underlying_type_t<D>;
-            if constexpr (sizeof(Underlying) <= sizeof(int)) {
-                return static_cast<int>(static_cast<Underlying>(value));
-            } else {
+            if constexpr (utilities::enum_stored_as_int64_v<D>) {
                 return static_cast<std::int64_t>(static_cast<Underlying>(value));
+            } else {
+                return static_cast<int>(static_cast<Underlying>(value));
             }
         } else if constexpr (!std::is_same_v<D, bool> && utilities::is_int64_source_v<D>) {
             return static_cast<std::int64_t>(value);

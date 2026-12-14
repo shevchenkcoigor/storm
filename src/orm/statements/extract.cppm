@@ -134,8 +134,7 @@ export namespace storm::orm::statements {
         template <typename FieldType, typename Statement>
         [[nodiscard]] __attribute__((always_inline)) static auto extract_enum(Statement* stmt, int col_idx) noexcept
                 -> FieldType {
-            using Underlying = std::underlying_type_t<FieldType>;
-            return read_int_sized<FieldType, (sizeof(Underlying) <= sizeof(int))>(stmt, col_idx);
+            return read_int_sized<FieldType, !utilities::enum_stored_as_int64_v<FieldType>>(stmt, col_idx);
         }
 
         template <typename FieldType, typename Statement>
