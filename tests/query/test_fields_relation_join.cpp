@@ -37,7 +37,7 @@ namespace {
     // entirely. The eager load is TWO statements (Q1 base rows; Q2 the relation),
     // so the Q2 half is what actually proves the relation was resolved.
     constexpr std::string_view STUDENT_Q2 =
-            R"(SELECT t2."student_id", t3."id", t3."title" FROM "student_course" t2 INNER JOIN "course" t3 ON t2."course_id" = )"
+            R"(SELECT t2."student_id", t3."id", t3."title" FROM "student_courses" t2 INNER JOIN "course" t3 ON t2."course_id" = )"
             R"(t3."id" WHERE t2."student_id" IN (SELECT "id" FROM "student"))";
 
     TEST_F(FieldsRelationJoin, AutoJunctionM2MJoin) {
@@ -50,7 +50,7 @@ namespace {
 
     TEST_F(FieldsRelationJoin, ThroughModelM2MJoin) {
         // many_to_many_through<Enrollment> — the junction is the explicit model,
-        // so Q2 names Enrollment and its own FK columns rather than Student_Course.
+        // so Q2 names Enrollment and its own FK columns rather than Student_courses.
         EXPECT_EQ(
                 pupil_qs().join<fields::Pupil.courses>().select().sql(),
                 R"(SELECT "id", "name", "age" FROM "pupil"; SELECT t2."pupil_id", t3."id", t3."title" FROM "enrollment" t2 INNER JOIN )"
@@ -81,7 +81,7 @@ namespace {
                         .select()
                         .sql(),
                 R"(SELECT "id", "name", "age" FROM "student" WHERE "age" > ? ORDER BY "name" ASC; SELECT t2."student_id", t3."id", )"
-                R"(t3."title" FROM "student_course" t2 INNER JOIN "course" t3 ON t2."course_id" = t3."id" WHERE t2."student_id" IN )"
+                R"(t3."title" FROM "student_courses" t2 INNER JOIN "course" t3 ON t2."course_id" = t3."id" WHERE t2."student_id" IN )"
                 R"((SELECT "id" FROM "student" WHERE "age" > ? ORDER BY "name" ASC))"
         );
     }

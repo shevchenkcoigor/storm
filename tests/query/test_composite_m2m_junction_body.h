@@ -69,11 +69,11 @@ template <typename ConnType> auto seed_catalog_entries() -> void {
 
 // Junction column lists, paired with the VALUES tuples each test links.
 constexpr std::string_view REGISTRY_ENTRY_COLS =
-    "TagRegistry_CatalogEntry (TagRegistry_id, CatalogEntry_catalog_id, CatalogEntry_entry_no)";
+    "TagRegistry_entries (TagRegistry_id, CatalogEntry_catalog_id, CatalogEntry_entry_no)";
 constexpr std::string_view SHELF_TAG_COLS =
-    "ShelfAssignment_LedgerTag (ShelfAssignment_warehouse_no, ShelfAssignment_shelf_code, LedgerTag_id)";
+    "ShelfAssignment_tags (ShelfAssignment_warehouse_no, ShelfAssignment_shelf_code, LedgerTag_id)";
 constexpr std::string_view SHELF_BIN_COLS =
-    "ShelfAssignment_StorageBin (ShelfAssignment_warehouse_no, ShelfAssignment_shelf_code, "
+    "ShelfAssignment_bins (ShelfAssignment_warehouse_no, ShelfAssignment_shelf_code, "
     "StorageBin_aisle, StorageBin_bin_code, StorageBin_revision)";
 
 // Seeds LedgerTag rows 1..n ('audit', then 'review'). LedgerTag is
@@ -163,7 +163,7 @@ TYPED_TEST(CompositeOwnerJunctionCreateTest, M2MEagerLoadStitchesOnFullComposite
 
     // acct-a gets BOTH tags; acct-b gets only 'review'.
     for (const auto *row : {"(1, 'acct-a', 202601, 1)", "(1, 'acct-a', 202601, 2)", "(1, 'acct-b', 202602, 2)"}) {
-        std::string sql{"INSERT INTO LedgerWithTags_LedgerTag "
+        std::string sql{"INSERT INTO LedgerWithTags_tags "
                         "(LedgerWithTags_region, LedgerWithTags_account, LedgerWithTags_period, LedgerTag_id) VALUES "};
         sql += row;
         const auto link = conn->execute(sql);

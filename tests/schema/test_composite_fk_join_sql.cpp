@@ -215,7 +215,7 @@ namespace {
     // literally, keeping this a true exact-string regression guard.
     auto expected_student_course_ddl(std::string_view int_type) -> std::string {
         return std::format(
-                "CREATE TABLE \"student_course\" (\n"
+                "CREATE TABLE \"student_courses\" (\n"
                 "    \"student_id\" {0} NOT NULL,\n"
                 "    \"course_id\" {0} NOT NULL,\n"
                 "    PRIMARY KEY (\"student_id\", \"course_id\"),\n"
@@ -245,7 +245,7 @@ TEST(JunctionDdlTest, CompositeOwnerSideEmitsOneColumnPerPkPart) {
     const std::string& sql = junction_sql<LedgerWithTags, schema_ns::Dialect::SQLite>();
     EXPECT_EQ(
             sql,
-            "CREATE TABLE \"ledgerwithtags_ledgertag\" (\n"
+            "CREATE TABLE \"ledgerwithtags_tags\" (\n"
             "    \"ledgerwithtags_region\" INTEGER NOT NULL,\n"
             "    \"ledgerwithtags_account\" TEXT NOT NULL,\n"
             "    \"ledgerwithtags_period\" INTEGER NOT NULL,\n"
@@ -289,7 +289,7 @@ namespace {
     auto expected_tag_registry_catalog_entry_ddl(std::string_view owner_type, std::string_view related_type)
             -> std::string {
         return std::format(
-                "CREATE TABLE \"tagregistry_catalogentry\" (\n"
+                "CREATE TABLE \"tagregistry_entries\" (\n"
                 "    \"tagregistry_id\" {0} NOT NULL,\n"
                 "    \"catalogentry_catalog_id\" {1} NOT NULL,\n"
                 "    \"catalogentry_entry_no\" {1} NOT NULL,\n"
@@ -329,7 +329,7 @@ TEST(JunctionDdlTest, CompositeOnBothSidesEmitsEveryColumnFromEachSide) {
     const std::string& sql = junction_sql<ShelfAssignment, schema_ns::Dialect::SQLite>();
     EXPECT_EQ(
             sql,
-            "CREATE TABLE \"shelfassignment_storagebin\" (\n"
+            "CREATE TABLE \"shelfassignment_bins\" (\n"
             "    \"shelfassignment_warehouse_no\" INTEGER NOT NULL,\n"
             "    \"shelfassignment_shelf_code\" TEXT NOT NULL,\n"
             "    \"storagebin_aisle\" INTEGER NOT NULL,\n"

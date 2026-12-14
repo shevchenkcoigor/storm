@@ -28,7 +28,7 @@ struct Course {
     std::string title;
 };
 
-// Phase 1: auto-generated junction table Student_Course (Student_id, Course_id).
+// Phase 1: auto-generated junction table Student_courses (Student_id, Course_id).
 struct Student {
     [[= primary]] int id{};
     std::string name;
@@ -132,7 +132,7 @@ template <typename ConnType> inline auto seed_students() -> void {
 
     auto conn = DefaultConnection<ConnType>::get();
     for (const auto *pair : {"(1, 1)", "(1, 2)", "(2, 1)"}) {
-        std::string sql{"INSERT INTO Student_Course (Student_id, Course_id) VALUES "};
+        std::string sql{"INSERT INTO Student_courses (Student_id, Course_id) VALUES "};
         sql += pair;
         ASSERT_TRUE(conn->execute(sql).has_value());
     }
@@ -153,12 +153,12 @@ template <typename ConnType> inline auto seed_members() -> void {
 
     auto conn = DefaultConnection<ConnType>::get();
     for (const auto *pair : {"(1, 1)", "(1, 2)", "(2, 1)"}) {
-        std::string sql{"INSERT INTO Member_Course (Member_id, Course_id) VALUES "};
+        std::string sql{"INSERT INTO Member_courses (Member_id, Course_id) VALUES "};
         sql += pair;
         ASSERT_TRUE(conn->execute(sql).has_value());
     }
     for (const auto *pair : {"(1, 1)", "(3, 1)", "(3, 2)"}) {
-        std::string sql{"INSERT INTO Member_Club (Member_id, Club_id) VALUES "};
+        std::string sql{"INSERT INTO Member_clubs (Member_id, Club_id) VALUES "};
         sql += pair;
         ASSERT_TRUE(conn->execute(sql).has_value());
     }

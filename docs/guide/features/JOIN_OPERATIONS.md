@@ -168,8 +168,37 @@ for (const auto& s : *students) {
   — `std::vector<T>`, `plf::hive<T>`, `std::deque<T>`, and
   `std::vector<std::shared_ptr<T>>` / `unique_ptr` elements all work.
 - `create_table_if_not_exists<Student>` also creates the junction table
-  `Student_Course (Student_id, Course_id, PRIMARY KEY(both))` — naming is
-  `<OwnerTable>_<RelatedTable>` with `<Table>_id` columns.
+  `"student_courses" ("student_id", "course_id", PRIMARY KEY(both))` — the table is
+  named `<OwnerTable>_<field>` (the m2m member's name, lowercased) with `<Table>_id`
+  columns. One table per **field**, not per related type (#738): two `many_to_many<>`
+  fields to the same related type (`primary_skills`, `secondary_skills` →
+  `Skill`) get two tables, so links written through one are never read back through
+  the other.
+- **BREAKING** (#738): before it the table was `<OwnerTable>_<RelatedTable>`
+  (`"student_course"`). An existing database renames each auto junction once — the
+  same statement works on SQLite and PostgreSQL:
+
+  ```sql
+  ALTER TABLE "student_course" RENAME TO "student_courses";
+  -- PostgreSQL only: the table rename keeps the old primary-key index name, which
+  -- still occupies the schema's relation namespace — rename it to match.
+  ALTER INDEX "student_course_pkey" RENAME TO "student_courses_pkey";
+  ```
+
+  A table that two fields to the same related type already shared cannot simply be
+  renamed: its rows belong to both fields and nothing in the table says which. Create
+  the second table (`create_table_if_not_exists` does it) and move each field's rows
+  into its own table by hand.
+- **Junction names are checked at compile time** (#738, `ModelM2MJunctionNamesValid`).
+  A model is rejected when two of its auto `many_to_many<>` members give the same
+  lowercased `<owner>_<field>` name (`Tags` and `tags`), or when one is longer than
+  63 bytes — PostgreSQL silently truncates a longer identifier, which could make two
+  names equal again. The 63-byte limit is applied on SQLite too, so a model is
+  accepted or rejected the same way on both backends. Rename the member to fix it;
+  `many_to_many_through<Model>` members are not checked (their table is the model's).
+  The check is per model: a name can still collide across models (owner `A_b` + field
+  `c` vs owner `A` + field `b_c`, or a model literally named `Student_courses`), and
+  junction column and index names are not length-checked.
 - The m2m container member is **not a column**: plain `select()`, `insert()`,
   `update()` ignore it entirely (zero cost for models without m2m fields).
   Explicitly naming it as a SET target — `update<fields::Student.courses>(proto)`,
@@ -189,7 +218,7 @@ SELECT "id", "name", "age" FROM "student";
 
 -- Q2: their courses, filtered by the SAME base subquery; stitched by owner pk
 SELECT t2."student_id", t3."id", t3."title"
-FROM "student_course" t2 INNER JOIN "course" t3 ON t2."course_id" = t3."id"
+FROM "student_courses" t2 INNER JOIN "course" t3 ON t2."course_id" = t3."id"
 WHERE t2."student_id" IN (SELECT "id" FROM "student")
 ```
 
@@ -253,7 +282,7 @@ auto members = QuerySet<Member>()
   listed relation; **LEFT** (`left_join`) keeps every base entity and fills each
   relation's container independently (Django semantics).
 - `create_table_if_not_exists<Member>` creates **one junction table per
-  auto-m2m field** (`Member_Course`, `Member_Club`).
+  auto-m2m field** (`"member_courses"`, `"member_clubs"`).
 - Duplicate fields (`join<fields::M.courses, fields::M.courses>`) and mixing FK fields
   with m2m fields in one call are rejected at compile time.
 
@@ -446,7 +475,7 @@ A composite side contributes one junction column per PK part, `<Side>_<part>`.
 Composite PK is supported on **either or both** sides:
 
 ```sql
-CREATE TABLE "shelfassignment_storagebin" (
+CREATE TABLE "shelfassignment_bins" (
     "shelfassignment_warehouse_no" INTEGER NOT NULL,
     "shelfassignment_shelf_code" TEXT NOT NULL,
     "storagebin_aisle" INTEGER NOT NULL,

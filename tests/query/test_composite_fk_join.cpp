@@ -246,7 +246,7 @@ TYPED_TEST(ParcelM2MAggregateTest, CountOverM2MWithCompositeFkMembersExecutes) {
     QuerySet<ParcelLabel, TypeParam> label_qs;
     ASSERT_TRUE(parcel_qs.insert(Parcel{.id = 1, .line = line}).execute().has_value());
     ASSERT_TRUE(label_qs.insert(ParcelLabel{.id = 1, .line = line, .text = "x"}).execute().has_value());
-    ASSERT_TRUE(conn->execute("INSERT INTO Parcel_ParcelLabel (Parcel_id, ParcelLabel_id) VALUES (1, 1)").has_value());
+    ASSERT_TRUE(conn->execute("INSERT INTO Parcel_labels (Parcel_id, ParcelLabel_id) VALUES (1, 1)").has_value());
 
     const auto count = parcel_qs.template join<fields::Parcel.labels>().count().execute();
     ASSERT_TRUE(count.has_value()) << count.error().message();

@@ -56,10 +56,10 @@ TYPED_TEST(MultiM2MSqlTest, MultiM2MJoinSqlShape) {
     // Q1 — base entities, once.
     EXPECT_TRUE(sql.contains(R"(SELECT "id", "name", "age" FROM "member"; )")) << sql;
     // Q2a — courses relation, filtered by the base subquery.
-    EXPECT_TRUE(sql.contains(R"(FROM "member_course" t2 INNER JOIN "course" t3 ON t2."course_id" = t3."id")")) << sql;
+    EXPECT_TRUE(sql.contains(R"(FROM "member_courses" t2 INNER JOIN "course" t3 ON t2."course_id" = t3."id")")) << sql;
     EXPECT_TRUE(sql.contains(R"(WHERE t2."member_id" IN (SELECT "id" FROM "member"))")) << sql;
     // Q2b — clubs relation, filtered by the same base subquery.
-    EXPECT_TRUE(sql.contains(R"(FROM "member_club" t2 INNER JOIN "club" t3 ON t2."club_id" = t3."id")")) << sql;
+    EXPECT_TRUE(sql.contains(R"(FROM "member_clubs" t2 INNER JOIN "club" t3 ON t2."club_id" = t3."id")")) << sql;
     // Exactly three statements.
     EXPECT_EQ(std::ranges::count(sql, ';'), 2) << sql;
 }
@@ -237,7 +237,7 @@ TYPED_TEST(M2MRelatedFkTest, M2MWithFkRelatedModelLoadsAndCounts) {
     ASSERT_TRUE(lqs.insert(Lesson{.title = "Intro", .topic = {.id = 1}}).execute().has_value());
     QuerySet<Tutor, TypeParam> qs;
     ASSERT_TRUE(qs.insert(Tutor{.name = "Eva"}).execute().has_value());
-    ASSERT_TRUE(conn->execute("INSERT INTO Tutor_Lesson (Tutor_id, Lesson_id) VALUES (1, 1)").has_value());
+    ASSERT_TRUE(conn->execute("INSERT INTO Tutor_lessons (Tutor_id, Lesson_id) VALUES (1, 1)").has_value());
 
     // Eager load: the related FK extracts as a pk-only Topic object.
     auto rows = qs.template join<fields::Tutor.lessons>().select().execute();

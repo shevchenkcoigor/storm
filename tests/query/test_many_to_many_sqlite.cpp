@@ -26,7 +26,7 @@ using storm::orm::schema::SchemaStatement;
 
 TEST(M2MSchemaTest, JunctionTableSqlSQLite) {
     const auto& sql = SchemaStatement<Student>::junction_table_sql<Dialect::SQLite>();
-    EXPECT_TRUE(sql.contains(R"(CREATE TABLE "student_course")")) << sql;
+    EXPECT_TRUE(sql.contains(R"(CREATE TABLE "student_courses")")) << sql;
     EXPECT_TRUE(sql.contains(R"("student_id" INTEGER NOT NULL)")) << sql;
     EXPECT_TRUE(sql.contains(R"("course_id" INTEGER NOT NULL)")) << sql;
     EXPECT_TRUE(sql.contains(R"(PRIMARY KEY ("student_id", "course_id"))")) << sql;
@@ -34,7 +34,7 @@ TEST(M2MSchemaTest, JunctionTableSqlSQLite) {
 
 TEST(M2MSchemaTest, JunctionTableSqlPostgreSQL) {
     const auto& sql = SchemaStatement<Student>::junction_table_sql<Dialect::PostgreSQL>();
-    EXPECT_TRUE(sql.contains(R"(CREATE TABLE "student_course")")) << sql;
+    EXPECT_TRUE(sql.contains(R"(CREATE TABLE "student_courses")")) << sql;
     EXPECT_TRUE(sql.contains(R"("student_id" BIGINT NOT NULL)")) << sql;
     EXPECT_TRUE(sql.contains(R"("course_id" BIGINT NOT NULL)")) << sql;
 }

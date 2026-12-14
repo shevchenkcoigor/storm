@@ -165,7 +165,7 @@ TEST(JunctionColumnTypeTest, UuidPkBothSidesPostgres) {
 TEST(JunctionColumnTypeTest, MixedPkTypesResolveIndependently) {
     EXPECT_EQ(
             (junction_sql<IntShelf, Dialect::SQLite>()),
-            "CREATE TABLE \"intshelf_uuidlabel\" (\n"
+            "CREATE TABLE \"intshelf_labels\" (\n"
             "    \"intshelf_id\" INTEGER NOT NULL,\n"
             "    \"uuidlabel_id\" TEXT NOT NULL,\n"
             "    PRIMARY KEY (\"intshelf_id\", \"uuidlabel_id\"),\n"
@@ -175,7 +175,7 @@ TEST(JunctionColumnTypeTest, MixedPkTypesResolveIndependently) {
     );
     EXPECT_EQ(
             (junction_sql<IntShelf, Dialect::PostgreSQL>()),
-            "CREATE TABLE \"intshelf_uuidlabel\" (\n"
+            "CREATE TABLE \"intshelf_labels\" (\n"
             "    \"intshelf_id\" BIGINT NOT NULL,\n"
             "    \"uuidlabel_id\" UUID NOT NULL,\n"
             "    PRIMARY KEY (\"intshelf_id\", \"uuidlabel_id\"),\n"
@@ -208,7 +208,7 @@ TEST(JunctionColumnTypeTest, UuidPkWithNonIdPkName) {
 TEST(JunctionColumnTypeTest, IntegerPkJunctionDdlUnchanged) {
     EXPECT_EQ(
             (junction_sql<IntPost, Dialect::SQLite>()),
-            "CREATE TABLE \"intpost_inttag\" (\n"
+            "CREATE TABLE \"intpost_tags\" (\n"
             "    \"intpost_id\" INTEGER NOT NULL,\n"
             "    \"inttag_id\" INTEGER NOT NULL,\n"
             "    PRIMARY KEY (\"intpost_id\", \"inttag_id\"),\n"
@@ -218,7 +218,7 @@ TEST(JunctionColumnTypeTest, IntegerPkJunctionDdlUnchanged) {
     );
     EXPECT_EQ(
             (junction_sql<IntPost, Dialect::PostgreSQL>()),
-            "CREATE TABLE \"intpost_inttag\" (\n"
+            "CREATE TABLE \"intpost_tags\" (\n"
             "    \"intpost_id\" BIGINT NOT NULL,\n"
             "    \"inttag_id\" BIGINT NOT NULL,\n"
             "    PRIMARY KEY (\"intpost_id\", \"inttag_id\"),\n"
@@ -280,9 +280,7 @@ template <typename ConnType> class UuidM2MJunctionTest : public StormTestFixture
             return false;
         }
         auto ins = conn->execute(
-                std::format(
-                        "INSERT INTO UuidDoc_UuidTag (UuidDoc_id, UuidTag_id) VALUES ('{}', '{}')", kDocUuid, kTagUuid
-                )
+                std::format("INSERT INTO UuidDoc_tags (UuidDoc_id, UuidTag_id) VALUES ('{}', '{}')", kDocUuid, kTagUuid)
         );
         EXPECT_TRUE(ins.has_value()) << ins.error().message();
         return ins.has_value();
@@ -299,9 +297,7 @@ TYPED_TEST(UuidM2MJunctionTest, JunctionDdlIsExecutableAndEnforcesFks) {
 
     // The FK really points at the UUID keys — a dangling pair is rejected.
     auto dangling = conn->execute(
-            std::format(
-                    "INSERT INTO UuidDoc_UuidTag (UuidDoc_id, UuidTag_id) VALUES ('{}', '{}')", kOtherUuid, kOtherUuid
-            )
+            std::format("INSERT INTO UuidDoc_tags (UuidDoc_id, UuidTag_id) VALUES ('{}', '{}')", kOtherUuid, kOtherUuid)
     );
     EXPECT_FALSE(dangling.has_value()) << "Junction FK must reject a dangling owner/related UUID key";
 }
@@ -382,9 +378,7 @@ TYPED_TEST(MixedPkM2MJunctionTest, MixedJunctionDdlIsExecutable) {
 
     auto ins = conn->execute(
             std::format(
-                    "INSERT INTO IntShelf_UuidLabel (IntShelf_id, UuidLabel_id) VALUES ({}, '{}')",
-                    shelf.value(),
-                    kTagUuid
+                    "INSERT INTO IntShelf_labels (IntShelf_id, UuidLabel_id) VALUES ({}, '{}')", shelf.value(), kTagUuid
             )
     );
     ASSERT_TRUE(ins.has_value()) << ins.error().message();
