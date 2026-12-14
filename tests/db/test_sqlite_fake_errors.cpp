@@ -1887,6 +1887,18 @@ namespace {
         EXPECT_EQ(result.error().code(), SQLITE_BUSY);
     }
 
+    TEST_F(ORMMockErrorTest, SpanOfOneUpdatePrepareFailure) {
+        FakeSqliteConfig::prepare_returns(SQLITE_ERROR);
+
+        QuerySet<MockPerson>    qs;
+        std::vector<MockPerson> single = {{.id = 1, .name = "SingleSpan", .age = 30}};
+
+        auto result = qs.update(std::span{single}).execute();
+
+        ASSERT_FALSE(result.has_value()) << "Span-of-one update should fail on prepare error";
+        EXPECT_EQ(result.error().code(), SQLITE_ERROR);
+    }
+
     TEST_F(ORMMockErrorTest, UpdateEmptySpanReturnsSuccess) {
         // This covers the empty span early return (lines 137-139)
         QuerySet<MockPerson>    qs;
