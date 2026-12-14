@@ -370,7 +370,7 @@ TEST(PkColumnNameTest, JunctionReferencesResolvesEachSideIndependently) {
 TEST(PkColumnNameTest, JunctionIdNamedPksUnchanged) {
     EXPECT_EQ(
             (junction_sql<Post, Dialect::SQLite>()),
-            "CREATE TABLE \"post_tag\" (\n"
+            "CREATE TABLE \"post_tags\" (\n"
             "    \"post_id\" INTEGER NOT NULL,\n"
             "    \"tag_id\" INTEGER NOT NULL,\n"
             "    PRIMARY KEY (\"post_id\", \"tag_id\"),\n"
@@ -418,7 +418,7 @@ template <typename ConnType> class M2MNonIdPkTest : public StormTestFixture<Hero
         }
         auto ins = conn->execute(
                 std::format(
-                        "INSERT INTO Hero_Badge (Hero_id, Badge_id) VALUES ({}, {})", hero_id.value(), badge_id.value()
+                        "INSERT INTO Hero_badges (Hero_id, Badge_id) VALUES ({}, {})", hero_id.value(), badge_id.value()
                 )
         );
         EXPECT_TRUE(ins.has_value()) << ins.error().message();
@@ -433,7 +433,7 @@ TYPED_TEST(M2MNonIdPkTest, JunctionDdlIsExecutableAndEnforcesFks) {
     ASSERT_TRUE(TestFixture::seed_linked_pair(conn)) << "junction insert must succeed on executable DDL";
 
     // The FK really points at Hero(hero_id)/Badge(badge_id) — a dangling pair is rejected.
-    auto dangling = conn->execute("INSERT INTO Hero_Badge (Hero_id, Badge_id) VALUES (99999, 99999)");
+    auto dangling = conn->execute("INSERT INTO Hero_badges (Hero_id, Badge_id) VALUES (99999, 99999)");
     EXPECT_FALSE(dangling.has_value()) << "Junction FK must reject a dangling owner/related key";
 }
 

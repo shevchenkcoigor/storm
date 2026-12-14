@@ -3,6 +3,7 @@
 
 import std;
 import storm_orm_field_attr;
+import storm_orm_relation_meta; // many_to_many<> for the #738 junction-name model
 import storm_orm_utilities;
 import storm_orm_model_concepts;
 // Deliberately NOT importing storm_orm_statements_base or storm: this TU proves the model-validation
@@ -30,9 +31,10 @@ namespace {
     };
 
     template <typename T>
-    concept AllModelConcepts = ModelWithPrimaryKey<T> && PrimaryKeyType<T> && ModelStorageAnnotated<T> &&
-                               ModelFkPoliciesValid<T> && ModelAnnotationsValid<T> && ModelMaxLengthValid<T> &&
-                               ModelPrimaryKeyValid<T> && ModelTimestampPkValid<T> && ModelPrimaryKeyPartLimit<T>;
+    concept AllModelConcepts =
+            ModelWithPrimaryKey<T> && PrimaryKeyType<T> && ModelStorageAnnotated<T> && ModelFkPoliciesValid<T> &&
+            ModelAnnotationsValid<T> && ModelMaxLengthValid<T> && ModelPrimaryKeyValid<T> && ModelTimestampPkValid<T> &&
+            ModelPrimaryKeyPartLimit<T> && ModelM2MJunctionNamesValid<T>;
 
     static_assert(AllModelConcepts<SinglePk>, "single integer PK must satisfy every model concept");
     static_assert(AllModelConcepts<CompositePk>, "composite PK must satisfy every model concept");
@@ -94,6 +96,16 @@ namespace {
         [[= storm::meta::primary_part]] int e{};
     };
     static_assert(!ModelPrimaryKeyPartLimit<FivePartKey>);
+
+    struct M2MTarget {
+        [[= storm::meta::primary]] int id{};
+    };
+    struct CaseCollidingM2M {
+        [[= storm::meta::primary]] int                           id{};
+        [[= storm::meta::many_to_many<>]] std::vector<M2MTarget> Tags;
+        [[= storm::meta::many_to_many<>]] std::vector<M2MTarget> tags;
+    };
+    static_assert(!ModelM2MJunctionNamesValid<CaseCollidingM2M>);
 } // namespace
 
 TEST(ModelConceptsModule, LeafModuleExposesModelConcepts) {

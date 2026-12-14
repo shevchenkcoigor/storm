@@ -56,7 +56,7 @@ its owner or related entity is gone, so deleting the entity removes its link row
 default is overridable per field (see [ON DELETE policy](#on-delete-policy-431)):
 
 ```sql
-CREATE TABLE "student_course" (
+CREATE TABLE "student_courses" (
     "student_id" INTEGER NOT NULL,
     "course_id" INTEGER NOT NULL,
     PRIMARY KEY ("student_id", "course_id"),
@@ -78,7 +78,7 @@ struct Hero {
 ```
 
 ```sql
-CREATE TABLE "hero_badge" (
+CREATE TABLE "hero_badges" (
     "hero_id" INTEGER NOT NULL,
     "badge_id" INTEGER NOT NULL,
     PRIMARY KEY ("hero_id", "badge_id"),
@@ -106,7 +106,7 @@ struct Doc {
 
 ```sql
 -- PostgreSQL
-CREATE TABLE "doc_tag" (
+CREATE TABLE "doc_tags" (
     "doc_id" UUID NOT NULL,
     "tag_id" UUID NOT NULL,
     PRIMARY KEY ("doc_id", "tag_id"),

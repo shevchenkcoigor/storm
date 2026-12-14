@@ -943,12 +943,16 @@ export namespace storm::orm::schema {
         // The whole junction CREATE TABLE. Single sink-agnostic writer: the size
         // companion below runs THIS function against ClauseSizer, so the budget is
         // measured from the emitting code itself and cannot drift from it.
+        //
+        // The table name comes from storm::meta::append_auto_junction_name (#738: per m2m
+        // member, "<owner>_<field>"). The junction's COLUMNS keep the "<owner>_id" /
+        // "<related>_id" spelling: they name the two sides, which a field name does not change.
         template <typename OwnerType, typename RelatedType, Dialect D, typename SqlT>
-        consteval void append_junction_sql(SqlT& sql, std::string_view action) {
+        consteval void append_junction_sql(SqlT& sql, std::meta::info member, std::string_view action) {
             constexpr auto owner_name   = std::meta::identifier_of(^^OwnerType);
             constexpr auto related_name = std::meta::identifier_of(std::meta::dealias(^^RelatedType));
             sql.append("CREATE TABLE ");
-            storm::meta::append_identifier(sql, owner_name, "_", related_name);
+            storm::meta::append_auto_junction_name<OwnerType>(sql, member);
             sql.append(" (\n    ");
             append_junction_side_column_defs<OwnerType, D>(sql, owner_name);
             sql.append(",\n    ");
@@ -968,9 +972,9 @@ export namespace storm::orm::schema {
         // the counting sink — the same technique every other exact-size companion in this
         // file uses.
         template <typename OwnerType, typename RelatedType, Dialect D>
-        consteval auto junction_sql_size(std::string_view action) -> std::size_t {
+        consteval auto junction_sql_size(std::meta::info member, std::string_view action) -> std::size_t {
             ClauseSizer sizer;
-            append_junction_sql<OwnerType, RelatedType, D>(sizer, action);
+            append_junction_sql<OwnerType, RelatedType, D>(sizer, member, action);
             return sizer.len;
         }
 
@@ -1482,7 +1486,7 @@ export namespace storm::orm::schema {
             return members;
         }();
 
-        // Junction DDL: <T>_<Related> (<T>_id, <Related>_id, PRIMARY KEY (both),
+        // Junction DDL: <T>_<field> (<T>_id, <Related>_id, PRIMARY KEY (both),
         // FOREIGN KEY each side ON DELETE <action>). The composite PK rejects duplicate
         // relation pairs and doubles as the index; the FKs enforce referential integrity (#412).
         // The ON DELETE action is CASCADE unless the m2m field carries
@@ -1507,9 +1511,9 @@ export namespace storm::orm::schema {
             // `len < N - 1`, so a buffer of exactly the rendered length holds one byte
             // FEWER than it needs and silently drops the final character. Caught by the
             // single-PK byte-identical regression test, which lost its closing ")".
-            constexpr std::size_t size = detail::junction_sql_size<T, RelatedType, D>(action) + 1;
+            constexpr std::size_t size = detail::junction_sql_size<T, RelatedType, D>(Member, action) + 1;
             ConstexprString<size> sql;
-            detail::append_junction_sql<T, RelatedType, D>(sql, action);
+            detail::append_junction_sql<T, RelatedType, D>(sql, Member, action);
             return sql;
         }
 

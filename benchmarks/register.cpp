@@ -63,7 +63,7 @@ namespace storm::benchmark {
             return false;
         }
         // m2m bench tables (#391). SchemaStatement<BStudent> auto-creates the
-        // BStudent_BCourse junction table (#203).
+        // BStudent_courses junction table (#203).
         using storm::benchmark::m2m::BCourse;
         using storm::benchmark::m2m::BStudent;
         if (!storm::orm::schema::SchemaStatement<BCourse>::create_table_if_not_exists(conn).has_value()) {
@@ -236,7 +236,7 @@ namespace {
       public:
         auto prepare() -> void {
             sqlite3* db = storm::db::DefaultConnection<>::get()->get();
-            sqlite3_exec(db, "DELETE FROM BStudent_BCourse", nullptr, nullptr, nullptr);
+            sqlite3_exec(db, "DELETE FROM BStudent_courses", nullptr, nullptr, nullptr);
             sqlite3_exec(db, "DELETE FROM BStudent", nullptr, nullptr, nullptr);
             sqlite3_exec(db, "DELETE FROM BCourse", nullptr, nullptr, nullptr);
 
@@ -261,7 +261,7 @@ namespace {
             }
 
             // Junction: every student linked to all K courses (uniform fan-out).
-            std::string sql   = "INSERT INTO BStudent_BCourse (BStudent_id, BCourse_id) VALUES ";
+            std::string sql   = "INSERT INTO BStudent_courses (BStudent_id, BCourse_id) VALUES ";
             bool        first = true;
             for (int s = 1; s <= kBaseStudents; ++s) {
                 for (int c = 1; c <= K; ++c) {

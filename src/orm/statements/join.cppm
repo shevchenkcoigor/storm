@@ -883,7 +883,7 @@ export namespace storm::orm::statements {
     // per-relation related cols / base_from_ / per-relation join fragments —
     // several relations chain with unique aliases (#392).
     //
-    // Junction descriptor: auto mode (Through = void) uses <Base>_<Related> with
+    // Junction descriptor: auto mode (Through = void) uses <Base>_<field> (#738) with
     // <Base>_id / <Related>_id columns; through mode uses the through model's
     // table with its FK field names (<field>_id).
     //
@@ -960,14 +960,11 @@ export namespace storm::orm::statements {
             std::unreachable(); // ThroughWithFKTo guarantees a match
         }
 
-        // Auto-junction table name "<base>_<related>" needs static storage. Composed from
-        // the two RAW model names and quoted as one identifier (#828) — the same spelling
-        // schema.cppm's append_junction_sql gives the table it creates.
+        // Auto-junction table name needs static storage; spelled by
+        // storm::meta::append_auto_junction_name (#738), the same helper the schema DDL uses.
         static constexpr auto junction_table_arr_ = []() consteval {
-            constexpr std::size_t size =
-                    storm::meta::identifier_size(Base::raw_table_name_, "_", RelatedBase::raw_table_name_);
-            ConstexprString<size + 1> name; // +1: NUL terminator
-            storm::meta::append_identifier(name, Base::raw_table_name_, "_", RelatedBase::raw_table_name_);
+            ConstexprString<storm::meta::auto_junction_name_size<T>(m2m_member_) + 1> name; // +1: NUL terminator
+            storm::meta::append_auto_junction_name<T>(name, m2m_member_);
             return name;
         }();
 

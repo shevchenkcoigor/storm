@@ -396,7 +396,7 @@ export namespace storm::meta {
     // the declared spelling instead ("Person") would name a DIFFERENT table on PostgreSQL.
     // ASCII only — the same range PostgreSQL folds.
     //
-    // The rule for a name built from several parts (a junction table "<owner>_<related>",
+    // The rule for a name built from several parts (a junction table "<owner>_<field>",
     // an FK column "<member>_id", an index "idx_<table>_<field>"): compose the parts
     // first, quote the whole once. Quoting a part and then appending to it produces
     // `"order"_id`, a syntax error on every model — which is why the quoted form is the
@@ -444,6 +444,22 @@ export namespace storm::meta {
     template <std::convertible_to<std::string_view>... Parts>
     [[nodiscard]] consteval auto identifier_size(const Parts&... parts) -> std::size_t {
         return (std::string_view{parts}.size() + ... + identifier_quotes_size);
+    }
+
+    // The auto many_to_many<> junction table name of `member` on `Owner`, quoted:
+    // "<owner>_<field>", lowercased (#738 — per m2m MEMBER, never per related type, so two
+    // fields to one related type get two tables). The ONE place this rule is written: the
+    // schema DDL, the m2m join SQL and ModelM2MJunctionNamesValid all call it.
+    template <typename Owner> consteval void append_auto_junction_name(auto& buf, std::meta::info member) {
+        append_identifier(buf, std::meta::identifier_of(^^Owner), "_", std::meta::identifier_of(member));
+    }
+
+    // Byte size append_auto_junction_name() emits, measured by rendering it.
+    template <typename Owner>
+    [[nodiscard]] consteval auto auto_junction_name_size(std::meta::info member) -> std::size_t {
+        std::string name;
+        append_auto_junction_name<Owner>(name, member);
+        return name.size();
     }
 
     // An entity's own identifier, quoted, as a string_view over static storage — a model

@@ -207,7 +207,7 @@ TYPED_TEST(M2MBaseTest, JunctionTableIsCreatedAndWritable) {
     ASSERT_TRUE(course_id.has_value()) << course_id.error().message();
 
     std::string pair =
-        storm::test::numbered("INSERT INTO Student_Course (Student_id, Course_id) VALUES (", student_id.value());
+        storm::test::numbered("INSERT INTO Student_courses (Student_id, Course_id) VALUES (", student_id.value());
     pair += storm::test::numbered(", ", course_id.value());
     pair += ')';
 
@@ -219,7 +219,7 @@ TYPED_TEST(M2MBaseTest, JunctionTableIsCreatedAndWritable) {
     EXPECT_FALSE(dup.has_value());
 
     // A junction row with a dangling FK is rejected (referential integrity, #412).
-    auto dangling = conn->execute("INSERT INTO Student_Course (Student_id, Course_id) VALUES (99999, 99999)");
+    auto dangling = conn->execute("INSERT INTO Student_courses (Student_id, Course_id) VALUES (99999, 99999)");
     EXPECT_FALSE(dangling.has_value()) << "Junction FK must reject a dangling owner/related id";
 }
 
@@ -236,7 +236,7 @@ TYPED_TEST(M2MBaseTest, M2MJoinSqlShape) {
     EXPECT_TRUE(sql.contains(R"(SELECT "id", "name", "age" FROM "student"; )")) << sql;
     // Q2 — junction⋈related, related rows filtered by the same base subquery.
     EXPECT_TRUE(sql.contains(R"(SELECT t2."student_id", t3."id", t3."title")")) << sql;
-    EXPECT_TRUE(sql.contains(R"(FROM "student_course" t2 INNER JOIN "course" t3 ON t2."course_id" = t3."id")")) << sql;
+    EXPECT_TRUE(sql.contains(R"(FROM "student_courses" t2 INNER JOIN "course" t3 ON t2."course_id" = t3."id")")) << sql;
     EXPECT_TRUE(sql.contains(R"(WHERE t2."student_id" IN (SELECT "id" FROM "student"))")) << sql;
     // No outer ORDER BY / pk-adjacency contract — the stitch is a hash map.
     EXPECT_FALSE(sql.contains(" t1")) << sql;
@@ -338,12 +338,12 @@ TYPED_TEST(M2MSeededTest, EagerLoadAggregatesCourses) {
 }
 
 // Referential integrity (#412): deleting an owner cascades to its junction rows.
-// Alice (id 1) owns two Student_Course links (Math, Physics); deleting her must
+// Alice (id 1) owns two Student_courses links (Math, Physics); deleting her must
 // leave no orphaned junction rows for Student_id = 1 (ON DELETE CASCADE).
 TYPED_TEST(M2MSeededTest, DeletingOwnerCascadesJunctionRows) {
     auto conn = DefaultConnection<TypeParam>::get();
 
-    auto before = conn->prepare("SELECT COUNT(*) FROM Student_Course WHERE Student_id = 1");
+    auto before = conn->prepare("SELECT COUNT(*) FROM Student_courses WHERE Student_id = 1");
     ASSERT_TRUE(before.has_value());
     auto before_stmt = std::move(before.value());
     ASSERT_EQ(before_stmt.step_raw(), decltype(before_stmt)::ROW_AVAILABLE);
@@ -352,7 +352,7 @@ TYPED_TEST(M2MSeededTest, DeletingOwnerCascadesJunctionRows) {
     auto del = (EraseStatement<Student, TypeParam>{}).query_where(fields::Student.id == 1).execute();
     ASSERT_TRUE(del.has_value()) << "Deleting Alice failed: " << del.error().message();
 
-    auto after = conn->prepare("SELECT COUNT(*) FROM Student_Course WHERE Student_id = 1");
+    auto after = conn->prepare("SELECT COUNT(*) FROM Student_courses WHERE Student_id = 1");
     ASSERT_TRUE(after.has_value());
     auto after_stmt = std::move(after.value());
     ASSERT_EQ(after_stmt.step_raw(), decltype(after_stmt)::ROW_AVAILABLE);
@@ -480,9 +480,9 @@ template <typename ConnType> class M2MContainerTest : public StormTestFixture<Pl
         ASSERT_TRUE((InsertStatement<Album, ConnType>{}).query(Album{.name = "Greatest hits"}).execute().has_value());
         std::vector<Track> const tracks = {{.title = "Intro"}, {.title = "Outro"}};
         ASSERT_TRUE((InsertStatement<Track, ConnType>{}).query(std::span<const Track>(tracks)).execute().has_value());
-        for (const auto *sql : {"INSERT INTO Playlist_Track (Playlist_id, Track_id) VALUES (1, 1)",
-                                "INSERT INTO Playlist_Track (Playlist_id, Track_id) VALUES (1, 2)",
-                                "INSERT INTO Album_Track (Album_id, Track_id) VALUES (1, 2)"}) {
+        for (const auto *sql : {"INSERT INTO Playlist_tracks (Playlist_id, Track_id) VALUES (1, 1)",
+                                "INSERT INTO Playlist_tracks (Playlist_id, Track_id) VALUES (1, 2)",
+                                "INSERT INTO Album_tracks (Album_id, Track_id) VALUES (1, 2)"}) {
             ASSERT_TRUE(conn->execute(sql).has_value());
         }
     }

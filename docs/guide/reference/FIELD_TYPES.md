@@ -861,7 +861,7 @@ What this means for a model:
 - **Names are case-insensitive.** `Person` is the table `person`. Two members that differ only
   in case (`Name` and `name`) are the same column and collide — on PostgreSQL and SQLite alike.
 - **Composed names are quoted as one identifier.** An FK column is `"<member>_id"`, an
-  auto-junction table `"<owner>_<related>"`, an index `"idx_<table>_<field>"`.
+  auto-junction table `"<owner>_<field>"` (#738), an index `"idx_<table>_<field>"`.
 - **Raw SQL can use either spelling for ordinary names.** `SELECT * FROM Person` and
   `SELECT * FROM "person"` name the same table on both backends, because PostgreSQL folds an
   unquoted name to lowercase and SQLite matches names case-insensitively. A reserved-word name

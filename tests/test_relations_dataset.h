@@ -43,13 +43,15 @@ template <typename Model, std::meta::info Key, typename ConnType> auto id_where(
     return row.has_value() ? row->id : 0;
 }
 
-// One auto-junction row: `<junction>` ("<owner>_id", "<related>_id"), the names Storm derives (#828).
+// One auto-junction row: `"<owner>_<field>"` ("<owner>_id", "<related>_id"), the names Storm derives
+// (#828; the table is named per m2m field since #738).
 template <typename ConnType>
-auto link(std::string_view owner, std::string_view related, int owner_id, int related_id) -> void {
+auto link(std::string_view owner, std::string_view field, std::string_view related, int owner_id, int related_id)
+    -> void {
     std::string sql{"INSERT INTO \""};
     sql += owner;
     sql += '_';
-    sql += related;
+    sql += field;
     sql += "\" (\"";
     sql += owner;
     sql += "_id\", \"";
@@ -94,16 +96,16 @@ template <typename ConnType> auto seed() -> void {
         return id_where<m2m::BReporter, ^^m2m::BReporter::name, ConnType>(name);
     };
 
-    link<ConnType>("bstudent", "bcourse", student("Alice"), course("Math"));
-    link<ConnType>("bstudent", "bcourse", student("Alice"), course("Physics"));
-    link<ConnType>("bstudent", "bcourse", student("Bob"), course("Math"));
+    link<ConnType>("bstudent", "courses", "bcourse", student("Alice"), course("Math"));
+    link<ConnType>("bstudent", "courses", "bcourse", student("Alice"), course("Physics"));
+    link<ConnType>("bstudent", "courses", "bcourse", student("Bob"), course("Math"));
 
-    link<ConnType>("bmember", "bcourse", member("Ann"), course("Math"));
-    link<ConnType>("bmember", "bcourse", member("Ann"), course("Physics"));
-    link<ConnType>("bmember", "bcourse", member("Ben"), course("Math"));
-    link<ConnType>("bmember", "bclub", member("Ann"), club("Chess"));
-    link<ConnType>("bmember", "bclub", member("Cat"), club("Chess"));
-    link<ConnType>("bmember", "bclub", member("Cat"), club("Robotics"));
+    link<ConnType>("bmember", "courses", "bcourse", member("Ann"), course("Math"));
+    link<ConnType>("bmember", "courses", "bcourse", member("Ann"), course("Physics"));
+    link<ConnType>("bmember", "courses", "bcourse", member("Ben"), course("Math"));
+    link<ConnType>("bmember", "clubs", "bclub", member("Ann"), club("Chess"));
+    link<ConnType>("bmember", "clubs", "bclub", member("Cat"), club("Chess"));
+    link<ConnType>("bmember", "clubs", "bclub", member("Cat"), club("Robotics"));
 
     ASSERT_TRUE((batch_insert<m2m::BEnrollment, ConnType>({
         {.pupil = {.id = pupil("Pia")}, .course = {.id = course("Math")}, .grade = "A"},

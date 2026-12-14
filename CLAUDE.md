@@ -412,7 +412,7 @@ non-breaking: PostgreSQL already folded Storm's unquoted names to lowercase, and
 case-insensitively, so `"person"` is the table `Person` always was (quoting the declared spelling would
 name a different table on PG). The quoted forms are the defaults — `append_column_name` /
 `column_name_view` (leaf `field_attr.cppm`), `BaseStatement::table_name_` / `pk_name_`. A name composed
-from parts (FK column `<member>_id`, junction `<owner>_<related>`, index `idx_<table>_<field>`) is built
+from parts (FK column `<member>_id`, junction `<owner>_<field>`, index `idx_<table>_<field>`) is built
 from the bare parts and quoted once as a whole: `storm::meta::append_identifier(buf, parts...)`,
 `append_identifier_text`, `append_bare_column_name`, `BaseStatement::raw_table_name_`. An identifier
 emitted UNQUOTED still executes for ordinary names, so only `tests/query/test_reserved_word_identifiers.cpp`
@@ -503,8 +503,10 @@ FK whose target lacks a PK fails at the call site (single-level — never recurs
 target's own FKs). `ON UPDATE` is not emitted (identity PKs never change). See
 [docs/guide/features/REFERENTIAL_INTEGRITY.md](docs/guide/features/REFERENTIAL_INTEGRITY.md).
 
-**Many-to-many (#203)**: `[[= many_to_many<>]]` (auto junction `<Owner>_<Related>`,
-one junction table per field) or `[[= many_to_many_through<Model>]]` on a container
+**Many-to-many (#203)**: `[[= many_to_many<>]]` (auto junction `<Owner>_<field>` — named per m2m member, #738 —
+one junction table per field, even for two fields to the same related type; **BREAKING** (#738): it was
+`<Owner>_<Related>`, so an existing database renames each junction; colliding or >63-byte junction names
+are a compile error, `ModelM2MJunctionNamesValid<T>` on the `BaseStatement` constraint list) or `[[= many_to_many_through<Model>]]` on a container
 member (`std::vector<T>`, `plf::hive<T>`, `vector<shared_ptr<T>>`). Not a column — invisible to
 CRUD; eager-loaded via `join<fields::T.field>()`, several relations per call via
 `join<fields::T.a, fields::T.b>()` (#392). The auto-junction `ON DELETE` defaults to CASCADE on both

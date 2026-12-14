@@ -124,8 +124,8 @@ class ReservedWordIdentifierTest : public StormTestFixture<Group, ConnType, Orde
         auto inserted_orders = QuerySet<Order, ConnType>().insert(orders).execute();
         ASSERT_TRUE(inserted_orders.has_value()) << inserted_orders.error().message();
 
-        // The auto-junction is Storm's own table: "<owner>_<related>", one "<side>_id" per side.
-        auto linked = conn->execute(R"(INSERT INTO "order_group" ("order_id", "group_id") VALUES (10, 1), (10, 2))");
+        // The auto-junction is Storm's own table: "<owner>_<field>" (#738), one "<side>_id" per side.
+        auto linked = conn->execute(R"(INSERT INTO "order_all" ("order_id", "group_id") VALUES (10, 1), (10, 2))");
         ASSERT_TRUE(linked.has_value()) << linked.error().message();
     }
 };
@@ -484,7 +484,7 @@ TYPED_TEST(LegacySchemaIdentifierTest, StatementsReachTablesCreatedUnquoted) {
     ASSERT_TRUE(owner.has_value()) << owner.error().message();
     auto item = QuerySet<LegacyItem, TypeParam>().insert(LegacyItem{.ItemId = 9, .Owner = {.OwnerId = 5}}).execute();
     ASSERT_TRUE(item.has_value()) << item.error().message();
-    auto linked = conn->execute("INSERT INTO LegacyOwner_LegacyTag (LegacyOwner_id, LegacyTag_id) VALUES (5, 1)");
+    auto linked = conn->execute("INSERT INTO LegacyOwner_tags (LegacyOwner_id, LegacyTag_id) VALUES (5, 1)");
     ASSERT_TRUE(linked.has_value()) << linked.error().message();
 
     auto joined = QuerySet<LegacyItem, TypeParam>()
@@ -534,7 +534,7 @@ TEST(ReservedWordIdentifierSql, CreateTableQuotesEveryIdentifier) {
     EXPECT_TRUE(composite.contains(R"(PRIMARY KEY ("inner", "outer"))")) << composite;
 }
 
-// A composed name is quoted ONCE, as a whole: "idx_<table>_<field>", "<owner>_<related>".
+// A composed name is quoted ONCE, as a whole: "idx_<table>_<field>", "<owner>_<field>".
 TEST(ReservedWordIdentifierSql, ComposedNamesAreQuotedAsOneIdentifier) {
     using storm::orm::schema::Dialect;
     using storm::orm::schema::SchemaStatement;
@@ -554,7 +554,7 @@ TEST(ReservedWordIdentifierSql, ComposedNamesAreQuotedAsOneIdentifier) {
     );
 
     const std::string& junction = SchemaStatement<Order>::template junction_table_sql<Dialect::SQLite>();
-    EXPECT_TRUE(junction.starts_with(R"(CREATE TABLE "order_group" ()")) << junction;
+    EXPECT_TRUE(junction.starts_with(R"(CREATE TABLE "order_all" ()")) << junction;
     EXPECT_TRUE(junction.contains(R"(PRIMARY KEY ("order_id", "group_id"))")) << junction;
     EXPECT_TRUE(junction.contains(R"(FOREIGN KEY ("order_id") REFERENCES "order"("limit") ON DELETE CASCADE)"))
             << junction;

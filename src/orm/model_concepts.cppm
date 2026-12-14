@@ -642,6 +642,45 @@ export namespace storm::orm::statements {
                 return !meta::is_primary_member(m) || (!meta::is_auto_create(m) && !meta::is_auto_update(m));
             });
 
+    // Longest identifier PostgreSQL keeps (NAMEDATALEN - 1); a longer one is silently
+    // truncated to this many bytes.
+    inline constexpr std::size_t max_identifier_bytes = 63;
+
+    // Concept: the auto-junction table names of T's many_to_many<> members are pairwise
+    // distinct and each fits max_identifier_bytes (#738).
+    //
+    // An auto junction is named "<owner>_<field>", lowercased, by
+    // storm::meta::append_auto_junction_name — the same helper the DDL and the join SQL
+    // use, so this checks exactly the names they emit. Two members whose names
+    // collide — after lowercasing (`Tags` / `tags`), or after PostgreSQL truncates a name
+    // past 63 bytes — make the second CREATE TABLE IF NOT EXISTS a no-op, so both fields
+    // share one table: links written through one are read back through the other, the
+    // exact #738 corruption, with no error anywhere. The length limit is applied on
+    // SQLite too (which has none), so a model is accepted or rejected the same way on both
+    // backends. Through-model members name no auto junction and are not checked here.
+    //
+    // ANDed into the BaseStatement<T> constraint list: every path that names an auto
+    // junction — SchemaStatement's DDL and the m2m join statements' Q2/aggregate SQL —
+    // derives from BaseStatement<T>, so none can reach a colliding name. Members are read
+    // directly from data_members_of_v<T> (BMI-safe, #262, #694), matching the siblings.
+    template <typename T>
+    concept ModelM2MJunctionNamesValid = []() consteval {
+        std::vector<std::string> names;
+        for (auto m : storm::meta::data_members_of_v<T>) {
+            if (!meta::is_m2m_auto(m)) {
+                continue;
+            }
+            std::string name;
+            storm::meta::append_auto_junction_name<T>(name, m);
+            if (name.size() - storm::meta::identifier_quotes_size > max_identifier_bytes ||
+                std::ranges::find(names, name) != names.end()) {
+                return false;
+            }
+            names.emplace_back(std::move(name));
+        }
+        return true;
+    }();
+
     // A whole-row UPDATE needs at least one column to SET (#744). Every primary-key part is
     // excluded from the SET list (#501) and relation containers are not columns (#485), so a
     // model whose every column is a key part would emit "UPDATE t SET  WHERE ..." — a syntax

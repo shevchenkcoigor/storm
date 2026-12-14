@@ -34,7 +34,8 @@ export namespace storm::orm::statements {
     template <typename T>
         requires storm::meta::Entity<T> && ModelWithPrimaryKey<T> && PrimaryKeyType<T> && ModelStorageAnnotated<T> &&
                  ModelFkPoliciesValid<T> && ModelAnnotationsValid<T> && ModelMaxLengthValid<T> &&
-                 ModelPrimaryKeyValid<T> && ModelTimestampPkValid<T> && ModelPrimaryKeyPartLimit<T>
+                 ModelPrimaryKeyValid<T> && ModelTimestampPkValid<T> && ModelPrimaryKeyPartLimit<T> &&
+                 ModelM2MJunctionNamesValid<T>
     class BaseStatement {
       public:
         // Compile-time accessor for table name (used in SQL generation)
