@@ -58,8 +58,9 @@ export namespace storm::orm::statements {
 
         // #570: constrained here as well as on OrderByClause, so a composite-PK FK
         // selector is diagnosed at THIS call site rather than inside make_order_by_wrapper.
+        // #970: only T's own columns — the operands select nothing else.
         template <auto... Args>
-            requires OrderBySelectorsAreSingleColumn<Args...>
+            requires OrderBySelectorsAreSingleColumn<Args...> && OrderBySelectorsAreColumnsOf<T, Args...>
         [[nodiscard]] auto order_by() -> SetOpBuilder&& {
             order_by_wrapper_ = make_order_by_wrapper<T, Args...>();
             return std::move(*this);

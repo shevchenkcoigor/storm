@@ -259,6 +259,13 @@ operand currently returns one base row per related row rather than one per base 
 (#1008), its relation container is not filled, and it can only be combined with an operand over
 the same relations.
 
+`order_by` on a set operation accepts only columns of the set operation's own model (its FK
+members included): the operands select no other columns, so
+`join<fields::Message.sender>().union_(...).order_by<fields::Person.name>()` is a compile
+error. On PostgreSQL, ordering over many-to-many operands by a column name the related model
+also has (for example `id`) fails as ambiguous, because those operands still select the
+related columns (#1008).
+
 ## Transactions
 
 ```cpp

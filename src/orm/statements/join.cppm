@@ -779,22 +779,11 @@ export namespace storm::orm::statements {
         template <std::size_t MemberIdx>
         __attribute__((always_inline)) static void extract_column_at(Statement* stmt, T& obj, int& col_idx) noexcept {
             if constexpr (MemberIdx < Base::field_count_) {
-                constexpr auto member = Base::all_members_[MemberIdx];
-
-                if constexpr (is_joined_fk(member)) {
-                    return; // filled from its joined columns by extract_fk_at
-                } else if constexpr (Base::is_fk_field(member)) {
-                    // Unjoined FK (#901): its key column(s), read exactly as a plain
-                    // SELECT reads them; advances col_idx by the key's width.
+                // A joined FK is filled from its joined columns by extract_fk_at. Every
+                // other member — an unjoined FK (#901), a full_unsigned or regular column —
+                // is read exactly as a plain SELECT reads it, advancing col_idx by its width.
+                if constexpr (!is_joined_fk(Base::all_members_[MemberIdx])) {
                     Base::template extract_column_fast<MemberIdx>(stmt, obj, col_idx);
-                } else {
-                    using FieldType = std::remove_cvref_t<decltype(obj.[:member:])>;
-                    if constexpr (storm::meta::has_full_unsigned_attr(member)) {
-                        extract_full_unsigned_into<member, FieldType>(stmt, obj, col_idx);
-                    } else {
-                        obj.[:member:] = ColumnExtractor::template extract_column_value<FieldType>(stmt, col_idx);
-                    }
-                    col_idx++;
                 }
             }
         }

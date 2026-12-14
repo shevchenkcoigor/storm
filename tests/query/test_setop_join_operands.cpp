@@ -70,12 +70,48 @@ struct SoLearner {
     [[= storm::many_to_many<>]] std::vector<Course> courses;
 };
 
+// A joined target whose own optional FK may be NULL: the joined entity's FK column is
+// read by the related-entity extractor, whose NULL branch only this shape reaches.
+struct SoFolder {
+    [[= storm::primary]] int                   id{};
+    std::string                                name;
+    [[= storm::fk<>]] std::optional<SoAccount> owner;
+};
+
+struct SoFile {
+    [[= storm::primary]] int   id{};
+    [[= storm::fk<>]] SoFolder folder;
+    int                        value{};
+};
+
 namespace fields {
+    inline constexpr auto SoFile     = storm::fields_of<::SoFile>;
     inline constexpr auto SoShipment = storm::fields_of<::SoShipment>;
     inline constexpr auto SoCopy     = storm::fields_of<::SoCopy>;
     inline constexpr auto SoCharge   = storm::fields_of<::SoCharge>;
     inline constexpr auto SoLearner  = storm::fields_of<::SoLearner>;
 } // namespace fields
+
+// ── SetOpBuilder::order_by accepts only columns of the set operation's model ───────────
+// Every operand selects T's base columns only, so a selector of another model (e.g. the
+// FK-joined Person) names no column of the combined result: SQLite rejects it at run time
+// and PostgreSQL would sort by T's same-named column. It is a compile-time error instead.
+
+using MessageSetOp = decltype(std::declval<QuerySet<Message>&>().union_(std::declval<const QuerySet<Message>&>()));
+
+template <typename Builder, auto... Args>
+concept SetOpOrderByAccepts = requires(Builder builder) { std::move(builder).template order_by<Args...>(); };
+
+static_assert(SetOpOrderByAccepts<MessageSetOp, fields::Message.id>);
+static_assert(SetOpOrderByAccepts<MessageSetOp, fields::Message.sender>); // T's own FK column
+static_assert(SetOpOrderByAccepts<MessageSetOp, fields::Message.id, false>);
+static_assert(
+        SetOpOrderByAccepts<MessageSetOp, fields::Message.content, storm::Collate::NoCase, fields::Message.id, false>
+);
+static_assert(!SetOpOrderByAccepts<MessageSetOp, fields::Person.name>);
+static_assert(!SetOpOrderByAccepts<MessageSetOp, fields::Person.id, false>);
+static_assert(!SetOpOrderByAccepts<MessageSetOp, fields::Message.id, fields::Person.name>);
+static_assert(!SetOpOrderByAccepts<MessageSetOp, fields::Message.content, storm::Collate::NoCase, fields::Person.age>);
 
 namespace {
 
@@ -366,6 +402,57 @@ TYPED_TEST(FkJoinBaseFullUnsignedTest, OptionalFullUnsignedBaseColumnSurvivesFkJ
                           .execute();
     ASSERT_TRUE(result.has_value()) << result.error().message();
     this->expect_rows(*result);
+}
+
+// ── FK join onto a target whose optional FK is NULL ─────────────────────────────────────
+
+template <typename ConnType>
+class FkJoinTargetNullOptionalFkTest : public StormTestFixture<SoAccount, ConnType, SoFolder, SoFile> {
+  public:
+    int account_id{};
+
+  protected:
+    auto on_after_setup(const std::shared_ptr<ConnType>& /*conn*/) -> void override {
+        QuerySet<SoAccount, ConnType> account_qs;
+        auto                          account = account_qs.insert(SoAccount{.id = 0, .name = "acct"}).execute();
+        ASSERT_TRUE(account.has_value()) << account.error().message();
+        account_id = static_cast<int>(account.value());
+
+        QuerySet<SoFolder, ConnType> folder_qs;
+        auto                         owned =
+                folder_qs.insert(SoFolder{.id = 0, .name = "owned", .owner = SoAccount{.id = account_id}}).execute();
+        ASSERT_TRUE(owned.has_value()) << owned.error().message();
+        auto orphan = folder_qs.insert(SoFolder{.id = 0, .name = "orphan", .owner = std::nullopt}).execute();
+        ASSERT_TRUE(orphan.has_value()) << orphan.error().message();
+
+        QuerySet<SoFile, ConnType> file_qs;
+        for (const auto& [folder, value] : {std::pair{owned.value(), 1}, std::pair{orphan.value(), 2}}) {
+            auto file =
+                    file_qs.insert(SoFile{.id = 0, .folder = SoFolder{.id = static_cast<int>(folder)}, .value = value})
+                            .execute();
+            ASSERT_TRUE(file.has_value()) << file.error().message();
+        }
+    }
+};
+
+TYPED_TEST_SUITE(FkJoinTargetNullOptionalFkTest, DatabaseTypes);
+
+TYPED_TEST(FkJoinTargetNullOptionalFkTest, JoinedTargetKeepsNullAndNonNullOptionalForeignKey) {
+    QuerySet<SoFile, TypeParam> qs;
+    auto                        result =
+            qs.template join<fields::SoFile.folder>().template order_by<fields::SoFile.value>().select().execute();
+
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_EQ(result->size(), 2U);
+    auto row = result->begin();
+    EXPECT_EQ(row->value, 1);
+    EXPECT_EQ(row->folder.name, "owned");
+    ASSERT_TRUE(row->folder.owner.has_value());
+    EXPECT_EQ(row->folder.owner->id, this->account_id);
+    ++row;
+    EXPECT_EQ(row->value, 2);
+    EXPECT_EQ(row->folder.name, "orphan");
+    EXPECT_FALSE(row->folder.owner.has_value());
 }
 
 // NOLINTEND(misc-const-correctness)
