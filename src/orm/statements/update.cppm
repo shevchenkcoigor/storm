@@ -259,23 +259,30 @@ export namespace storm::orm::statements {
                 return {};
             }
 
+            // Single object - no transaction needed
+            if (objects.size() == 1) {
+                auto prepared = prepare_stmt();
+                if (!prepared) [[unlikely]] {
+                    return std::unexpected(prepared.error());
+                }
+                return execute_single_row(*prepared, objects[0]);
+            }
+
+            // Multiple objects - use RAII transaction guard. BEGIN first (#748): on
+            // SQLite it goes through prepare_cached(), which at capacity can evict the
+            // UPDATE entry, so no prepare_cached() may run between taking `stmt` and
+            // its last use. commit() (or the guard's ROLLBACK) comes after the loop.
+            auto txn = TransactionGuard<ConnType>::begin(conn_);
+            if (!txn) {
+                return std::unexpected(txn.error());
+            }
+
             // Prepare the statement pointer once (avoid hash lookup per row)
             auto prepared = prepare_stmt();
             if (!prepared) [[unlikely]] {
                 return std::unexpected(prepared.error());
             }
             Statement* stmt = *prepared;
-
-            // Single object - no transaction needed
-            if (objects.size() == 1) {
-                return execute_single_row(stmt, objects[0]);
-            }
-
-            // Multiple objects - use RAII transaction guard
-            auto txn = TransactionGuard<ConnType>::begin(conn_);
-            if (!txn) {
-                return std::unexpected(txn.error());
-            }
 
             for (const auto& obj : objects) {
                 if (auto step = reset_bind_execute(stmt, obj); !step) {

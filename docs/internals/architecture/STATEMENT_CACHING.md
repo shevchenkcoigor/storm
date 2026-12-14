@@ -193,6 +193,8 @@ raw is intentional on hot paths (see PERFORMANCE.md, "Raw Pointer Caching in Hot
 Loops"), but the caller must not keep it across another `prepare_cached()`.
 Code that needs two statements prepares the second one only after the last use
 of the first, as `execute_chunked` does for the remainder statement (#728).
+Likewise a transactional batch calls `begin()` before it prepares the statement
+it loops over, and commits after the loop, as the batch UPDATE does (#748).
 
 ## Thread Safety
 
