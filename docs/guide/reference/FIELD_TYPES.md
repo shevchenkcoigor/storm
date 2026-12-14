@@ -19,6 +19,17 @@ regardless of signedness) map to `SMALLINT`; `int`/`unsigned short` map to `INTE
 `unsigned int` map to `BIGINT`. Enums and `std::chrono::duration` fields follow their
 underlying/`rep` type. SQLite's mapping is unchanged — this is PG-only.
 
+An enum is bound, filtered and extracted 64-bit (`bind_int64`/`extract_int64`) whenever its
+underlying type's range does not fit `int`: any type wider than `int`, and a 32-bit
+**unsigned** type such as `std::uint32_t` — the #729 rule for `unsigned int`, applied to enums
+(#973). Before #973 a 32-bit unsigned enumerator above `INT_MAX` was stored as a negative
+number, so `ORDER BY` and range filters disagreed with the C++ values (equality and read-back
+still worked). Every other enum stays on the 32-bit `bind_int`/`extract_int` path.
+
+**BREAKING** for existing data: rows written before #973 hold the wrapped negative value. They
+still read back correctly, but no longer match `==`/`IN`. Repair each affected column with
+`UPDATE t SET col = col + 4294967296 WHERE col < 0` (both backends).
+
 | C++ Type | SQLite Type | PostgreSQL Type | Binding Method | Extraction Method |
 |----------|-------------|------------------|----------------|-------------------|
 | `int` | INTEGER | INTEGER | `bind_int()` | `extract_int()` |
