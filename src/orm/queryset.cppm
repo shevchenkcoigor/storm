@@ -368,7 +368,7 @@ export namespace storm {
         //        queryset.join<FK>().sum<fields::Person.salary>().execute()
         // Returns statement by value - connection-level prepare_cached() handles SQL caching
         template <auto... S>
-            requires orm::statements::NumericAggregateSelectors<S...>
+            requires orm::statements::SumSelectors<S...>
         [[nodiscard]] auto sum() {
             return q_.template sum<S...>();
         }

@@ -575,6 +575,13 @@ same `bind_int64`/`extract_int64` hot path, zero perf change) for values ≤ INT
 20-char `TEXT` (lexicographic == numeric order), PG `NUMERIC(20,0)`, slower string bind/extract. Both
 the `full_unsigned` bind/extract branches and the concept gate are compile-time-dispatched, so unrelated
 types and signed-64/smaller integers are unaffected. Signed-64 types stay correct as `BIGINT`/`INTEGER`.
+The annotation, not the type, picks the reader/binder, so every path that touches such a column must
+ask for it: a column read by MEMBER (`values()`, `distinct()`, `group_by()` keys) goes through
+`extract_member_value<Member, T>` (#1009 — the int64 path returned `INT64_MAX` for every larger value),
+and a `where()`/`having()` operand is bound as the same zero-padded text via `normalize_member_operand`
+(#924) and must be an **unsigned** integer (`> 5U`; `> 5` is a compile error). `sum<>()` on a
+`full_unsigned` field is a compile error (`AllSummable`: its `int64_t` result cannot hold the values the
+annotation exists for); `avg`/`min`/`max` stay allowed, they return `double`.
 
 **Bounded text length (`max_length<N>`) (#493)**: `[[= storm::max_length<50>]] std::string name` bounds a
 text column's length, **DB-enforced on every write path** — PG emits `VARCHAR(N)`, SQLite emits
@@ -749,7 +756,8 @@ qs.max<fields::Person.age>().execute();             // std::optional<double> —
 // GROUP BY MIN/MAX/AVG tuple columns are std::optional<double> too (NULL within a group).
 // sum/avg/min/max require a NumericAggregateable target field (#475): arithmetic and
 // not bool, one level of std::optional<> unwrapped (nullable numeric columns are fine).
-// A string/BLOB/enum/UUID/temporal/bool field is a COMPILE ERROR, not a silent coercion.
+// A string/BLOB/enum/UUID/temporal/bool field is a COMPILE ERROR, not a silent coercion;
+// sum additionally rejects a full_unsigned field (AllSummable, #1009).
 // count()/count_distinct() are unconstrained — COUNT is type-agnostic.
 
 // GROUP BY with aggregates → .select()

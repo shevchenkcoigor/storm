@@ -385,13 +385,13 @@ export namespace storm::orm::where {
     // split out to keep this module under its line budget. Same storm::orm::where namespace, so
     // callers below reach them unqualified.
 
-    // Build a value-owning ComparisonExpr, normalized against the column's own type (see
-    // normalize_column_operand — #622). ColumnType is the field's declared type, passed
-    // explicitly by Field/CollatedField below, which have it as their own FieldType alias.
-    template <typename ColumnType, typename V>
+    // Build a value-owning ComparisonExpr, normalized against MemberInfo's column (see
+    // normalize_member_operand: the column's own type, #622, or a full_unsigned column's stored
+    // text, #924). MemberInfo is passed explicitly by Field/CollatedField below.
+    template <std::meta::info MemberInfo, typename V>
     [[nodiscard]] auto make_comparison_expr(const std::string& field_name, CompOp op, V&& value, std::string_view owner)
             -> Expr {
-        auto stored = normalize_column_operand<ColumnType>(std::forward<V>(value));
+        auto stored = normalize_member_operand<MemberInfo>(std::forward<V>(value));
         return Expr(
                 std::make_shared<ExpressionVariant>(ComparisonExpr<decltype(stored)>{
                         .field_name_ = std::move(field_name), .op_ = op, .value_ = std::move(stored), .owner_ = owner
@@ -422,14 +422,15 @@ export namespace storm::orm::where {
         return make_like_expr(std::move(field_name), literal_like_pattern(text, match), owner, LikeKind::Literal);
     }
 
-    // Build a value-owning BetweenExpr from its bounds. Both bounds go through normalize_operand
-    // (#406): text operands are copied into an owning std::string (closes the deferred-bind dangle
-    // #352 fixed for comparisons) and enums fold to int/int64_t — the same rules as make_comparison_expr.
-    template <typename V>
+    // Build a value-owning BetweenExpr from its bounds. Both bounds go through the same
+    // normalize_member_operand as make_comparison_expr (#406): text operands are copied into an
+    // owning std::string (closes the deferred-bind dangle #352 fixed for comparisons), enums fold
+    // to int/int64_t, and a full_unsigned column binds its stored text (#924).
+    template <std::meta::info MemberInfo, typename V>
     [[nodiscard]] auto
     make_between_expr(const std::string& field_name, V&& min_val, V&& max_val, std::string_view owner) -> Expr {
-        auto stored_min = normalize_operand(std::forward<V>(min_val));
-        auto stored_max = normalize_operand(std::forward<V>(max_val));
+        auto stored_min = normalize_member_operand<MemberInfo>(std::forward<V>(min_val));
+        auto stored_max = normalize_member_operand<MemberInfo>(std::forward<V>(max_val));
         return Expr(
                 std::make_shared<ExpressionVariant>(BetweenExpr<decltype(stored_min)>{
                         .field_name_ = std::move(field_name),
@@ -474,6 +475,27 @@ export namespace storm::orm::where {
         );
     }
 
+    // The IN expression of MemberInfo's column — shared by Field::in and CollatedField::in. A
+    // full_unsigned column (#924) binds each value as its stored text, the same form
+    // make_comparison_expr gives a single operand (InOperandFor has already required an unsigned
+    // integer, so the uint64_t conversion is lossless); every other column goes through
+    // make_in_expr against its InTargetType.
+    template <std::meta::info MemberInfo, typename... Values>
+    [[nodiscard]] auto make_member_in_expr(const std::string& field_name, std::string_view owner, Values&&... values)
+            -> Expr {
+        if constexpr (FullUnsignedColumn<MemberInfo>) {
+            return Expr(
+                    std::make_shared<ExpressionVariant>(InExpression<std::string>{
+                            .field_name_ = field_name,
+                            .values_     = {utilities::full_unsigned_text(static_cast<std::uint64_t>(values))...},
+                            .owner_      = owner
+                    })
+            );
+        } else {
+            return make_in_expr<InTargetType<MemberInfo>>(field_name, owner, std::forward<Values>(values)...);
+        }
+    }
+
     // in_target_pk_info/HasInTargetType/InTargetType/InOperandFor (#610/#625) and ComparisonColumnType/ColumnIsUuid
     // (#622) now live in storm_orm_where_operand — split out to keep this module under its line
     // budget. Same storm::orm::where namespace, so callers below reach them unqualified.
@@ -499,13 +521,15 @@ export namespace storm::orm::where {
     // so one used to pass this constraint and then hard-error deep inside the variant construction
     // in make_comparison_expr instead of failing cleanly at the call site. A UUID column also
     // rejects any operand that can't become a storm::UUID (#622) — e.g. `uuid_col == 5` used to
-    // silently bind an int against a UUID/TEXT column instead of failing at the constraint.
+    // silently bind an int against a UUID/TEXT column instead of failing at the constraint. A
+    // full_unsigned column takes an unsigned integer only (#924, FullUnsignedOperandFor).
     template <std::meta::info MemberInfo, typename V>
     concept ComparableOperand =
             storm::meta::SingleColumnMember<MemberInfo> && utilities::BindableType<std::decay_t<V>> &&
             !utilities::is_optional_v<std::decay_t<V>> &&
             (!ColumnIsUuid<MemberInfo> || std::is_same_v<std::decay_t<V>, utilities::UUID> ||
-             std::is_constructible_v<utilities::UUID, V>);
+             std::is_constructible_v<utilities::UUID, V>) &&
+            FullUnsignedOperandFor<MemberInfo, V>;
     // Narrows ComparableOperand: storm::UUID is equality/IN only, no ordering (#609/#407). A
     // UUID-typed COLUMN rejects every operand, even one ComparableOperand accepts (#622): before
     // this, a string-spelled `.between("a", "b")` against a UUID column silently worked as a
@@ -552,9 +576,7 @@ export namespace storm::orm::where {
         template <typename... Values>
             requires InStorableTarget<MemberInfo> && (InOperandFor<MemberInfo, Values> && ...)
         auto in(Values&&... values) const {
-            return where::make_in_expr<InTargetType<MemberInfo>>(
-                    collated_name_, owner_sv, std::forward<Values>(values)...
-            );
+            return where::make_member_in_expr<MemberInfo>(collated_name_, owner_sv, std::forward<Values>(values)...);
         }
 
         // Comparison/pattern operators, gated on ComparableOperand (ordering ops and between()
@@ -577,7 +599,7 @@ export namespace storm::orm::where {
         [[nodiscard]] auto startswith(std::string_view text) const -> Expr requires TextColumn<MemberInfo> { return where::make_literal_like_expr(collated_name_, text, LiteralMatch::StartsWith, owner_sv); }
         [[nodiscard]] auto endswith(std::string_view text)   const -> Expr requires TextColumn<MemberInfo> { return where::make_literal_like_expr(collated_name_, text, LiteralMatch::EndsWith, owner_sv); }
         [[nodiscard]] auto contains(std::string_view text)   const -> Expr requires TextColumn<MemberInfo> { return where::make_literal_like_expr(collated_name_, text, LiteralMatch::Contains, owner_sv); }
-        template <typename V> auto between(V&& min_val, V&& max_val) const -> Expr requires OrderableOperand<MemberInfo, V> { return where::make_between_expr(collated_name_, std::forward<V>(min_val), std::forward<V>(max_val), owner_sv); }
+        template <typename V> auto between(V&& min_val, V&& max_val) const -> Expr requires OrderableOperand<MemberInfo, V> { return where::make_between_expr<MemberInfo>(collated_name_, std::forward<V>(min_val), std::forward<V>(max_val), owner_sv); }
         // clang-format on
 
       private:
@@ -589,9 +611,7 @@ export namespace storm::orm::where {
         }
 
         template <typename V> auto make_comparison(CompOp op, V&& value) const -> Expr {
-            return where::make_comparison_expr<ComparisonColumnType<MemberInfo>>(
-                    collated_name_, op, std::forward<V>(value), owner_sv
-            );
+            return where::make_comparison_expr<MemberInfo>(collated_name_, op, std::forward<V>(value), owner_sv);
         }
     };
 
@@ -634,7 +654,7 @@ export namespace storm::orm::where {
             requires storm::meta::SingleColumnMember<MemberInfo> && InStorableTarget<MemberInfo> &&
                      (InOperandFor<MemberInfo, Values> && ...)
         auto in(Values&&... values) const {
-            return where::make_in_expr<InTargetType<MemberInfo>>(
+            return where::make_member_in_expr<MemberInfo>(
                     std::string(field_name_sv), owner_sv, std::forward<Values>(values)...
             );
         }
@@ -673,7 +693,7 @@ export namespace storm::orm::where {
         auto between(V&& min_val, V&& max_val) const -> Expr
             requires OrderableOperand<MemberInfo, V>
         {
-            return where::make_between_expr(
+            return where::make_between_expr<MemberInfo>(
                     std::string(field_name_sv), std::forward<V>(min_val), std::forward<V>(max_val), owner_sv
             );
         }
@@ -681,7 +701,7 @@ export namespace storm::orm::where {
       private:
         // Helper: create comparison expression, converting enum values to int
         template <typename V> auto make_comp(CompOp op, V&& value) const -> Expr {
-            return where::make_comparison_expr<ComparisonColumnType<MemberInfo>>(
+            return where::make_comparison_expr<MemberInfo>(
                     std::string(field_name_sv), op, std::forward<V>(value), owner_sv
             );
         }

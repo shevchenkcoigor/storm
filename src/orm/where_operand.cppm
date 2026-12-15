@@ -69,6 +69,29 @@ export namespace storm::orm::where {
         }
     }
 
+    // A storm::full_unsigned column (#436) stores zero-padded 20-digit TEXT (SQLite) /
+    // NUMERIC(20,0) (PG), so a WHERE/HAVING operand against it must bind that same text (#924):
+    // folded to int64_t like any other uint64 operand, it compared INTEGER 5 with
+    // '00000000000000000005' on SQLite (no match; range operators compared the wrong text) and
+    // wrapped every value above INT64_MAX negative on both backends. The annotation, not the
+    // type, decides — a signed_storage member is std::uint64_t too.
+    template <std::meta::info MemberInfo>
+    concept FullUnsignedColumn = storm::meta::has_full_unsigned_attr(MemberInfo);
+
+    // The operands such a column accepts: an unsigned integer, which converts to the stored
+    // std::uint64_t losslessly. A signed operand is rejected rather than converted — a negative
+    // value would wrap to a huge one — as are bool and the character types (is_integer_source_v
+    // has neither, except plain char, whose signedness is per platform), floating and text.
+    template <typename V>
+    concept FullUnsignedOperand =
+            utilities::is_integer_source_v<std::remove_cvref_t<V>> && std::is_unsigned_v<std::remove_cvref_t<V>> &&
+            !std::same_as<std::remove_cvref_t<V>, char>;
+
+    // An operand is acceptable for MemberInfo's column as far as full_unsigned is concerned:
+    // any operand for an ordinary column, an unsigned integer for a full_unsigned one.
+    template <std::meta::info MemberInfo, typename V>
+    concept FullUnsignedOperandFor = !FullUnsignedColumn<MemberInfo> || FullUnsignedOperand<V>;
+
     // Operand type for in() (#610): a plain member's declared type with std::optional unwrapped
     // (#625), or — for a single-column FK member — the FK TARGET's primary-key type (FieldType
     // is the RELATED MODEL struct, which normalize_operand can never bind). Reimplements find_fk_primary_key's lookup
@@ -118,11 +141,13 @@ export namespace storm::orm::where {
     // non-null pointer TRUE. Text and bind count stay internally consistent, so nothing
     // downstream can catch it — the query just selects a row set nobody wrote. Require a bool
     // operand to be spelled bool. Narrowing conversions between NUMERIC types stay allowed,
-    // matching make_in_expr's documented truncate-on-overflow tradeoff (#610).
+    // matching make_in_expr's documented truncate-on-overflow tradeoff (#610) — except on a
+    // full_unsigned column, which takes an unsigned integer only (#924).
     template <std::meta::info MemberInfo, typename V>
     concept InOperandFor =
             std::constructible_from<InTargetType<MemberInfo>, V> &&
-            (!std::same_as<InTargetType<MemberInfo>, bool> || std::same_as<std::remove_cvref_t<V>, bool>);
+            (!std::same_as<InTargetType<MemberInfo>, bool> || std::same_as<std::remove_cvref_t<V>, bool>) &&
+            FullUnsignedOperandFor<MemberInfo, V>;
 
     // The column's own type for comparison purposes (#622): a plain member's declared type, or —
     // for a single-column FK member — the FK TARGET's primary-key type, reusing in_target_pk_info
@@ -152,5 +177,18 @@ export namespace storm::orm::where {
     concept ColumnIsUuid = std::is_same_v<
             utilities::optional_inner_type_t<std::remove_cvref_t<ComparisonColumnType<MemberInfo>>>,
             utilities::UUID>;
+
+    // The value a WHERE/HAVING comparison against MemberInfo's column stores and binds: the
+    // stored text for a full_unsigned column (#924), otherwise normalize_column_operand against
+    // the column's own (FK-target-aware) type (#622).
+    template <std::meta::info MemberInfo, typename V>
+        requires utilities::BindableType<std::decay_t<V>>
+    [[nodiscard]] auto normalize_member_operand(V&& value) {
+        if constexpr (FullUnsignedColumn<MemberInfo>) {
+            return utilities::full_unsigned_text(static_cast<std::uint64_t>(value));
+        } else {
+            return normalize_column_operand<ComparisonColumnType<MemberInfo>>(std::forward<V>(value));
+        }
+    }
 
 } // namespace storm::orm::where

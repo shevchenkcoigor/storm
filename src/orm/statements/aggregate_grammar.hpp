@@ -42,6 +42,23 @@ export namespace storm::orm::statements {
     concept AllNumericAggregateable =
             (NumericAggregateable<std::remove_cvref_t<typename[:std::meta::type_of(FieldInfos):]>> && ...);
 
+    // The SUM targets: AllNumericAggregateable, minus storm::full_unsigned fields. SUM returns
+    // int64_t (#420), and a full_unsigned column exists to hold values above INT64_MAX — one such
+    // value already overflows it, and both backends then returned INT64_MAX with no error. A
+    // signed_storage member has the same std::uint64_t type but keeps SUM: its values are
+    // bounded by INT64_MAX by contract. AVG/MIN/MAX return std::optional<double> and stay on
+    // AllNumericAggregateable.
+    template <std::meta::info... FieldInfos>
+    concept AllSummable =
+            AllNumericAggregateable<FieldInfos...> && (!storm::meta::has_full_unsigned_attr(FieldInfos) && ...);
+
+    // Selector-level gate of the two sum() overloads in aggregate.cppm (AggregateStatement's
+    // chained sum and GroupByBuilder::sum): every selector valid, then AllSummable over the
+    // members they name. select.cppm's SumSelectors (Query/QuerySet::sum) is an alias of it.
+    template <auto... S>
+    concept SummableSelectors =
+            (storm::meta::ValidSelector<S> && ...) && AllSummable<storm::meta::selector_info<S>()...>;
+
     // A COUNT(DISTINCT) or COUNT(field) target must name exactly ONE column (#570, #611);
     // bare COUNT(*) is unaffected — it names no column. Gate is storm::meta::SingleColumnSelector
     // (fields.cppm, #613) — see its definition for the SQLite-vs-PostgreSQL rationale.

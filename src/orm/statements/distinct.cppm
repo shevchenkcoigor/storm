@@ -327,12 +327,13 @@ export namespace storm::orm::statements {
             while ((rc = stmt->step_raw()) == Statement::ROW_AVAILABLE) {
                 if constexpr (NumFields == 1) {
                     using FieldType = std::tuple_element_t<0, FieldTypesTuple>;
-                    results.insert(ColumnExtractor::template extract_column_value<FieldType>(stmt, 0));
+                    results.insert(extract_member_value<member_infos_[0], FieldType>(stmt, 0));
                 } else {
                     [&]<std::size_t... Is>(std::index_sequence<Is...>) {
                         results.insert(
                                 std::make_tuple(
-                                        ColumnExtractor::template extract_column_value<
+                                        extract_member_value<
+                                                member_infos_[Is],
                                                 std::tuple_element_t<Is, FieldTypesTuple>>(stmt, Is)...
                                 )
                         );

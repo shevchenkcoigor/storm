@@ -44,6 +44,10 @@ export namespace storm::orm::statements {
     concept NumericAggregateSelectors =
             (storm::meta::ValidSelector<S> && ...) && AllNumericAggregateable<storm::meta::selector_info<S>()...>;
 
+    // The sum() gate: the aggregate module's SummableSelectors (no full_unsigned target, #1009).
+    template <auto... S>
+    concept SumSelectors = SummableSelectors<S...>;
+
     // Statement class for ORM select operations
     template <typename T, storm::db::DatabaseConnection ConnType>
     class BasicSelectStatement : private BaseStatement<T> {
