@@ -1,4 +1,7 @@
 module;
+#ifdef STORM_CLANG_TIDY
+#include <meta> // clang-tidy segfaults on a TU without a textual <meta> (#756); the real build never defines this
+#endif
 
 // Column value extraction (#434): the storage-class predicates and extract_* helpers that
 // turn a result-row column into a typed C++ value. Split out of BaseStatement — this logic
