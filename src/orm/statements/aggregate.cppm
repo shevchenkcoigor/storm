@@ -108,14 +108,12 @@ export namespace storm::orm::statements {
 
         // Chaining methods (only for non-GROUP BY queries building aggregates).
         // sum/avg/min/max share one body — chain_op<Type>() — differing only by
-        // AggregateType; the numeric methods gate their target fields through
-        // AllNumericAggregateable. count() accepts any field TYPE (COUNT is
+        // AggregateType; avg/min/max gate their target fields through
+        // AllNumericAggregateable, sum through SummableSelectors (AllSummable over the
+        // selected members). count() accepts any field TYPE (COUNT is
         // type-agnostic) but still requires a single-column selector (#570, #611).
         template <auto... S>
-            requires(
-                    (storm::meta::ValidSelector<S> && ...) &&
-                    AllNumericAggregateable<storm::meta::selector_info<S>()...>
-            )
+            requires SummableSelectors<S...>
         [[nodiscard]] auto sum() {
             return chain_op<AggregateType::SUM, storm::meta::selector_info<S>()...>();
         }
@@ -291,7 +289,9 @@ export namespace storm::orm::statements {
                 Statement* stmt, std::index_sequence<GIs...> /*unused*/, std::index_sequence<AIs...> /*unused*/
         ) -> GroupedTuple {
             return GroupedTuple{
-                    ColumnExtractor::template extract_column_value<typename GroupFieldType<GIs>::type>(stmt, GIs)...,
+                    extract_member_value<GroupFieldType<GIs>::field_info, typename GroupFieldType<GIs>::type>(
+                            stmt, GIs
+                    )...,
                     ColumnExtractor::template extract_column_value<
                             OpResult<std::tuple_element_t<AIs, std::tuple<Ops...>>>>(stmt, NumGroupFields + AIs)...
             };
@@ -576,7 +576,8 @@ export namespace storm::orm::statements {
         // count/count_distinct accept any field TYPE (COUNT is type-agnostic), but both
         // still require a SINGLE-COLUMN selector (#570, #611) — an FK to a composite-PK
         // target has no correct COUNT(field)/COUNT(DISTINCT field) form.
-        // sum/avg/min/max gate their target fields through AllNumericAggregateable.
+        // avg/min/max gate their target fields through AllNumericAggregateable, sum through
+        // SummableSelectors (AllSummable over the selected members).
         // All delegate to grouped_op<Type>(), which appends one AggregateOp.
         template <auto... S>
             requires((storm::meta::ValidSelector<S> && ...) && (storm::meta::SingleColumnSelector<S> && ...))
@@ -591,10 +592,7 @@ export namespace storm::orm::statements {
         }
 
         template <auto... S>
-            requires(
-                    (storm::meta::ValidSelector<S> && ...) &&
-                    AllNumericAggregateable<storm::meta::selector_info<S>()...>
-            )
+            requires SummableSelectors<S...>
         [[nodiscard]] auto sum() {
             return grouped_op<AggregateType::SUM, storm::meta::selector_info<S>()...>();
         }

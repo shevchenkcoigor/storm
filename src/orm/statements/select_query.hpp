@@ -119,7 +119,7 @@ struct Query : QueryBase {
     }
 
     template <auto... S>
-        requires NumericAggregateSelectors<S...>
+        requires SumSelectors<S...>
     [[nodiscard]] auto sum() const {
         return aggregate<AggregateType::SUM, storm::meta::selector_info<S>()...>();
     }

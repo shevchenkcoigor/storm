@@ -1,4 +1,7 @@
 module;
+#ifdef STORM_CLANG_TIDY
+#include <meta> // clang-tidy segfaults on a TU without a textual <meta> (#756); the real build never defines this
+#endif
 
 // Column value extraction (#434): the storage-class predicates and extract_* helpers that
 // turn a result-row column into a typed C++ value. Split out of BaseStatement — this logic
@@ -11,6 +14,7 @@ export module storm_orm_statements_extract;
 import std;
 import storm_std_meta;
 
+import storm_orm_field_attr; // has_full_unsigned_attr — extract_member_value (#1009)
 import storm_orm_utilities;
 
 export namespace storm::orm::statements {
@@ -241,18 +245,42 @@ export namespace storm::orm::statements {
         return value;
     }
 
-    // Extract a full_unsigned column (#436) into obj.[:Member:]: parse the decimal text
-    // (SQLite zero-padded TEXT or PG NUMERIC) back to uint64; nullopt on a NULL optional.
-    // Free function template (Member NTTP) so it stays off BaseStatement's method count
-    // (cpp:S1448) and keeps extract_column_fast's nesting under the limit (cpp:S134).
+    // Read a full_unsigned column (#436): parse the decimal text (SQLite zero-padded TEXT or
+    // PG NUMERIC) back to uint64; nullopt on a NULL optional. FieldType is std::uint64_t or
+    // std::optional<std::uint64_t>.
+    template <typename FieldType, typename Statement>
+    [[nodiscard]] __attribute__((always_inline)) auto extract_full_unsigned_value(Statement* stmt, int col_idx) noexcept
+            -> FieldType {
+        if constexpr (utilities::is_optional_v<FieldType>) {
+            return stmt->is_null(col_idx)
+                           ? FieldType(std::nullopt)
+                           : FieldType(parse_full_unsigned(ColumnExtractor::read_text_view(stmt, col_idx)));
+        } else {
+            return parse_full_unsigned(ColumnExtractor::read_text_view(stmt, col_idx));
+        }
+    }
+
+    // Extract a full_unsigned column (#436) into obj.[:Member:]. Free function template
+    // (Member NTTP) so it stays off BaseStatement's method count (cpp:S1448) and keeps
+    // extract_column_fast's nesting under the limit (cpp:S134).
     template <std::meta::info Member, typename FieldType, typename Obj, typename Statement>
     __attribute__((always_inline)) void extract_full_unsigned_into(Statement* stmt, Obj& obj, int col_idx) noexcept {
-        if constexpr (utilities::is_optional_v<FieldType>) {
-            obj.[:Member:] = stmt->is_null(col_idx)
-                                     ? std::optional<std::uint64_t>(std::nullopt)
-                                     : parse_full_unsigned(ColumnExtractor::read_text_view(stmt, col_idx));
+        obj.[:Member:] = extract_full_unsigned_value<FieldType>(stmt, col_idx);
+    }
+
+    // Read the column of model member `Member` as FieldType — the member-aware form of
+    // ColumnExtractor::extract_column_value, for paths that read a column by member rather
+    // than by whole row (values(), distinct(), group_by() keys). The type alone cannot tell a
+    // full_unsigned member (zero-padded TEXT / NUMERIC) from a signed_storage one: both are
+    // std::uint64_t, so only the annotation picks the reader. Reading a full_unsigned column
+    // through the int64 path returned INT64_MAX for every value above it (#1009).
+    template <std::meta::info Member, typename FieldType, typename Statement>
+    [[nodiscard]] __attribute__((always_inline)) auto extract_member_value(Statement* stmt, int col_idx) noexcept
+            -> FieldType {
+        if constexpr (storm::meta::has_full_unsigned_attr(Member)) {
+            return extract_full_unsigned_value<FieldType>(stmt, col_idx);
         } else {
-            obj.[:Member:] = parse_full_unsigned(ColumnExtractor::read_text_view(stmt, col_idx));
+            return ColumnExtractor::template extract_column_value<FieldType>(stmt, col_idx);
         }
     }
 } // namespace storm::orm::statements

@@ -69,6 +69,17 @@ still read back correctly, but no longer match `==`/`IN`. Repair each affected c
 > correctly**, and external readers see the true unsigned value. It pays a string
 > bind/extract on every access, so reach for it only when you actually need values
 > above `INT64_MAX`. Pinned by `Uint64FullUnsignedTest` in the same file.
+> `values()`, `distinct()` and `group_by()` keys read the stored value too (#1009 —
+> they used to return `INT64_MAX` for every value above it). A `where()`/`having()`
+> filter binds the same zero-padded text and takes an **unsigned** operand only
+> (`fields::Account.full_range > 5U`; `> 5` is a compile error) — see
+> [WHERE_CLAUSES.md](../features/WHERE_CLAUSES.md) (#924). Both pinned by
+> `tests/query/test_full_unsigned_read_filter.cpp`. Aggregates are numbers the
+> database computes: `MIN`/`MAX`/`AVG` return `std::optional<double>` (inexact above
+> 2⁵³). **`sum<>()` on a `full_unsigned` field is a compile-time error** (`AllSummable`):
+> `SUM` returns `int64_t`, and a single stored value above `INT64_MAX` already overflows
+> it — both backends returned `INT64_MAX` with no error. A `signed_storage` field keeps
+> `sum<>()`, because its values are bounded by `INT64_MAX`.
 >
 > Signed 64-bit types (`int64_t` / `long` / `long long`) and all smaller integer
 > types are unaffected — no annotation needed.
@@ -986,7 +997,8 @@ has a PK" check for that path.
 `storm::orm::statements::NumericAggregateable<T>` is the compile-time gate on the target field(s)
 of `sum()` / `avg()` / `min()` / `max()` — true for an arithmetic, non-`bool` type, unwrapping one
 level of `std::optional` (a nullable numeric column, e.g. `std::optional<int>`, is a legitimate
-aggregate target; SQL simply skips NULLs):
+aggregate target; SQL simply skips NULLs). `sum()` is gated by the stricter `AllSummable`, which
+also rejects a `storm::full_unsigned` field (see below):
 
 ```cpp
 template <typename T>
@@ -1000,8 +1012,10 @@ concept NumericAggregateable = is_numeric_aggregateable_v<T>;
 
 `AllNumericAggregateable<FieldInfos...>` folds this over the whole field pack (multi-field
 aggregates sum/min/max several columns, e.g. `SUM(a + b)`) and is the `requires`-clause on
-`QuerySet::sum/avg/min/max`. A string/BLOB/enum/UUID/temporal/`bool` field is a **compile error**
-at the aggregate call site, not a silent coercion. `count()` / `count_distinct()` are unconstrained
+`QuerySet::avg/min/max`. `sum` is gated by `AllSummable`, which adds one rule: no
+`storm::full_unsigned` field (#1009 — its values do not fit `SUM`'s `int64_t` result).
+A string/BLOB/enum/UUID/temporal/`bool` field is a **compile error** at the aggregate call
+site, not a silent coercion. `count()` / `count_distinct()` are unconstrained
 — `COUNT` is type-agnostic and accepts any column.
 
 ## Primary Key Type Validation (`PrimaryKeyType`) (#505)

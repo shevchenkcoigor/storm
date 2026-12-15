@@ -96,6 +96,15 @@ export namespace storm::orm::utilities {
         return out;
     }
 
+    // The stored form of a storm::full_unsigned value (#436): 20 digits, zero-padded, so every
+    // value has the same width and lexicographic order == numeric order (SQLite TEXT); PG
+    // NUMERIC(20,0) parses the same string. The one spelling shared by the INSERT/SET bind
+    // (BaseStatement) and the WHERE/HAVING operand (#924), which must agree byte for byte.
+    inline auto full_unsigned_text(std::uint64_t value) -> std::string {
+        constexpr std::size_t FULL_UNSIGNED_DIGITS = 20; // "0".."18446744073709551615"
+        return zero_padded(value, FULL_UNSIGNED_DIGITS);
+    }
+
     namespace chrono_conv {
 
         inline auto parse_int(std::string_view sv) -> int {

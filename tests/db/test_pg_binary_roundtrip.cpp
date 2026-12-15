@@ -330,23 +330,15 @@ namespace {
 
         // full_unsigned is the load-bearing exclusion: it shares std::uint64_t with
         // signed_storage, so only the annotation keeps this off the binary path.
-        // That verdict is pinned by the static_assert in test_pg_binary_models.h;
-        // asserted here only as "the query runs and yields a row".
-        //
-        // Its VALUE is deliberately not asserted. Projecting a full_unsigned column
-        // is broken independently of #600 and has been since the annotation landed:
-        // ProjectionStatement::execute_query_loop calls extract_column_value<T>
-        // directly, so it never reaches parse_full_unsigned (which lives only in
-        // BaseStatement::extract_column_fast). The NUMERIC(20,0) text is handed to
-        // strtoll, which saturates — UINT64_MAX comes back as INT64_MAX. A whole-row
-        // select() of the same column is correct (see the round-trip above), which is
-        // what makes this a projection-path defect and not a #600 regression. Reported
-        // for a follow-up issue rather than fixed here: the same hole affects SQLite,
-        // where the column is zero-padded TEXT, so the fix needs its own cross-backend
-        // tests.
+        // That verdict is pinned by the static_assert in test_pg_binary_models.h.
+        // The projected VALUE is the stored one: the projection path reads the column
+        // through extract_member_value, which picks parse_full_unsigned by annotation
+        // (#1009 — it used to go through extract_column_value<uint64_t>, and
+        // UINT64_MAX came back as INT64_MAX).
         auto huge = qs.values<fields::BinUnsafeRow.huge>().execute();
         ASSERT_TRUE(huge.has_value()) << huge.error().message();
         ASSERT_EQ(huge->size(), 1U);
+        EXPECT_EQ(*huge->begin(), std::numeric_limits<std::uint64_t>::max());
 
         auto uids = qs.values<fields::BinUnsafeRow.uid>().execute();
         ASSERT_TRUE(uids.has_value()) << uids.error().message();
@@ -364,14 +356,14 @@ namespace {
         EXPECT_EQ(std::chrono::floor<std::chrono::seconds>(*stamps->begin()), seed.when);
 
         // A mixed projection: one unsafe column disqualifies the whole statement,
-        // so the SAFE column beside it must come back over the text path too.
-        // (std::get<1> — the full_unsigned half — is not asserted, for the
-        // projection-path reason documented above.)
+        // so the SAFE column beside it must come back over the text path too, and
+        // the full_unsigned half keeps its stored value (#1009).
         auto mixed = qs.values<fields::BinUnsafeRow.id, fields::BinUnsafeRow.huge>().execute();
         ASSERT_TRUE(mixed.has_value()) << mixed.error().message();
         ASSERT_EQ(mixed->size(), 1U);
         EXPECT_EQ(std::get<0>(*mixed->begin()), *ids->begin())
                 << "the safe column keeps its value when an unsafe one forces the text path";
+        EXPECT_EQ(std::get<1>(*mixed->begin()), std::numeric_limits<std::uint64_t>::max());
     }
 
     // Set operations over an unsafe model must take the text path and still
