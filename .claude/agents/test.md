@@ -22,12 +22,12 @@ You will execute and analyze tests for the Storm ORM project, which uses cutting
 
 ### Full Test Suite
 ```bash
-# Fast path: run the gtest binary directly (~33s). ctest re-launches the
-# whole storm_tests binary per individual test case (gtest_discover_tests
-# PRE_TEST), which measured ~260s (7.8x slower) — see
-# docs/internals/testing/TESTING.md#local-test-suite-speed. Use `ctest --preset
-# ninja-debug` instead only when you need its -R/-N filtering/listing (that preset
-# pins the Linux socket, so on macOS stay with the direct binary).
+# One process runs everything; `ctest` runs the same binary as STORM_TEST_SHARDS
+# (default 8) parallel gtest shards (#994) and is the faster of the two — see
+# docs/internals/testing/TESTING.md#local-test-suite-speed. ctest has no
+# per-test entries any more: select tests with --gtest_filter, not `ctest -R`
+# (configure with -DSTORM_TEST_SHARDS=0 to get them back). The ninja-debug
+# preset pins the Linux socket, so on macOS stay with the direct binary.
 # The socket below is Linux's; macOS (Homebrew PostgreSQL) uses host=/tmp.
 STORM_PG_CONNSTR="host=/var/run/postgresql dbname=storm_db user=storm_db" \
     ./build/debug/tests/storm_tests
@@ -67,7 +67,8 @@ ctest --preset ninja-msan-sqlite
 ```
 
 > **Note**: ASAN, TSAN, and MSAN are mutually exclusive — separate builds required.
-> Serial execution (`jobs: 1`) is used for readable sanitizer output (~35s per run).
+> Sanitizer presets run the 8 gtest shards in parallel (`jobs: 8`, #994); each shard's
+> output is a separate CTest log, so sanitizer reports stay attributable to one shard.
 
 | Preset | Binary dir | Sanitizers |
 |--------|-----------|------------|

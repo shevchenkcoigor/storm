@@ -187,7 +187,7 @@
         "outputOnFailure": true
       },
       "execution": {
-        "jobs": 1
+        "jobs": 8
       },
       "environment": {
         "STORM_PG_CONNSTR": "host=/var/run/postgresql dbname=storm_db user=storm_db",
@@ -209,7 +209,7 @@
         "outputOnFailure": true
       },
       "execution": {
-        "jobs": 1
+        "jobs": 8
       },
       "environment": {
         "STORM_PG_CONNSTR": "host=/var/run/postgresql dbname=storm_db user=storm_db",
@@ -230,7 +230,7 @@
         "outputOnFailure": true
       },
       "execution": {
-        "jobs": 1
+        "jobs": 8
       },
       "environment": {
         "STORM_PG_CONNSTR": "host=/var/run/postgresql dbname=storm_db user=storm_db",

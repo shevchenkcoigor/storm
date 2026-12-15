@@ -75,7 +75,7 @@ so that every UB violation prints a full stack trace and aborts immediately.
 - Races on `thread_local` storage
 
 Particularly relevant for Storm's `thread_local` connection pattern.
-The test preset uses `jobs: 1` (serial execution) for clean, non-interleaved output.
+The test preset uses `jobs: 8`: one process per `storm_tests` shard (#994), like every other preset.
 
 ### MSAN — MemorySanitizer
 
@@ -102,7 +102,7 @@ Each sanitizer preset uses its own binary directory to avoid cache conflicts:
 ## Important Notes
 
 - **No coverage**: Sanitizer presets do not enable `ENABLE_COVERAGE`. Coverage and sanitizers conflict — use `ninja-debug` for coverage.
-- **Serial tests**: Sanitizer test presets run with `jobs: 1` for readable output. Expect ~35 seconds per full run.
+- **Sharded tests (#994)**: CTest runs `storm_tests` as `STORM_TEST_SHARDS` (8) GoogleTest shards, not one process per test case, and the sanitizer test presets run the shards in parallel (`jobs: 8`). Process-per-case isolation was kept for no sanitizer: a shard still runs every test case and its threads under the sanitizer, so nothing goes unchecked; what is lost is attribution — a LeakSanitizer report at exit names the shard, not the test case (rerun that shard with `--gtest_filter` to narrow it). `-DSTORM_TEST_SHARDS=0` restores one CTest test per case. The CI ASAN/TSAN legs were the slowest (test step 757-1103 s and 422-694 s over five runs, 2026-12-14/15), so they gain the most (CI gets this from `ctest -j 8` in `ci.yml`; CI does not use the presets); the sharded time there is not yet measured.
 - **Stack traces**: All presets add `-fno-omit-frame-pointer` for accurate stack traces in sanitizer reports.
 - **False positives**: TSAN may produce false positives if SQLite or libpq were not compiled with TSAN. If you see races only in third-party code, suppress them with a TSAN suppression file.
 

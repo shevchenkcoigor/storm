@@ -15,7 +15,7 @@ What is asserted, per configure site:
 And for the warm path: an already-configured tree never runs a configure.
 
 Strategy: run the REAL commit.sh (a bash script, executed through its own shebang - bash 3.2
-on macOS) in a throwaway git repo, with `cmake`, `ninja` and `pg_isready` stubbed on PATH, so
+on macOS) in a throwaway git repo, with `cmake`, `ninja`, `ctest` and `pg_isready` stubbed on PATH, so
 no compiler is needed. The stub `cmake --preset P` fails with a recognizable CMake error when
 P is listed in FAIL_PRESETS, and otherwise writes the files a real configure leaves behind.
 The stub `cmake --build` behaves like ninja on an unconfigured tree. Logs go to a
@@ -109,6 +109,15 @@ sys.exit(0)
 
 PG_ISREADY_STUB = "#!/bin/sh\nexit 0\n"
 
+# commit.sh runs the tests through `ctest --test-dir build/debug` (storm_tests shards, #994). The stub
+# records the call and fails unless the build before it left the storm_tests binary behind, so a
+# commit.sh that stopped building before testing cannot pass.
+CTEST_STUB = (
+    '#!/bin/sh\necho "ctest $*" >> "$STUB_CALLS"\n'
+    '[ -x build/debug/tests/storm_tests ] || { echo "stub ctest: storm_tests not built" >&2; exit 1; }\n'
+    "exit 0\n"
+)
+
 
 BASE_ENVIRONMENT = testing.environment_without_git_hook_variables(also_drop=("STORM_PRE_COMMIT_HOOK",))
 
@@ -129,7 +138,7 @@ class SelfHealConfigureTest(unittest.TestCase):
     def write_stubs(self):
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
-        for name, text in (("cmake", CMAKE_STUB), ("ninja", NINJA_STUB), ("pg_isready", PG_ISREADY_STUB)):
+        for name, text in (("cmake", CMAKE_STUB), ("ninja", NINJA_STUB), ("pg_isready", PG_ISREADY_STUB), ("ctest", CTEST_STUB)):
             path = self.bin / name
             path.write_text(text)
             path.chmod(0o755)
@@ -231,6 +240,8 @@ class SelfHealConfigureTest(unittest.TestCase):
         (self.repo / "build" / "debug" / "build.ninja").touch()
         self.stage("src/a.cpp")
         _, output = self.run_commit("ninja-debug ninja-release")
+        self.assertTrue(any(c.startswith("ctest --test-dir build/debug") for c in self.calls()),
+                        "the test step never ran ctest on build/debug")
         configures = [call for call in self.calls() if call.startswith("cmake --preset")]
         self.assertEqual(configures, [], "a configured tree ran a configure")
         self.assertFalse([call for call in self.calls() if "coverage" in call],
