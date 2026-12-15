@@ -259,12 +259,10 @@ if [[ "$RUN_FORMAT" == true || "$RUN_CMAKE_FORMAT" == true ]]; then
 fi
 
 # --- Step 3: tests ---
-# Run the gtest binary directly instead of `ctest --preset ninja-debug`:
-# ctest registers each of the ~3000 individual gtest cases as its own CTest test
-# (gtest_discover_tests DISCOVERY_MODE PRE_TEST), so it re-launches the whole
-# storm_tests process per test case. Measured 2026-08-27: ~260s via ctest vs
-# ~33s running the binary once (7.8x) — see
-# docs/internals/testing/TESTING.md#local-test-suite-speed. Self-heal first:
+# Run `ctest --test-dir build/debug -j 8` (the STORM_TEST_SHARDS gtest shards of
+# storm_tests, #994 — see docs/internals/testing/TESTING.md#local-test-suite-speed),
+# not `ctest --preset ninja-debug`: the preset pins the Linux PostgreSQL socket,
+# while --test-dir takes the connstr exported below. Self-heal first:
 # configure build/debug if absent, then build the FULL default debug target set
 # so storm_tests exists — otherwise a fresh/stale worktree would be missing it
 # (#489). Both are no-ops on the warm path (config guarded
@@ -296,12 +294,9 @@ if [[ "$RUN_TESTS" == true ]]; then
             echo -e "${RED}  WARN: PostgreSQL unreachable at [$STORM_PG_CONNSTR] — PG tests will SKIP${RESET}"
         fi
 
-        # Run all three regardless of earlier failures (matches ctest's
-        # run-everything-then-report behavior) so a storm_tests failure
-        # doesn't hide an unrelated mock-test failure from this run's log.
-        # Bounded with `timeout`: ctest applied a 1500s default per-test
-        # TIMEOUT, which a bare invocation has no equivalent of — without this
-        # a hung/deadlocked test would hang the pre-commit gate indefinitely.
+        # Bounded with `timeout`: a bare ctest has no overall limit (its default
+        # per-test TIMEOUT is 1500s per shard), so without this a hung/deadlocked
+        # test would hang the pre-commit gate for that long.
         # `timeout` isn't stock on macOS (BSD userland has neither `timeout`
         # nor `gtimeout` — it's only present via `brew install coreutils`),
         # so degrade gracefully to unbounded rather than fail outright.
@@ -322,7 +317,7 @@ if [[ "$RUN_TESTS" == true ]]; then
             return $?
         }
         local overall=0
-        run_with_timeout 900 ./build/debug/tests/storm_tests --gtest_brief=1 || overall=1
+        run_with_timeout 900 ctest --test-dir build/debug -j 8 --output-on-failure --no-tests=error || overall=1
         return $overall
     }
     run_step_live "tests (SQLite + PostgreSQL)" "$LOG_TESTS" build_debug_then_test || true

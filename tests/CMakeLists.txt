@@ -241,18 +241,42 @@ target_include_directories(
           "${CMAKE_CURRENT_SOURCE_DIR}/../src" "${CMAKE_CURRENT_SOURCE_DIR}"
           "${CMAKE_SOURCE_DIR}/benchmarks/dashboard")
 
-# Use gtest_discover_tests instead of gtest_add_tests DISCOVERY_MODE PRE_TEST:
-# defer test listing to ctest time (not build time) so MSAN_OPTIONS from
-# CMakePresets.json applies when the binary runs. Without this, cmake --build
-# runs the binary with no MSAN env → abort.
+# CTest runs storm_tests as STORM_TEST_SHARDS processes, each a GoogleTest shard
+# (GTEST_TOTAL_SHARDS / GTEST_SHARD_INDEX), not one process per test case
+# (#994). A process pays the binary start, a PostgreSQL connection and its
+# schema's tables once; with one process per case that was paid ~4000 times
+# (`ctest -j50`: 463 s vs 38 s for one storm_tests process). Shards share
+# nothing: each process has its own PostgreSQL schema (tests/test_pg_schema.h),
+# so `ctest -j` runs them in parallel. One test case is no longer a CTest test:
+# select it with `storm_tests --gtest_filter=...`, not `ctest -R`.
 #
-# DISCOVERY_TIMEOUT raised from CMake's 5s default: with ~3000 registered
-# TYPED_TESTs, --gtest_list_tests takes low single-digit seconds even under
-# normal load, but on a busy shared/loaded machine that's enough to blow past 5s
-# and fail the whole ctest run with "Process terminated due to timeout" before
-# any test actually runs.
-gtest_discover_tests(${PROJECT_NAME} DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT
-                     120)
+# STORM_TEST_SHARDS=0 restores one CTest test per case (gtest_discover_tests,
+# listing deferred to ctest time so MSAN_OPTIONS from CMakePresets.json applies;
+# DISCOVERY_TIMEOUT raised from 5 s: listing ~4000 TYPED_TESTs takes seconds on
+# a loaded machine).
+set(STORM_TEST_SHARDS
+    8
+    CACHE STRING
+          "Number of CTest shards of storm_tests; 0 = one CTest test per case")
+if(NOT STORM_TEST_SHARDS MATCHES "^[0-9]+$")
+  message(FATAL_ERROR "STORM_TEST_SHARDS must be a non-negative integer")
+endif()
+if(STORM_TEST_SHARDS GREATER 0)
+  math(EXPR _storm_last_shard "${STORM_TEST_SHARDS} - 1")
+  foreach(_storm_shard RANGE ${_storm_last_shard})
+    add_test(NAME storm_tests_shard_${_storm_shard}
+             COMMAND ${PROJECT_NAME} --gtest_fail_if_no_test_selected)
+    set_tests_properties(
+      storm_tests_shard_${_storm_shard}
+      PROPERTIES
+        ENVIRONMENT
+        "GTEST_TOTAL_SHARDS=${STORM_TEST_SHARDS};GTEST_SHARD_INDEX=${_storm_shard}"
+    )
+  endforeach()
+else()
+  gtest_discover_tests(${PROJECT_NAME} DISCOVERY_MODE PRE_TEST
+                       DISCOVERY_TIMEOUT 120)
+endif()
 
 # Add Clang-specific flags (modules and reflection) to tests (same as Storm
 # library)

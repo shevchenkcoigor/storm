@@ -412,7 +412,14 @@ jobs:
         if: env.RUN_HEAVY != 'false'
         env:
           STORM_PG_CONNSTR: "host=postgres port=5432 dbname=storm_db user=storm_db"
-        run: ctest --test-dir build/${{ matrix.build_dir }} --output-on-failure --no-tests=error
+          # Each CTest test is one storm_tests shard (STORM_TEST_SHARDS, #994): ~500 tests in
+          # one process, so thread_local and static state persists between them. Shuffling
+          # the order inside every shard makes a test that depends on an earlier one fail
+          # here; the seed is printed at the top of the shard's output, so a failure replays with
+          # `GTEST_SHUFFLE=1 GTEST_RANDOM_SEED=<seed> GTEST_TOTAL_SHARDS=8 GTEST_SHARD_INDEX=<n> storm_tests`.
+          GTEST_SHUFFLE: "1"
+        # -j 8: one process per shard. Shards share nothing (one PG schema each).
+        run: ctest --test-dir build/${{ matrix.build_dir }} --output-on-failure --no-tests=error -j 8
 
       - name: Atlas integration test
         if: >-

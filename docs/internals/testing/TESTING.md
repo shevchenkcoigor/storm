@@ -42,8 +42,10 @@ See [benchmarks/README.md](https://github.com/spiritEcosse/storm/blob/develop/be
 STORM_PG_CONNSTR="host=/var/run/postgresql dbname=storm_db user=storm_db" \
     ./build/debug/tests/storm_tests
 
-# Same, via ctest (slower, but gives per-test filtering/listing via -R/-N).
-# The preset pins the Linux socket, so on macOS use the direct-binary command above.
+# Same, via ctest: STORM_TEST_SHARDS (default 8) parallel gtest shards (#994).
+# No per-test CTest entries: filter with --gtest_filter, not `ctest -R`
+# (-DSTORM_TEST_SHARDS=0 restores them). The preset pins the Linux socket, so on
+# macOS use the direct-binary command above.
 ctest --preset ninja-debug
 
 # SQLite only
@@ -73,22 +75,27 @@ Measured 2026-08-27 on the full `storm_tests` binary (2961 tests, SQLite + Postg
 | Approach | Wall time | Notes |
 |---|---:|---|
 | `./build/debug/tests/storm_tests` (direct) | ~33s | gtest's own in-process loop, one process |
-| `ctest --preset ninja-debug` | ~260s (7.8x slower) | `gtest_discover_tests` registers each test case as its own CTest test, so ctest re-launches the whole 129MB binary process per test — that per-process overhead swamps the preset's `jobs: 50` parallelism (and 50 also oversubscribes an 8-core machine) |
+| `ctest --preset ninja-debug` before #994 | ~260s (7.8x slower) | `gtest_discover_tests` registers each test case as its own CTest test, so ctest re-launches the whole 129MB binary process per test — that per-process overhead swamps the preset's `jobs: 50` parallelism (and 50 also oversubscribes an 8-core machine) |
 
-**Takeaway**: for local iteration, run the gtest binary directly. `commit.sh`'s
-test step does this (`storm_tests`, the only test binary since #787). `ctest` is still useful locally for `-R`/`-N`
-filtering/listing. CI also uses `ctest` (via `ctest --test-dir build/<dir>`, with
-its own service-container connstr, not the `ninja-debug` testPreset), where
-per-test pass/fail visibility in the Actions UI matters more than raw wall time.
+**Sharded since #994**: `ctest` now runs `storm_tests` as `STORM_TEST_SHARDS` (default 8) processes, each a
+GoogleTest shard (`GTEST_TOTAL_SHARDS`/`GTEST_SHARD_INDEX`), instead of one process per test case. Each process has
+its own PostgreSQL schema (`test_<pid>`), so shards share nothing. Measured 2026-12-12 on the same tests (4 025,
+local PG 18.6, 8 cores): one process 38.0 s, 4 shards 14.6 s, 8 shards 12.6 s, versus `ctest -j50` 463 s with a
+process per case (4 026 starts). A single test is selected with `--gtest_filter`, not `ctest -R`. CI runs
+`ctest -j 8` with `GTEST_SHUFFLE=1`; the seed is printed at the top of each shard's output. The sanitizer test
+presets use `jobs: 8` too. Per-test DDL is still ~94% of PostgreSQL server time (8 483 `CREATE TABLE`, 2 188
+`DROP SCHEMA`); a prototype that kept tables for the whole process was not adopted: with 8 shards it was within noise
+of plain sharding, and the cheap row reset (`DELETE`) breaks tests that read rows without `ORDER BY`.
 
-**Known divergence**: `ctest`'s per-test-case registration incidentally gave
-each test its own OS process. Running all ~3000 cases in one process locally
-means `thread_local`/static state (the per-process PG schema name in
-`storm::test::detail::current_test_schema`, `QuerySet`'s default-connection
-thread-local) now persists across tests within a run in a way CI's per-process
-model doesn't reproduce. Nothing is currently known to depend on this, but a
-future test that leaks such state could pass locally and fail in CI (or vice
-versa) with no code change between them — worth knowing if that ever happens.
+**Takeaway**: run the suite through `ctest --test-dir build/debug -j 8` (with `STORM_PG_CONNSTR` exported:
+the `ninja-debug` preset pins the Linux socket). `commit.sh`'s test step and CI do this. Run the binary directly
+(one process) only to select tests with `--gtest_filter`.
+
+**Shared process state**: a process runs many tests (~500 per shard, or all of them via the binary), so
+`thread_local`/static state (the per-process PG schema name in `storm::test::detail::current_test_schema`,
+`QuerySet`'s default-connection thread-local) persists across tests, in CI as well. A test that leaks such state
+can fail depending on order; CI shuffles every shard (`GTEST_SHUFFLE=1`, seed printed at the top of the shard
+output) to catch it.
 
 Within that ~33s, PostgreSQL-backed tests are ~80% of the time (~30s) vs
 SQLite's ~12% (~4.6s) despite running slightly fewer tests — PG pays a real
@@ -102,7 +109,7 @@ for the exact config and the durability caveat.
 
 ## PostgreSQL Test Isolation
 
-PG tests use **per-process schema isolation** (`test_<pid>`). Each CTest process gets its own PG schema via `SET search_path`, giving complete isolation with zero lock contention. Fully parallel, no TRUNCATE, no transactions, no deadlocks.
+PG tests use **per-process schema isolation** (`test_<pid>`). Each test process (a CTest shard, #994) gets its own PG schema via `SET search_path`, giving complete isolation with zero lock contention. Fully parallel, no TRUNCATE, no transactions, no deadlocks.
 
 - `ensure_table()` creates the schema on first call per process
 - `rollback_test_txn()` drops the schema in TearDown (`DROP SCHEMA ... CASCADE`)
@@ -662,7 +669,7 @@ dropped the extra entries and the case passed while checking less than it said.
 
 ## Test Maintenance
 
-- Run tests before committing: `./commit.sh` (or `./build/debug/tests/storm_tests` directly — see [Local Test Suite Speed](#local-test-suite-speed))
+- Run tests before committing: `./commit.sh` (or `ctest --test-dir build/debug -j 8` — see [Local Test Suite Speed](#local-test-suite-speed))
 - Update tests when changing APIs
 - Add regression tests for fixed bugs
 - Keep tests fast (use in-memory database)

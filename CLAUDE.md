@@ -125,7 +125,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 ```bash
 # Debug (tests + coverage on by default)
 cmake --preset ninja-debug && cmake --build --preset ninja-debug
-./build/debug/tests/storm_tests   # ~33s. `ctest --preset ninja-debug` also works but is ~7.8x slower (docs/internals/testing/TESTING.md#local-test-suite-speed)
+ctest --test-dir build/debug -j 8   # 8 parallel gtest shards, ~13-22s depending on load; ./build/debug/tests/storm_tests is one process, ~38s, for --gtest_filter (#994; docs/internals/testing/TESTING.md#local-test-suite-speed)
 
 # Release dev (tests + bench on by default)
 cmake --preset ninja-release && cmake --build --preset ninja-release
@@ -233,7 +233,7 @@ git add -A && git commit -m "message"
 # Smart skips: no C++/cmake → skip all; cmake-only → tests+cmake-format; C++ outside src/tests/cmake → skip tests
 # Nothing staged (`--allow-empty`): the git hook skips everything (.githooks/pre-commit sets STORM_PRE_COMMIT_HOOK=1, #706); a manual ./commit.sh keeps the full suite; empty is relative to HEAD, so a reword-only `--amend` skips too
 # Self-heal (#489): commit.sh configures + builds build/debug before running
-#   storm_tests directly (the only test binary since #787, so it is never missing).
+#   storm_tests via ctest (the only test binary since #787, so it is never missing).
 #   build/release is no longer touched (it only served clang-tidy, #910). No-op on
 #   the warm path; covers both the git-hook path and a manual ./commit.sh on a
 #   fresh worktree. Each configure runs INSIDE the step that needs it, so a
@@ -873,15 +873,17 @@ so chaining `order_by`/`offset`/`join` after them is safe. Statements are single
 ## Testing
 
 ```bash
-# SQLite + PostgreSQL — fast path, run the binary directly (~33s vs ~260s via
-# ctest — see docs/internals/testing/TESTING.md#local-test-suite-speed).
+# SQLite + PostgreSQL, one process (~38s; see
+# docs/internals/testing/TESTING.md#local-test-suite-speed).
 # macOS (Homebrew PostgreSQL) listens in /tmp: use host=/tmp instead.
 STORM_PG_CONNSTR="host=/var/run/postgresql dbname=storm_db user=storm_db" \
     ./build/debug/tests/storm_tests
 
-# Same, via ctest (slower; gives per-test filtering/listing via -R/-N). CI also
-# uses ctest, but via `--test-dir` with its own connstr, not this preset. The
-# preset pins the Linux socket, so on macOS use the direct-binary command above.
+# Same, via ctest: STORM_TEST_SHARDS (default 8) parallel gtest shards, ~13-22s
+# (#994). No per-test CTest entries: filter with --gtest_filter, not `ctest -R`
+# (-DSTORM_TEST_SHARDS=0 restores them). CI uses ctest via `--test-dir` with its
+# own connstr and GTEST_SHUFFLE=1. The preset pins the Linux socket; on macOS use
+# `STORM_PG_CONNSTR="host=/tmp ..." ctest --test-dir build/debug -j 8`.
 ctest --preset ninja-debug
 
 # SQLite only
