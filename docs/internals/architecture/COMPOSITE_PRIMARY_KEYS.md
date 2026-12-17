@@ -52,7 +52,7 @@ PG rejects them). No in-tree model used that shape. The PK clause writes parts v
 (`append_column_name`, #422), so an FK part emits `warehouse_id` — a composite key over FKs is the
 canonical association-table case, and naming the bare member would emit a PK over a nonexistent
 column. `calculate_column_defs_size` keeps FK columns on the FK-suffix budget for composite models
-(the regular suffix under-counts and `ConstexprString` truncates silently); `build_sql_impl` gained a
+(the regular suffix under-counts and `ConstexprString` truncated silently then — an overflow is a compile error since #727); `build_sql_impl` gained a
 whole-SQL `std::unreachable()` backstop, since the per-column one can't catch a sizing shortfall. (#682 later deleted both hand-maintained budgets: the CREATE TABLE buffer is now measured by running the writer itself against the counting sink — see [COMPILE_TIME.md](../performance/COMPILE_TIME.md#exact-size-create-table-buffer-682).) Autoincrement on a composite key is **unrepresentable**,
 not just useless — SQLite rejects both spellings at parse time and PG's identity is single-column —
 hence the compile-time rejection. **Scope**: annotation + DDL only; UPDATE/DELETE by composite key
@@ -146,8 +146,9 @@ Without it, a composite key over FKs (the canonical association-table shape) har
 sizer with a message naming neither model nor field. Column names always go through
 `append_column_name` (#422), so an FK part emits `warehouse_id`. Sizing is exact: the junction
 sizer runs the **writer itself** into a counting sink, so the two cannot drift — and note
-`ConstexprString<N>` holds only `N-1` bytes (its `append` stops at `len < N - 1`), so a buffer
-sized to exactly the rendered length silently drops the final character.
+`ConstexprString<N>` holds only `N-1` bytes (the last is the NUL), so a buffer sized to exactly
+the rendered length is one byte short — which silently dropped the final character before #727 and
+is a compile error since.
 
 ### Through-model m2m (#536)
 
@@ -231,7 +232,7 @@ INDEPENDENTLY (owner `id` + related `sticker_id` is a legal shape). The junction
 `<Side>_id` (`append_junction_side_column_name`): those are the junction's columns, and `join.cppm`
 derives them from `table_name_ + "_id"`, never from `pk_name_` — renaming the DDL side alone would
 INTRODUCE the very drift this fixes. No sizing change was needed: #504 replaced the old
-`5×name + 256` heuristic with a budget measured by rendering the emitter into `ClauseSizer`, so it
+`5×name + 256` heuristic with a budget measured by rendering the emitter into `ClauseSizer` (since #727 `utilities::LengthCounter`), so it
 tracks the real identifier automatically. `id`-named models keep byte-identical junction DDL
 (regression-asserted on the whole string).
 

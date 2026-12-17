@@ -15,8 +15,6 @@
 
 export namespace storm::orm::statements {
 
-    using storm::orm::utilities::ConstexprString;
-
     // True for an arithmetic-but-not-bool scalar. SUM/AVG/MIN/MAX always yield a
     // numeric result (int64_t / double / std::optional<double>), so a text, BLOB,
     // enum, or struct target would silently coerce rather than fail. bool is
@@ -126,14 +124,15 @@ export namespace storm::orm::statements {
     // ============================================================================
 
     // LCOV_EXCL_START - compile-time only
+    // Each writer below takes any sink with the ConstexprString append interface, so the
+    // caller sizes its buffer through utilities::write_exact (#727 — the fixed 512/1024-byte
+    // buffers these used cut a wide operand, ops list or GROUP BY list off silently).
+    //
     // Owner (#785): the JOIN form passes the base model, whose operand columns are then
     // written "t1.<col>" (append_owned_column_name); the default void Owner emits the
     // bare non-join spelling, byte-identical to before.
-    template <typename Op, typename Owner = void> consteval auto build_single_op_sql() {
-        constexpr auto agg_name = get_agg_function_name(Op::agg_type);
-
-        ConstexprString<utilities::buffer_size::SQL_SMALL> result;
-        result.append(agg_name);
+    template <typename Op, typename Owner = void, typename Buf> consteval void write_single_op_sql(Buf& result) {
+        result.append(get_agg_function_name(Op::agg_type));
         result.append("(");
 
         // #570: aggregate operands name COLUMNS, so they route through the canonical
@@ -157,26 +156,22 @@ export namespace storm::orm::statements {
         }
 
         result.append(")");
-        return result;
     }
 
-    template <typename Owner, typename... Ops, std::size_t... Is>
-    consteval auto build_owned_ops_list(std::index_sequence<Is...> /*unused*/) {
-        ConstexprString<utilities::buffer_size::SQL_MEDIUM> result;
-        (([&result]() {
-             if constexpr (Is > 0) {
+    template <typename Owner, typename... Ops, typename Buf> consteval void write_ops_list(Buf& result) {
+        bool first = true;
+        (([&result, &first]() {
+             if (!first) {
                  result.append(", ");
              }
-             constexpr auto op_sql = build_single_op_sql<std::tuple_element_t<Is, std::tuple<Ops...>>, Owner>();
-             result.append(op_sql);
+             first = false;
+             write_single_op_sql<Ops, Owner>(result);
          }()),
          ...);
-        return result;
     }
 
-    template <typename GroupFields, typename Owner = void, std::size_t... Is>
-    consteval auto build_group_fields_sql(std::index_sequence<Is...> /*unused*/) {
-        ConstexprString<utilities::buffer_size::SQL_SMALL> result;
+    template <typename GroupFields, typename Owner, std::size_t... Is, typename Buf>
+    consteval void write_group_fields_sql(Buf& result, std::index_sequence<Is...> /*unused*/) {
         (([&result]() {
              if constexpr (Is > 0) {
                  result.append(", ");
@@ -192,7 +187,13 @@ export namespace storm::orm::statements {
              append_owned_column_name<Owner>(result, GroupFields::template at<Is>());
          }()),
          ...);
-        return result;
+    }
+
+    template <typename GroupFields, typename Owner, std::size_t... Is>
+    consteval auto build_group_fields_sql(std::index_sequence<Is...> /*unused*/) {
+        return utilities::write_exact<[](auto& buf) {
+            write_group_fields_sql<GroupFields, Owner>(buf, std::index_sequence<Is...>{});
+        }>();
     }
     // LCOV_EXCL_STOP
 

@@ -63,10 +63,13 @@ export namespace storm::orm::utilities {
     // ============================================================================
 
     namespace buffer_size {
-        constexpr std::size_t SQL_SMALL  = 512;  // Small SQL buffer
-        constexpr std::size_t SQL_MEDIUM = 1024; // Medium SQL buffer (default)
-        constexpr std::size_t SQL_LARGE  = 4096; // Large SQL buffer (for complex queries)
-
+        // No fixed SQL buffer sizes since #727 (SQL_SMALL/MEDIUM/LARGE were deleted). The
+        // preferred way to size a compile-time SQL buffer is write_exact below; an undersized
+        // buffer is a compile error, never truncated SQL. Some older sites are still sized by
+        // hand or with slack: update_grammar.cppm's full UPDATE text, the join.cppm sites
+        // padded with sql_len::SMALL_BUFFER, distinct.cppm and field_names.cppm (+10),
+        // schema.cppm's INDEX_SQL_BUFFER, and the sites that run a LengthCounter by hand and
+        // then declare their own ConstexprString. Use write_exact for a new or touched buffer.
         constexpr std::size_t CACHE_DEFAULT = 8;  // Default SQL cache size
         constexpr std::size_t STMT_CACHE    = 32; // Statement cache reserve size
     } // namespace buffer_size
@@ -123,11 +126,11 @@ export namespace storm::orm::utilities {
     // SQL String Building Utilities
     // ============================================================================
 
-    // Length-counting sink for the .append(const char*) / .append(string_view) subset of
-    // ConstexprString's interface (the ClauseSizer
-    // technique, schema.cppm). Run a writer against it first to learn the exact byte count,
-    // then size a ConstexprString from that — ConstexprString truncates SILENTLY on
-    // overflow, so a hand-picked fixed capacity turns a wide model into broken SQL.
+    // The length-counting sink: it takes the same .append(const char*) / .append(string_view)
+    // / .append_uint calls a SQL writer makes on a ConstexprString and only counts them. Run
+    // a writer against it first to learn the exact byte count, then size the ConstexprString
+    // from that (write_exact below), so a buffer stays in lock-step with the text it holds
+    // instead of a hand-maintained capacity that a wide model outgrows (#682, #726, #727).
     struct LengthCounter {
         std::size_t len = 0;
 
@@ -140,9 +143,28 @@ export namespace storm::orm::utilities {
         consteval void append(std::string_view str) {
             len += str.size();
         }
+        consteval void append_uint(std::uint64_t value) {
+            ++len; // at least one digit
+            while (value > numeric::MAX_SINGLE_DIGIT) {
+                value /= 10;
+                ++len;
+            }
+        }
     };
 
-    // Compile-time string utility for SQL generation and constexpr parsing
+    // LCOV_EXCL_START — reached only by a ConstexprString write that does not fit
+    // Deliberately NOT constexpr (#727): every SQL buffer is filled during constant
+    // evaluation, where calling this is ill-formed, so a write past the capacity fails the
+    // build with a diagnostic naming this function instead of truncating the SQL. The
+    // condition depends on the text, not on a type, so a requires-clause cannot express it.
+    // At run time it stops the program rather than hand back a cut-off string.
+    [[noreturn]] inline void constexpr_string_capacity_exceeded() noexcept {
+        std::abort();
+    }
+    // LCOV_EXCL_STOP
+
+    // Compile-time string utility for SQL generation and constexpr parsing. Holds at most
+    // N - 1 characters plus the terminator; writing more is a compile error (#727).
     template <std::size_t N> struct ConstexprString { // LCOV_EXCL_LINE — compile-time only
         std::array<char, N> data{};
         std::size_t         len = 0;
@@ -151,13 +173,7 @@ export namespace storm::orm::utilities {
         constexpr ConstexprString() = default;
 
         explicit constexpr ConstexprString(const char* str) {
-            std::size_t i = 0;
-            while (str[i] != '\0' && i < N - 1) {
-                data[i] = str[i];
-                ++i;
-            }
-            len       = i;
-            data[len] = '\0';
+            append(str);
         }
 
         // Read access
@@ -179,32 +195,22 @@ export namespace storm::orm::utilities {
         }
 
         constexpr auto append(const char* str) -> void {
-            std::size_t i = 0;
-            while (str[i] != '\0' && len < N - 1) {
-                data[len] = str[i];
-                ++len;
-                ++i;
+            for (std::size_t i = 0; str[i] != '\0'; ++i) {
+                push_back(str[i]);
             }
             data[len] = '\0';
         }
 
         constexpr auto append(const std::string_view& str) -> void {
             for (char c : str) {
-                if (len < N - 1) {
-                    data[len] = c;
-                    ++len;
-                }
+                push_back(c);
             }
             data[len] = '\0';
         }
 
         // Append another ConstexprString
         template <std::size_t M> constexpr auto append(const ConstexprString<M>& other) -> void {
-            for (std::size_t i = 0; i < other.len && len < N - 1; ++i) {
-                data[len] = other.data[i];
-                ++len;
-            }
-            data[len] = '\0';
+            append(other.view());
         }
 
         // Operator+= overloads (for convenient syntax)
@@ -227,11 +233,8 @@ export namespace storm::orm::utilities {
         // compile-time number formatting (handles multi-digit values, e.g. 10).
         constexpr auto append_uint(std::size_t value) -> void {
             if (value <= numeric::MAX_SINGLE_DIGIT) {
-                if (len < N - 1) {
-                    data[len] = '0' + static_cast<char>(value);
-                    ++len;
-                    data[len] = '\0';
-                }
+                push_back(static_cast<char>('0' + value));
+                data[len] = '\0';
                 return;
             }
             // Build digits in reverse, then append in order.
@@ -241,12 +244,23 @@ export namespace storm::orm::utilities {
                 buf[count++] = static_cast<char>('0' + (value % 10));
                 value /= 10;
             }
-            for (std::size_t i = count; i > 0 && len < N - 1; --i) {
-                data[len] = buf[i - 1];
-                ++len;
+            for (std::size_t i = count; i > 0; --i) {
+                push_back(buf[i - 1]);
             }
             data[len] = '\0';
         }
+
+      private:
+        // The one place a character is stored; the one capacity check (#727).
+        constexpr auto push_back(char c) -> void {
+            if (len >= N - 1) {
+                constexpr_string_capacity_exceeded();
+            }
+            data[len] = c;
+            ++len;
+        }
+
+      public:
         // LCOV_EXCL_STOP
 
         // Runtime conversion to std::string. Intentionally IMPLICIT (C.164 reviewed,
@@ -256,6 +270,23 @@ export namespace storm::orm::utilities {
             return std::string(data.data(), len);
         } // NOLINT(google-explicit-constructor)
     };
+
+    // Run `Write` (a captureless callable taking the sink by reference) against a
+    // LengthCounter, then into a ConstexprString of exactly that length (+1: terminator).
+    // The preferred way to give a SQL writer a buffer: no capacity is guessed, and the
+    // counter and the buffer cannot disagree (#727). Not yet the only way; the remaining
+    // hand- or slack-sized sites are listed at buffer_size above. Overflowing any
+    // ConstexprString is a compile error either way.
+    template <auto Write> consteval auto write_exact() {
+        constexpr std::size_t length = [] consteval {
+            LengthCounter counter;
+            Write(counter);
+            return counter.len;
+        }();
+        ConstexprString<length + 1> out;
+        Write(out);
+        return out;
+    }
 
     // Generic thread-local SQL cache template
     template <typename KeyType = std::size_t, std::size_t CACHE_SIZE = buffer_size::CACHE_DEFAULT> struct SQLCache {

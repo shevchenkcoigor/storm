@@ -37,8 +37,7 @@ export namespace storm::orm::statements {
         }
 
         // (col1, col2, ...) — conflict-target column list, FK "_id"-aware (#422).
-        template <std::meta::info... Target> static consteval auto build_conflict_target() {
-            ConstexprString<utilities::buffer_size::SQL_SMALL> result;
+        template <std::meta::info... Target, typename Buf> static consteval void write_conflict_target(Buf& result) {
             result.append("(");
             bool first = true;
             (
@@ -49,7 +48,12 @@ export namespace storm::orm::statements {
                     ...
             );
             result.append(")");
-            return result;
+        }
+
+        // Exactly sized, not a fixed 512 bytes: a UNIQUE index over several long columns
+        // outgrew that buffer and the target was cut off (#727).
+        template <std::meta::info... Target> static consteval auto build_conflict_target() {
+            return utilities::write_exact<[](auto& buf) { write_conflict_target<Target...>(buf); }>();
         }
 
         // Each SET target must be a non-static data member of T, not ANY part of the PK,
@@ -103,18 +107,10 @@ export namespace storm::orm::statements {
             }
         }
 
-        template <std::meta::info... SetCols> static consteval auto excluded_set_clause_size() -> std::size_t {
-            utilities::LengthCounter counter;
-            write_excluded_set_clause<SetCols...>(counter);
-            return counter.len;
-        }
-
-        // Exact capacity (+1 for the terminator), not a fixed 1024: ConstexprString
-        // truncates silently, which cut the DO UPDATE list off on a wide model.
+        // Sized by utilities::write_exact, not a fixed 1024 bytes: that buffer cut the
+        // DO UPDATE list off on a wide model (#727).
         template <std::meta::info... SetCols> static consteval auto build_excluded_set_clause() {
-            ConstexprString<excluded_set_clause_size<SetCols...>() + 1> result;
-            write_excluded_set_clause<SetCols...>(result);
-            return result;
+            return utilities::write_exact<[](auto& buf) { write_excluded_set_clause<SetCols...>(buf); }>();
         }
 
         // Full "INSERT ... ON CONFLICT (...) DO NOTHING [RETURNING <pk>]" statement.
