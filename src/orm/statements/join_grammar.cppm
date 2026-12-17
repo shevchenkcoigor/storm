@@ -18,6 +18,7 @@ import storm_std_meta;
 
 import storm_orm_field_attr;
 import storm_orm_model_concepts;
+import storm_orm_utilities; // LengthCounter — the exact-size counting sink
 
 export namespace storm::orm::statements {
 
@@ -99,10 +100,9 @@ export namespace storm::orm::statements {
     // separately-prefixed columns "<sep_prefix><fk>_<part1>, <sep_prefix><fk>_
     // <part2>, …" instead — a plain comma-joined list would alias only the first
     // part. N=1 is byte-identical to the pre-#504 single-column form. `result` is
-    // any buffer with the ConstexprString/ClauseSizer `.append` interface — the
+    // any buffer with the ConstexprString/LengthCounter `.append` interface — the
     // SAME templated body serves both the actual SQL writer and the exact-size counter
-    // (relation_columns_size below), so the two can never drift (mirrors
-    // schema.cppm's ClauseSizer technique). `I` is a template parameter (not a
+    // (relation_columns_size below), so the two can never drift. `I` is a template parameter (not a
     // runtime loop variable) because RelatedBase::all_members_[I] must bind to a
     // `constexpr` for the `is_fk_field`/FieldType branch below to be usable in
     // `if constexpr` — a plain `for` loop index cannot do that even inside a
@@ -150,23 +150,11 @@ export namespace storm::orm::statements {
         );
     }
 
-    // A length-counting sink mirroring the ConstexprString append interface, so
-    // running append_relation_columns against it yields the EXACT rendered length
-    // (mirrors schema.cppm's ClauseSizer) — the column-block buffer budget stays
-    // in lock-step with what the writer actually emits, with no separate,
-    // hand-maintained size calculation to keep in sync (the DRY violation the
-    // former relation_columns_size/append_relation_columns pair had).
-    struct RelationColumnsSizer {
-        std::size_t    len = 0;
-        consteval void append(std::string_view str) {
-            len += str.size();
-        }
-    };
-
     // Exact byte size of what append_relation_columns<RelatedBase> emits for the
-    // given sep_prefix.
+    // given sep_prefix: the writer run against the counting sink, so the buffer budget
+    // stays in lock-step with what it actually emits.
     template <typename RelatedBase> consteval auto relation_columns_size(std::string_view sep_prefix) -> std::size_t {
-        RelationColumnsSizer sizer;
+        utilities::LengthCounter sizer;
         append_relation_columns<RelatedBase>(sizer, sep_prefix);
         return sizer.len;
     }
@@ -201,7 +189,7 @@ export namespace storm::orm::statements {
 
     // Exact byte size of what append_base_select_list<Base> emits for `prefix`.
     template <typename Base> consteval auto base_select_list_size(std::string_view prefix) -> std::size_t {
-        RelationColumnsSizer sizer;
+        utilities::LengthCounter sizer;
         append_base_select_list<Base>(sizer, prefix);
         return sizer.len;
     }

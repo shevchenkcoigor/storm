@@ -902,7 +902,7 @@ What shipped is the last row. Each column is written straight into the CREATE
 TABLE sink (`append_column_def<Index, D>(sql)`) — no per-column `ConstexprString`,
 whose by-value copy into the table SQL was itself a measurable share of `arr` —
 and the whole statement is sized by running the **same writer** against
-`detail::ClauseSizer` first, the technique `build_junction_sql` already used
+`detail::ClauseSizer` (since #727 `utilities::LengthCounter`) first, the technique `build_junction_sql` already used
 (#504). That made the hand-maintained sizers dead, and they were deleted:
 `col_def_buffer`, `column_size_budget`/`ColumnSizeBudget`, `calculate_column_defs_size`,
 `calculate_create_table_sql_size`, `fk_references_len`/`max_fk_references_len`,

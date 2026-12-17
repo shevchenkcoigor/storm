@@ -431,8 +431,9 @@ TEST(CompositeFkJoinSqlTest, ReverseFkQ2SqlShapeIsExactOverCompositeOwner) {
 // The sizer reserved only " AND " (5 bytes) per composite-FK part after the
 // first, but append_fk_on_clause_body actually writes " AND t<alias>." (7 +
 // digits_of(alias) bytes) — a 2-3 byte-per-part deficit that ConstexprString
-// silently swallows by truncating the tail of the buffer (ConstexprString::
-// append drops bytes past capacity with no diagnostic). A `.contains(...)`
+// silently swallowed by truncating the tail of the buffer (before #727,
+// ConstexprString::append dropped bytes past capacity; now it is a compile
+// error). A `.contains(...)`
 // substring check on a handful of expected fragments would still pass even
 // with the tail chopped off, so the test below asserts EXACT equality
 // against the full, hand-computed SQL string instead — the only check exact

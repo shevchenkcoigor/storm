@@ -410,31 +410,6 @@ export namespace storm::orm::schema {
             }
         }
 
-        // A length-counting sink mirroring the ConstexprString append/append_uint
-        // interface every DDL writer here uses. Running the same writer against it yields
-        // the exact rendered length, so a buffer budget stays in lock-step with the
-        // emitted SQL (no hand-maintained constant): build_create_table_sql (#682) and
-        // build_junction_sql size their whole statement this way.
-        struct ClauseSizer {
-            std::size_t    len = 0;
-            consteval void append(const char* str) {
-                while (*str != '\0') {
-                    ++len;
-                    ++str;
-                }
-            }
-            consteval void append(std::string_view str) {
-                len += str.size();
-            }
-            consteval void append_uint(std::uint64_t value) {
-                ++len; // at least one digit
-                while (value > utilities::numeric::MAX_SINGLE_DIGIT) {
-                    value /= 10;
-                    ++len;
-                }
-            }
-        };
-
         // Emit the type portion for a max_length<N> text field (#493).
         //   PostgreSQL: "VARCHAR(N)[ NOT NULL]" — a real bounded type.
         //   SQLite:     "TEXT[ NOT NULL]" — the bound is a trailing CHECK, appended
@@ -941,7 +916,7 @@ export namespace storm::orm::schema {
         }
 
         // The whole junction CREATE TABLE. Single sink-agnostic writer: the size
-        // companion below runs THIS function against ClauseSizer, so the budget is
+        // companion below runs THIS function against utilities::LengthCounter, so the budget is
         // measured from the emitting code itself and cannot drift from it.
         //
         // The table name comes from storm::meta::append_auto_junction_name (#738: per m2m
@@ -973,7 +948,7 @@ export namespace storm::orm::schema {
         // file uses.
         template <typename OwnerType, typename RelatedType, Dialect D>
         consteval auto junction_sql_size(std::meta::info member, std::string_view action) -> std::size_t {
-            ClauseSizer sizer;
+            utilities::LengthCounter sizer;
             append_junction_sql<OwnerType, RelatedType, D>(sizer, member, action);
             return sizer.len;
         }
@@ -1224,7 +1199,7 @@ export namespace storm::orm::schema {
             }
         }
 
-        // Write the full CREATE TABLE SQL into any sink with the ConstexprString/ClauseSizer
+        // Write the full CREATE TABLE SQL into any sink with the ConstexprString/LengthCounter
         // `.append` interface, using an index sequence fold over the columns.
         template <Dialect D, typename SqlT, std::size_t... Is>
         static consteval void append_create_table_sql(SqlT& sql, std::index_sequence<Is...> /*unused*/) {
@@ -1264,20 +1239,20 @@ export namespace storm::orm::schema {
         // Exact rendered length of the CREATE TABLE SQL: the writer run against the
         // counting sink, so the buffer is measured by the SAME code that fills it.
         template <Dialect D> static consteval auto create_table_sql_len() -> std::size_t {
-            detail::ClauseSizer sizer;
+            utilities::LengthCounter sizer;
             append_create_table_sql<D>(sizer, std::make_index_sequence<Base::field_count_>{});
             return sizer.len;
         }
 
         template <Dialect D = Dialect::SQLite> static consteval auto build_create_table_sql() {
-            // +1 for ConstexprString's NUL terminator (its append stops at len < N - 1),
+            // +1 for ConstexprString's NUL terminator (it holds at most N - 1 characters),
             // as in build_junction_sql.
             constexpr std::size_t size = create_table_sql_len<D>() + 1;
             ConstexprString<size> sql;
             append_create_table_sql<D>(sql, std::make_index_sequence<Base::field_count_>{});
-            // Backstop (#361): ConstexprString::append drops overflow SILENTLY, so a sink
-            // that ever counted differently from the writer would truncate the DDL with no
-            // diagnostic. In a consteval context a hit fails the build instead.
+            // Backstop (#361): a sink that counted MORE than the writer writes would leave
+            // the buffer short of full (counting less is already a compile error, #727).
+            // In a consteval context a hit fails the build.
             if (sql.len != size - 1) {
                 std::unreachable();
             }
@@ -1502,15 +1477,14 @@ export namespace storm::orm::schema {
             constexpr std::string_view action =
                     statements::meta::ref_action_sql(statements::meta::m2m_junction_on_delete_of(Member));
             using RelatedType = typename[:related:];
-            // Exact budget: the writer is run against the counting sink (ClauseSizer),
+            // Exact budget: the writer is run against the counting sink (LengthCounter),
             // so the buffer is measured from the SAME code that fills it. The pre-#504
             // "5x name length + 256" heuristic had no term scaling with PK part count or
-            // part-identifier length, and ConstexprString truncates SILENTLY on overflow.
+            // part-identifier length.
             //
-            // The +1 is ConstexprString's NUL terminator: its append stops at
-            // `len < N - 1`, so a buffer of exactly the rendered length holds one byte
-            // FEWER than it needs and silently drops the final character. Caught by the
-            // single-PK byte-identical regression test, which lost its closing ")".
+            // The +1 is ConstexprString's NUL terminator: it holds at most N - 1
+            // characters, so a buffer of exactly the rendered length is one byte short
+            // (since #727 a compile error; before it, the final ")" was silently dropped).
             constexpr std::size_t size = detail::junction_sql_size<T, RelatedType, D>(Member, action) + 1;
             ConstexprString<size> sql;
             detail::append_junction_sql<T, RelatedType, D>(sql, Member, action);

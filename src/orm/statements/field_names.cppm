@@ -212,21 +212,22 @@ export namespace storm::orm::statements {
         // #502; a composite-FK member contributes one "?" per target PK part,
         // #504, matching bind_fk_parts's per-part bind loop). Used by
         // InsertGrammar's VALUES clause, whose INSERT head UpsertGrammar also
-        // reuses (#205, #671).
+        // reuses (#205, #671). Sized by utilities::write_exact, not a fixed 512 bytes:
+        // that buffer cut the list off at ~170 columns (#727).
         static consteval auto build_placeholders() {
-            ConstexprString<utilities::buffer_size::SQL_SMALL> result;
-            for_each_field_name<true>([&]<std::size_t Index>(bool needs_comma) {
-                bool              comma = needs_comma;
-                const std::size_t cols  = column_count_of<Index>();
-                for (std::size_t c = 0; c < cols; ++c) {
-                    if (comma) {
-                        result.append(", ");
+            return utilities::write_exact<[](auto& result) {
+                for_each_field_name<true>([&]<std::size_t Index>(bool needs_comma) {
+                    bool              comma = needs_comma;
+                    const std::size_t cols  = column_count_of<Index>();
+                    for (std::size_t c = 0; c < cols; ++c) {
+                        if (comma) {
+                            result.append(", ");
+                        }
+                        result.append("?");
+                        comma = true;
                     }
-                    result.append("?");
-                    comma = true;
-                }
-            });
-            return result;
+                });
+            }>();
         }
 
         // How many placeholders build_placeholders() above emits. Counted through the
@@ -260,8 +261,8 @@ export namespace storm::orm::statements {
     // call these without either one depending on the other.
 
     // Byte length of "<a> = ? AND <b> = ?" for the given PK members. Exact — both callers
-    // size a ConstexprString with it, and ConstexprString truncates SILENTLY on overflow,
-    // so an under-count is a wrong-SQL bug with no diagnostic. Column names go through
+    // size a ConstexprString with it, and an under-count overflows it, which is a compile
+    // error since #727 (a broken build, not wrong SQL). Column names go through
     // the canonical writer (#422) so an FK part is measured as "<name>_id".
     template <std::size_t N>
     consteval auto pk_where_clause_size(const std::array<std::meta::info, N>& pk_members) -> std::size_t {

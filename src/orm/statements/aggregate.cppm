@@ -27,8 +27,6 @@ import storm_orm_field_attr; // append_column_name — #422/#570 canonical colum
 #include "aggregate_grammar.hpp"
 
 export namespace storm::orm::statements {
-    using storm::orm::utilities::ConstexprString;
-
     // Common parameter bundle for AggregateStatement and GroupByBuilder
     template <typename T, typename ConnType> struct AggregateParams {
         std::shared_ptr<ConnType>                                     conn;
@@ -201,36 +199,35 @@ export namespace storm::orm::statements {
         // LCOV_EXCL_START - compile-time only
         // Owner = the base model for the JOIN form (#785, columns written "t1.<col>"),
         // void for the bare non-join form.
-        template <typename Owner = void> static consteval auto build_select_clause() {
-            ConstexprString<utilities::buffer_size::SQL_MEDIUM> result;
-
+        //
+        // Sink-agnostic writers, each sized exactly through utilities::write_exact — the
+        // fixed 1024/4096-byte buffers these used cut a wide statement off silently (#727).
+        template <typename Owner, typename Buf> static consteval void write_select_clause(Buf& result) {
             if constexpr (HasGroupBy) {
-                constexpr auto group_sql =
-                        build_group_fields_sql<GroupFields, Owner>(std::make_index_sequence<NumGroupFields>{});
-                result.append(group_sql);
+                write_group_fields_sql<GroupFields, Owner>(result, std::make_index_sequence<NumGroupFields>{});
                 result.append(", ");
             }
-
-            constexpr auto ops_sql = build_owned_ops_list<Owner, Ops...>(std::make_index_sequence<NumOps>{});
-            result.append(ops_sql);
-            return result;
+            write_ops_list<Owner, Ops...>(result);
         }
 
-        static consteval auto build_base_sql() {
-            ConstexprString<utilities::buffer_size::SQL_LARGE> result;
+        template <typename Owner> static consteval auto build_select_clause() {
+            return utilities::write_exact<[](auto& buf) { write_select_clause<Owner>(buf); }>();
+        }
+
+        template <typename Buf> static consteval void write_base_sql(Buf& result) {
             result.append("SELECT ");
-            constexpr auto select_clause = build_select_clause();
-            result.append(select_clause);
+            write_select_clause<void>(result);
             result.append(" FROM ");
             result.append(Base::get_table_name());
 
             if constexpr (HasGroupBy) {
                 result.append(" GROUP BY ");
-                constexpr auto group_sql =
-                        build_group_fields_sql<GroupFields>(std::make_index_sequence<NumGroupFields>{});
-                result.append(group_sql);
+                write_group_fields_sql<GroupFields, void>(result, std::make_index_sequence<NumGroupFields>{});
             }
-            return result;
+        }
+
+        static consteval auto build_base_sql() {
+            return utilities::write_exact<[](auto& buf) { write_base_sql(buf); }>();
         }
         // LCOV_EXCL_STOP
 

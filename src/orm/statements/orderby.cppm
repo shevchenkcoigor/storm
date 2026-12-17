@@ -54,9 +54,7 @@ namespace detail {
 
 export namespace storm::orm::statements {
 
-    namespace buffer_size = storm::orm::utilities::buffer_size;
     using storm::orm::utilities::collate_to_sql;
-    using storm::orm::utilities::ConstexprString;
 
     // The alias prefix the JOIN SQL gives the BASE table — "FROM <Base> t1 …" for an FK,
     // reverse-FK or m2m join (#785). Over such a join a base-table column in WHERE /
@@ -143,42 +141,6 @@ export namespace storm::orm::statements {
             return count == 0;
         }
 
-        // Generate ORDER BY SQL fragment at compile-time
-        template <std::size_t BufferSize = buffer_size::SQL_MEDIUM>
-        static consteval auto to_sql() -> ConstexprString<BufferSize> {
-            ConstexprString<BufferSize> result;
-
-            if constexpr (count == 0) {
-                return result;
-            }
-
-            result.append(" ORDER BY ");
-
-            for (std::size_t i = 0; i < count; ++i) {
-                if (i > 0) {
-                    result.append(", ");
-                }
-
-                constexpr auto field_info = fields[i].field;
-                // #570: the ORDER BY column, not the member identifier — an FK member
-                // `sender` sorts by the column `sender_id`. column_name_view is sized
-                // from column_name_size, so the FK suffix can never overflow silently.
-                result.append(storm::meta::column_name_view<field_info>);
-
-                constexpr auto collation = fields[i].col;
-                result.append(collate_to_sql(collation));
-
-                constexpr bool ascending = fields[i].asc;
-                if (ascending) {
-                    result.append(" ASC");
-                } else {
-                    result.append(" DESC");
-                }
-            }
-
-            return result;
-        }
-
         // Generate ORDER BY SQL fragment at runtime. A non-void Owner (the join's base
         // model, #785) prefixes that model's columns with join_base_alias_prefix; the
         // default void Owner emits the bare non-join spelling.
@@ -206,9 +168,9 @@ export namespace storm::orm::statements {
             if constexpr (is_column_of<Owner>(field_info)) {
                 result += join_base_alias_prefix;
             }
-            // #570: same derivation as the consteval writer above, so the two can
-            // never disagree. column_name_view is a view over static storage, so no
-            // temporary std::string is built here.
+            // #570: the ORDER BY column, not the member identifier — an FK member
+            // `sender` sorts by the column `sender_id`. column_name_view is a view over
+            // static storage, so no temporary std::string is built here.
             result += storm::meta::column_name_view<field_info>;
 
             constexpr auto collation = fields[I].col;

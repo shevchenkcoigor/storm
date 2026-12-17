@@ -19,6 +19,7 @@ import storm_orm_utilities;
 namespace {
     using namespace storm::orm::statements;
     using storm::orm::utilities::StitchKey;
+    using storm::orm::utilities::write_exact;
 
     struct AgOwner {
         [[= storm::meta::primary]] int id{};
@@ -60,18 +61,19 @@ TEST(AggregateGrammar, FunctionNameFoldsCountDistinctIntoCount) {
 }
 
 TEST(AggregateGrammar, SingleOpSqlNamesColumns) {
-    constexpr auto sum_sql      = build_single_op_sql<SumQtyPrice>();
-    constexpr auto count_sql    = build_single_op_sql<CountAll>();
-    constexpr auto distinct_sql = build_single_op_sql<CountDistinct>();
+    constexpr auto sum_sql      = write_exact<[](auto& buf) { write_single_op_sql<SumQtyPrice>(buf); }>();
+    constexpr auto count_sql    = write_exact<[](auto& buf) { write_single_op_sql<CountAll>(buf); }>();
+    constexpr auto distinct_sql = write_exact<[](auto& buf) { write_single_op_sql<CountDistinct>(buf); }>();
     EXPECT_EQ(sum_sql.view(), R"(SUM("qty" + "price"))");
     EXPECT_EQ(count_sql.view(), "COUNT(*)");
     EXPECT_EQ(distinct_sql.view(), R"(COUNT(DISTINCT "owner_id"))");
 }
 
 TEST(AggregateGrammar, OpsAndGroupFieldListsAreCommaJoined) {
-    constexpr auto ops = build_owned_ops_list<void, CountAll, AvgPrice>(std::make_index_sequence<2>{});
-    constexpr auto groups =
-            build_group_fields_sql<GroupByFields<^^AgRow::name, ^^AgRow::owner>>(std::make_index_sequence<2>{});
+    constexpr auto ops    = write_exact<[](auto& buf) { write_ops_list<void, CountAll, AvgPrice>(buf); }>();
+    constexpr auto groups = write_exact<[](auto& buf) {
+        write_group_fields_sql<GroupByFields<^^AgRow::name, ^^AgRow::owner>, void>(buf, std::make_index_sequence<2>{});
+    }>();
     EXPECT_EQ(ops.view(), R"(COUNT(*), AVG("price"))");
     EXPECT_EQ(groups.view(), R"("name", "owner_id")");
     EXPECT_EQ(NoGroupBy::size, 0U);

@@ -62,8 +62,7 @@ export namespace storm::orm::statements {
         // --- single-row DELETE ------------------------------------------------
 
         // Exact size of "DELETE FROM <t> WHERE <a> = ? AND <b> = ?". Exactness matters:
-        // ConstexprString truncates SILENTLY on overflow, so an under-count would emit
-        // wrong SQL with no diagnostic.
+        // an under-count overflows the ConstexprString, which is a compile error since #727.
         static consteval auto calculate_single_delete_sql_size() -> std::size_t {
             return delete_prefix_size() + pk_where_clause_size(Base::primary_key_members_) + 1; // + null terminator
         }

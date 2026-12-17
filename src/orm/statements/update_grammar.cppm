@@ -165,8 +165,8 @@ export namespace storm::orm::statements {
 
         // Compile-time UPDATE SQL size calculation. The key clause is "<a> = ? AND <b> = ?"
         // — one column per PK part (#501), which for a single PK is the same " <pk> = ?"
-        // this used to hardcode. Exact: ConstexprString truncates SILENTLY on overflow, so
-        // an under-count would emit wrong SQL with no diagnostic.
+        // this used to hardcode. Exact: an under-count overflows the ConstexprString, which
+        // is a compile error since #727.
         static consteval auto calculate_update_sql_size() -> std::size_t {
             using utilities::sql_len::SET;
             using utilities::sql_len::UPDATE;

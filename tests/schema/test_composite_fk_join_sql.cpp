@@ -321,9 +321,9 @@ TEST(JunctionDdlTest, CompositeRelatedSideWidensWhileOwnerStaysSingleColumnPostg
 // ---- Composite on BOTH sides (ShelfAssignment -> StorageBin) ------------------
 // 2 + 3 = 5 junction columns, all five in the PK, both FK clauses multi-column.
 // This is also the widest junction in the tree: if build_junction_sql's
-// ConstexprString budget undercounts, ConstexprString truncates SILENTLY (no
-// diagnostic — the exact failure mode Task 7 hit), so this exact-string
-// assertion is the sizing test as much as it is the shape test.
+// ConstexprString budget undercounts, the build fails (an overflow is a compile
+// error since #727; before it, the SQL was truncated silently — the failure mode
+// Task 7 hit). This exact-string assertion also pins the shape.
 
 TEST(JunctionDdlTest, CompositeOnBothSidesEmitsEveryColumnFromEachSide) {
     const std::string& sql = junction_sql<ShelfAssignment, schema_ns::Dialect::SQLite>();

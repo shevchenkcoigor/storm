@@ -124,7 +124,7 @@ export namespace storm::orm::statements {
                 calculate_bulk_insert_prefix_size() - 1; // Exclude null terminator
 
         // Pre-computed RETURNING suffix: " RETURNING <pk_name>". Sized from the key name
-        // (+1: NUL terminator) — a fixed buffer truncates a long name silently.
+        // (+1: NUL terminator) — a fixed buffer would overflow on a long name.
         static constexpr std::string_view returning_keyword      = " RETURNING ";
         static constexpr auto             returning_suffix_array = [] consteval {
             ConstexprString<returning_keyword.size() + Base::pk_name_.size() + 1> result;

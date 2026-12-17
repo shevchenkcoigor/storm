@@ -195,7 +195,8 @@ struct LedgerEntryRef {
 // bytes of stacked SMALL_BUFFER slack across calculate_complete_sql_size /
 // calculate_join_sql_size / calculate_select_fields_size, where a single
 // 3-part FK (LedgerEntryRef above) does not. This is the fixture that actually
-// forces ConstexprString::append to silently truncate under the pre-fix sizer.
+// overflows the ConstexprString under the pre-fix sizer (silent truncation before
+// #727, a compile error since).
 struct LedgerEntryRefWide {
     [[= primary_autoincrement]] int id{};
     [[= storm::fk<>]] Ledger ledger1;

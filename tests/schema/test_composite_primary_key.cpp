@@ -357,10 +357,10 @@ TEST(CompositePrimaryKeyDDL, FkPartUsesColumnNameNotIdentifierPg) {
 }
 
 // The FK columns of a composite model must be SIZED as FK columns. Crediting them the
-// (much shorter) regular-column suffix under-counts the buffer, and ConstexprString
-// silently drops the overflow — so the failure mode is a truncated CREATE TABLE with no
-// diagnostic. Long related-type names exhaust the fixed slack first, which is what this
-// model is built to do. Reaching this assertion at all means the DDL was not truncated.
+// (much shorter) regular-column suffix under-counts the buffer; before #727 ConstexprString
+// silently dropped the overflow (a truncated CREATE TABLE), now it is a compile error.
+// Long related-type names exhaust the fixed slack first, which is what this model is
+// built to do. Reaching this assertion at all means the DDL was not truncated.
 TEST(CompositePrimaryKeyDDL, CompositeWithFksIsNotTruncated) {
     const std::string& sql = create_table_sql<WideFkComposite>();
     EXPECT_TRUE(sql.ends_with(")")) << sql;

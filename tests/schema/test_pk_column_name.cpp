@@ -381,10 +381,9 @@ TEST(PkColumnNameTest, JunctionIdNamedPksUnchanged) {
 }
 
 // Long PK names on both sides must not overflow build_junction_sql's consteval
-// buffer. The budget is measured by rendering append_junction_sql into ClauseSizer
-// (#504), so it tracks the real identifier automatically — this pins that the
-// sizer and the emitter stay the same code: ConstexprString::append truncates
-// SILENTLY, so a sizer that missed the PK term would drop the tail unnoticed.
+// buffer. The budget is measured by rendering append_junction_sql into
+// utilities::LengthCounter (#504, #727), so it tracks the real identifier
+// automatically — this pins that the sizer and the emitter stay the same code.
 TEST(PkColumnNameTest, JunctionLongPkNamesNotTruncated) {
     const std::string expected_pk(kLongPkName);
     for (const std::string& sql :

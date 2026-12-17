@@ -688,7 +688,7 @@ export namespace storm::orm::statements {
         }
 
         static consteval auto calculate_select_fields_size() -> std::size_t {
-            RelationColumnsSizer base_sizer;
+            utilities::LengthCounter base_sizer;
             append_base_columns(base_sizer, typename Base::field_indices_t{});
             std::size_t total = base_sizer.len;
 
@@ -1078,7 +1078,7 @@ export namespace storm::orm::statements {
         //
         // Writer + counting sink, so the buffer budget is measured from the code that
         // fills it (append_side_join_names is run against BOTH) and the two cannot
-        // drift — the ConstexprString overflow this guards against truncates SILENTLY.
+        // drift (a ConstexprString overflow is a compile error since #727).
         template <typename SideBase>
         static consteval auto append_side_join_names(auto& buf, std::string_view side_col) -> void {
             for (std::size_t p = 0; p < SideBase::primary_key_column_count_; ++p) {
@@ -1091,7 +1091,7 @@ export namespace storm::orm::statements {
 
         template <typename SideBase>
         static consteval auto side_join_names_size(std::string_view side_col) -> std::size_t {
-            RelationColumnsSizer sizer;
+            utilities::LengthCounter sizer;
             append_side_join_names<SideBase>(sizer, side_col);
             return sizer.len;
         }
@@ -1329,7 +1329,7 @@ export namespace storm::orm::statements {
         }
 
         static consteval auto calculate_q2_prefix_size() -> std::size_t {
-            RelationColumnsSizer sizer;
+            utilities::LengthCounter sizer;
             append_q2_prefix(sizer);
             return sizer.len + utilities::sql_len::SMALL_BUFFER;
         }
