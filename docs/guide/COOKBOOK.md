@@ -251,20 +251,27 @@ auto common = qs1.where(...).intersect_(qs2.where(...)).select().execute();
 auto diff   = qs1.where(...).except_(qs2.where(...)).select().execute();
 ```
 
-An FK join on a set-operation operand filters which base rows participate. The result
+A join on a set-operation operand filters which base rows participate. The result
 contains the base model only; the joined object is not loaded, and its FK member contains
 the referenced key as in an ordinary `select()`. `left_join` keeps base rows whose optional
-FK is null, while `join` excludes rows without a matching related row. A many-to-many
-operand currently returns one base row per related row rather than one per base entity
-(#1008), its relation container is not filled, and it can only be combined with an operand over
-the same relations.
+FK is null, while `join` excludes rows without a matching related row. A many-to-many or
+reverse-FK operand yields each base entity once, however many related rows it has (#1008):
+it runs as `SELECT DISTINCT <base columns>` over the join, so `union_all` counts an entity
+once per operand and `intersect_`/`except_` compare entities. Its relation container is not
+filled. Operands of every kind (plain, FK, many-to-many over any relations, reverse-FK)
+combine with each other. A reverse-FK operand over several relations joins only the first one.
+
+```cpp
+// Students taking at least one course, plus Carol: each student once.
+auto rows = qs1.join<fields::Student.courses>()
+                .union_(qs2.where(fields::Student.name == "Carol"))
+                .execute();
+```
 
 `order_by` on a set operation accepts only columns of the set operation's own model (its FK
 members included): the operands select no other columns, so
 `join<fields::Message.sender>().union_(...).order_by<fields::Person.name>()` is a compile
-error. On PostgreSQL, ordering over many-to-many operands by a column name the related model
-also has (for example `id`) fails as ambiguous, because those operands still select the
-related columns (#1008).
+error.
 
 ## Transactions
 
