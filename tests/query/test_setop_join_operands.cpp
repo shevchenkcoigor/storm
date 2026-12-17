@@ -116,9 +116,8 @@ static_assert(!SetOpOrderByAccepts<MessageSetOp, fields::Message.content, storm:
 namespace {
 
     // `<relation-join> WHERE key < split UNION <relation-join> WHERE key >= split ORDER BY key
-    // DESC`. Rows may repeat a base entity once per related row (#1008), so adjacent repeats
-    // are collapsed and the remaining key sequence is compared: an unordered result such as
-    // 10, 30, 10 stays distinguishable from the expected 30, 10.
+    // DESC`. A relation-join operand yields each base entity once (#1008), so the key sequence
+    // is compared as is.
     template <typename Model, typename ConnType, auto Relation, auto Key>
     auto expect_relation_union_ordered_desc(int Model::* key_member, int split, const std::vector<int>& expected)
             -> void {
@@ -135,8 +134,6 @@ namespace {
         for (const auto& row : *result) {
             keys.emplace_back(row.*key_member);
         }
-        const auto repeats = std::ranges::unique(keys);
-        keys.erase(repeats.begin(), repeats.end());
         EXPECT_EQ(keys, expected) << " SQL: " << query.sql();
     }
 

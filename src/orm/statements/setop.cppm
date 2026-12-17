@@ -105,14 +105,12 @@ export namespace storm::orm::statements {
             // inheritance reset() exists to prevent. execute_query_loop() resets on
             // its way out, so the flag never outlives this call.
             //
-            // Every operand's SELECT list STARTS with T's base columns in declaration
-            // order, and extract_all_columns decodes only those leading columns. A plain
-            // operand, an FK-join operand (its base-only operand SQL, see
-            // QuerySet::capture_operand) and a reverse-FK operand select nothing else; an
-            // m2m operand still selects the related model's columns after them (#1008),
-            // which are never decoded but do count as result columns, so it only combines
-            // with an operand over the same relations (#1008). The whole-row classification of
-            // T is the right question for every column actually read.
+            // Every operand selects exactly T's base columns in declaration order, which
+            // extract_all_columns decodes: a plain operand, and a join operand of any kind
+            // through its base-only operand SQL (#970; DISTINCT for m2m and reverse-FK, one
+            // row per base entity, #1008 — see QuerySet::capture_operand). So the operands
+            // combine in any mix, and the whole-row classification of T is the right
+            // question for every column read.
             Base::request_binary_results(*stmt, Base::pg_binary_safe_row_);
             return execute_query_loop(*stmt);
         }

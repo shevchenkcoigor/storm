@@ -85,8 +85,8 @@ export namespace storm::orm::statements {
         // Per-row extractor for FK joins. nullptr for m2m wrappers (the two-query
         // m2m path extracts base rows via Base::extract_all_columns, never this).
         auto (*extract_row_fn)(ErasedStatementPtr, ErasedObjectPtr) -> void = nullptr;
-        // Base-only SELECT list for a set-operation operand. nullptr for m2m and
-        // reverse-FK wrappers, whose set-op handling retains the complete SQL.
+        // A set-operation operand: the base model's columns only, one row per base
+        // entity (#970, #1008). Set by every factory below.
         auto (*get_operand_sql_fn)() -> const std::string& = nullptr;
 
         // Many-to-many two-query predicate-pushdown extension (#391, #392).
@@ -1010,7 +1010,7 @@ export namespace storm::orm::statements {
                 std::same_as<Through, void> ? JunctionNaming::Auto : JunctionNaming::Through;
 
         // ---- Complete-SQL fragments (#392) ------------------------------------
-        // The modifier-free join SQL (aggregates / DISTINCT / set-ops) is
+        // The modifier-free join SQL (aggregates / DISTINCT; set-ops use its base-only form) is
         // assembled per-wrapper in make_m2m_join_wrapper from these fragments so
         // several relations can chain with unique aliases: relation i uses
         // junction alias 2+2i, related alias 3+2i (relation 0 keeps t2/t3, so the
@@ -1757,17 +1757,48 @@ export namespace storm::orm::statements {
         return make_relation_descriptor<T, ConnType, JS>(Type == JoinType::Left);
     }
 
+    // "SELECT <list> FROM …" → "SELECT DISTINCT <list> FROM …": the set-operation operand
+    // of a relation join (#1008). Its SELECT list holds only the base model's columns, so
+    // DISTINCT collapses the one row per related row the join produces into one row per base
+    // entity, while the join still decides WHICH base entities appear (an INNER join drops
+    // those without a related row; a WHERE may name the related model's columns). Two rows
+    // of one base entity are equal (same primary key, same columns), and two entities never
+    // are, so nothing else is merged.
+    //
+    // Why DISTINCT for every operator, not only UNION ALL: UNION/INTERSECT/EXCEPT dedupe the
+    // result anyway, so there it changes no rows, but it is not overhead either. Measured on
+    // plain SQL (20k base rows, ~30 related rows each, ~600k joined rows, UNION of two such
+    // operands): without it the outer UNION dedupes every joined row, 473-519 ms on SQLite
+    // and ~490 ms on PostgreSQL; with it each operand shrinks to 20k rows first, 225-317 ms
+    // and ~190 ms. Only that fan-out was measured (not a 1:1 relation, not Storm itself).
+    [[nodiscard]] inline auto distinct_operand_sql(std::string_view base_only_select) -> std::string {
+        constexpr std::string_view select = "SELECT ";
+        assert(base_only_select.starts_with(select));
+        std::string sql{"SELECT DISTINCT "};
+        sql += base_only_select.substr(select.size());
+        return sql;
+    }
+
     // Modifier-free chained join SQL over every relation — relation i uses
     // junction alias 2+2i / related alias 3+2i, so the single-relation text is
     // byte-identical to the pre-#392 monolithic builder. Consumed by
-    // aggregates / DISTINCT / set-ops; a COUNT over it counts cartesian TUPLES
+    // aggregates / DISTINCT; a COUNT over it counts cartesian TUPLES
     // (the N-relation extension of the documented "(base, related) pairs").
-    template <typename T, storm::db::DatabaseConnection ConnType, JoinType Type, std::meta::info... M2MFields>
-    [[nodiscard]] auto build_m2m_complete_sql() -> std::string {
+    // WithRelatedCols = false selects the base columns only — the set-operation
+    // operand's join (#1008), see distinct_operand_sql.
+    template <
+            typename T,
+            storm::db::DatabaseConnection ConnType,
+            JoinType                      Type,
+            bool                          WithRelatedCols,
+            std::meta::info... M2MFields>
+    [[nodiscard]] auto build_m2m_join_sql() -> std::string {
         std::string sql{M2MJoinStatement<T, ConnType, Type, M2MFields...[0]>::base_cols_view()};
-        [&]<std::size_t... Is>(std::index_sequence<Is...> /*unused*/) {
-            (M2MJoinStatement<T, ConnType, Type, M2MFields...[Is]>::append_complete_cols(sql, 3 + (2 * Is)), ...);
-        }(std::make_index_sequence<sizeof...(M2MFields)>{});
+        if constexpr (WithRelatedCols) {
+            [&]<std::size_t... Is>(std::index_sequence<Is...> /*unused*/) {
+                (M2MJoinStatement<T, ConnType, Type, M2MFields...[Is]>::append_complete_cols(sql, 3 + (2 * Is)), ...);
+            }(std::make_index_sequence<sizeof...(M2MFields)>{});
+        }
         sql += M2MJoinStatement<T, ConnType, Type, M2MFields...[0]>::base_from_view();
         [&]<std::size_t... Is>(std::index_sequence<Is...> /*unused*/) {
             (M2MJoinStatement<T, ConnType, Type, M2MFields...[Is]>::append_complete_join(sql, 2 + (2 * Is)), ...);
@@ -1779,9 +1810,16 @@ export namespace storm::orm::statements {
         requires(sizeof...(M2MFields) >= 1 && (M2MFieldOf<T, M2MFields> && ...))
     [[nodiscard]] auto make_m2m_join_wrapper() -> JoinStatementWrapper<detail::pk_key_type_t<T>> {
         using First = M2MJoinStatement<T, ConnType, Type, M2MFields...[0]>;
+        // distinct_operand_sql rewrites the leading "SELECT " (#1008).
+        static_assert(First::base_cols_view().starts_with("SELECT "));
         JoinStatementWrapper<detail::pk_key_type_t<T>> wrapper{
                 .get_complete_sql_fn = +[]() -> const std::string& {
-                    static const std::string str = build_m2m_complete_sql<T, ConnType, Type, M2MFields...>();
+                    static const std::string str = build_m2m_join_sql<T, ConnType, Type, true, M2MFields...>();
+                    return str;
+                },
+                .get_operand_sql_fn = +[]() -> const std::string& {
+                    static const std::string str =
+                            distinct_operand_sql(build_m2m_join_sql<T, ConnType, Type, false, M2MFields...>());
                     return str;
                 },
                 // Q1 text depends only on the base model + clauses — any relation
@@ -1806,9 +1844,16 @@ export namespace storm::orm::statements {
     [[nodiscard]] auto make_reverse_fk_join_wrapper() -> JoinStatementWrapper<detail::pk_key_type_t<T>> {
         // The FK fields the join keys on (annotated containers resolved to their target).
         using First = ReverseFKJoinStatement<T, ConnType, Type, resolve_reverse_fk_selector<T, Selectors...[0]>()>;
+        // distinct_operand_sql rewrites the leading "SELECT " (#1008).
+        static_assert(First::complete_sql_arr_.view().starts_with("SELECT "));
         JoinStatementWrapper<detail::pk_key_type_t<T>> wrapper{
                 .get_complete_sql_fn = +[]() -> const std::string& { return First::get_complete_sql(); },
-                .build_q1_sql_fn     = make_q1_sql_fn<First>()
+                // The complete SQL already selects the base columns only.
+                .get_operand_sql_fn = +[]() -> const std::string& {
+                    static const std::string str = distinct_operand_sql(First::get_complete_sql());
+                    return str;
+                },
+                .build_q1_sql_fn = make_q1_sql_fn<First>()
         };
         // One relation per selector that has a destination container (the select path).
         // Cross-model selectors used only for aggregates/filters have none — the
