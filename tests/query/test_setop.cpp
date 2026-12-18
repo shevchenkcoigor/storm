@@ -28,8 +28,8 @@ TYPED_TEST_SUITE(SetOpTest, DatabaseTypes);
 // The chains whose expectation is a row count (one per operator, WHERE shape, LIMIT / OFFSET
 // without ORDER BY, empty results, a 4-way union) are YAML cases in tests/test_cases/setop.yaml
 // (#930). What stays here is what the corpus cannot express: full row order, to_sql(), a nested
-// operand tree, more than 4 operands, re-executing one builder, and the backend-specific
-// INTERSECT precedence.
+// operand tree, more than 4 operands, re-executing one builder, and the SQL text of an INTERSECT
+// after another operator (#908).
 
 // ============================================================================
 // ORDER BY on combined result
@@ -227,8 +227,7 @@ TYPED_TEST(SetOpTest, UnionAllExceptUnionExceptChained) {
     QuerySet<Person, TypeParam> qs4;
     QuerySet<Person, TypeParam> qs5;
 
-    // Uses UNION ALL + EXCEPT + UNION (same precedence, left-to-right in all backends).
-    // Avoids INTERSECT which has higher precedence in PostgreSQL vs left-to-right in SQLite.
+    // UNION ALL + EXCEPT + UNION: one precedence level, left to right on every backend.
     // Eng(6) UNION ALL Sales(5)=11 → EXCEPT age>40=7 → UNION HR(4)=11 → EXCEPT !active=7
     auto builder = qs1.where(fields::Person.department == "Engineering")
                            .union_all(qs2.where(fields::Person.department == "Sales"));
@@ -242,28 +241,181 @@ TYPED_TEST(SetOpTest, UnionAllExceptUnionExceptChained) {
 }
 
 // ============================================================================
-// INTERSECT after UNION: the same SQL text, different rows per backend (#870)
+// INTERSECT after another operator: left to right on every backend (#908)
 // ============================================================================
 
-// A chain is emitted as one flat compound SELECT, without parentheses (SQLite rejects a parenthesised
-// compound operand). SQLite reads it left to right, (Eng UNION Sales) INTERSECT active; PostgreSQL
-// binds INTERSECT tighter, Eng UNION (Sales INTERSECT active). This pins today's behaviour, so a
-// library fix shows up here; the YAML corpus rejects such a chain at compile time.
-TYPED_TEST(SetOpTest, IntersectAfterUnionFollowsEachBackendsPrecedence) {
+// SQLite reads a compound SELECT left to right; PostgreSQL binds INTERSECT tighter than UNION /
+// EXCEPT. Storm keeps the left-to-right reading on both: on PostgreSQL an INTERSECT that follows
+// another operator gets everything before it parenthesized, (A UNION B) INTERSECT C. Each chain
+// below returns different rows under PostgreSQL's own precedence, so a missing parenthesis fails.
+//
+// PEOPLE_25: Engineering 6 rows (Eve inactive), Sales 5 rows (all active).
+
+TYPED_TEST(SetOpTest, IntersectAfterUnionEvaluatesLeftToRight) {
     QuerySet<Person, TypeParam> qs1;
     QuerySet<Person, TypeParam> qs2;
     QuerySet<Person, TypeParam> qs3;
 
-    // Engineering: 6 rows, 5 active. Sales: 5 rows, all active.
-    // Left to right: the active rows of Engineering + Sales = 5 + 5 = 10.
-    // INTERSECT first: all 6 Engineering rows + the 5 active Sales rows = 11.
+    // (Eng UNION Sales) INTERSECT active = 5 + 5 = 10. INTERSECT first would keep inactive Eve: 11.
     auto builder = qs1.where(fields::Person.department == "Engineering")
                            .union_(qs2.where(fields::Person.department == "Sales"));
     auto result =
             std::move(builder).intersect_(qs3.where(fields::Person.is_active == true).capture_operand()).execute();
     ASSERT_TRUE(result.has_value()) << result.error().message();
-    constexpr std::size_t expected = storm::test::is_postgresql<TypeParam>() ? 11 : 10;
-    EXPECT_EQ(result->size(), expected);
+    EXPECT_EQ(result->size(), 10);
+}
+
+TYPED_TEST(SetOpTest, IntersectAfterExceptEvaluatesLeftToRight) {
+    QuerySet<Person, TypeParam> qs1;
+    QuerySet<Person, TypeParam> qs2;
+    QuerySet<Person, TypeParam> qs3;
+
+    // (Eng EXCEPT age > 40) = Alice, Eve, Ivy, Quinn; INTERSECT active = Alice, Ivy, Quinn.
+    // INTERSECT first, Eng EXCEPT (age > 40 AND active), would keep Eve: 4.
+    auto builder = qs1.where(fields::Person.department == "Engineering").except_(qs2.where(fields::Person.age > 40));
+    auto result =
+            std::move(builder).intersect_(qs3.where(fields::Person.is_active == true).capture_operand()).execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    EXPECT_EQ(result->size(), 3);
+}
+
+TYPED_TEST(SetOpTest, IntersectAfterUnionAllEvaluatesLeftToRight) {
+    QuerySet<Person, TypeParam> qs1;
+    QuerySet<Person, TypeParam> qs2;
+    QuerySet<Person, TypeParam> qs3;
+
+    // (Eng UNION ALL Eng) = 12 rows, each twice; INTERSECT active removes duplicates: 5.
+    // INTERSECT first, Eng UNION ALL (Eng INTERSECT active), would return 6 + 5 = 11.
+    auto builder = qs1.where(fields::Person.department == "Engineering")
+                           .union_all(qs2.where(fields::Person.department == "Engineering"));
+    auto result =
+            std::move(builder).intersect_(qs3.where(fields::Person.is_active == true).capture_operand()).execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    EXPECT_EQ(result->size(), 5);
+}
+
+TYPED_TEST(SetOpTest, TwoIntersectsAfterOtherOperatorsEvaluateLeftToRight) {
+    QuerySet<Person, TypeParam> qs1;
+    QuerySet<Person, TypeParam> qs2;
+    QuerySet<Person, TypeParam> qs3;
+    QuerySet<Person, TypeParam> qs4;
+    QuerySet<Person, TypeParam> qs5;
+
+    // (Eng UNION Sales) INTERSECT active = 10; EXCEPT age > 40 drops Frank, Leo, Olivia, Victor = 6
+    // (Alice, Bob, Ivy, Karen, Quinn, Tina); INTERSECT salary > 60000 = Bob, Ivy, Quinn.
+    // PostgreSQL's precedence, Eng UNION (Sales INTERSECT active) EXCEPT (age > 40 INTERSECT
+    // salary > 60000), would return 11 - 4 = 7.
+    auto builder = qs1.where(fields::Person.department == "Engineering")
+                           .union_(qs2.where(fields::Person.department == "Sales"));
+    auto query = std::move(builder)
+                         .intersect_(qs3.where(fields::Person.is_active == true).capture_operand())
+                         .except_(qs4.where(fields::Person.age > 40).capture_operand())
+                         .intersect_(qs5.where(fields::Person.salary > 60000.0).capture_operand())
+                         .template order_by<fields::Person.name>();
+    auto result = query.execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message() << " SQL: " << query.sql();
+    std::vector<std::string> names;
+    for (const auto& p : *result) {
+        names.push_back(p.name);
+    }
+    EXPECT_EQ(names, (std::vector<std::string>{"Bob", "Ivy", "Quinn"})) << " SQL: " << query.sql();
+}
+
+TYPED_TEST(SetOpTest, OrderByAndLimitApplyToParenthesizedChain) {
+    QuerySet<Person, TypeParam> qs1;
+    QuerySet<Person, TypeParam> qs2;
+    QuerySet<Person, TypeParam> qs3;
+
+    // (Eng UNION Sales) INTERSECT active by name: Alice Bob Frank Ivy Karen Leo Olivia Quinn Tina
+    // Victor. With INTERSECT first, inactive Eve would be third.
+    auto builder = qs1.where(fields::Person.department == "Engineering")
+                           .union_(qs2.where(fields::Person.department == "Sales"));
+    auto query = std::move(builder)
+                         .intersect_(qs3.where(fields::Person.is_active == true).capture_operand())
+                         .template order_by<fields::Person.name>()
+                         .limit(3)
+                         .offset(1);
+    auto result = query.execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message() << " SQL: " << query.sql();
+    std::vector<std::string> names;
+    for (const auto& p : *result) {
+        names.push_back(p.name);
+    }
+    EXPECT_EQ(names, (std::vector<std::string>{"Bob", "Frank", "Ivy"})) << " SQL: " << query.sql();
+}
+
+// The SQL text: parentheses only on PostgreSQL, only before an INTERSECT that follows another
+// operator, wrapping everything before it. The operands' own SQL is unchanged.
+TYPED_TEST(SetOpTest, IntersectAfterOtherOperatorParenthesizesOnlyOnPostgresql) {
+    QuerySet<Person, TypeParam> qs;
+    const auto                  a = qs.where(fields::Person.department == "Engineering").capture_operand().sql;
+    const auto                  b = qs.where(fields::Person.department == "Sales").capture_operand().sql;
+    const auto                  c = qs.where(fields::Person.is_active == true).capture_operand().sql;
+    const auto                  d = qs.where(fields::Person.age > 40).capture_operand().sql;
+    const auto                  e = qs.where(fields::Person.salary > 60000.0).capture_operand().sql;
+
+    auto query = qs.where(fields::Person.department == "Engineering")
+                         .union_(qs.where(fields::Person.department == "Sales"))
+                         .intersect_(qs.where(fields::Person.is_active == true).capture_operand())
+                         .except_(qs.where(fields::Person.age > 40).capture_operand())
+                         .intersect_(qs.where(fields::Person.salary > 60000.0).capture_operand());
+
+    std::string expected;
+    if constexpr (storm::db::SupportsPgDialect<TypeParam>) {
+        expected += "((";
+        expected += a;
+        expected += " UNION ";
+        expected += b;
+        expected += ") INTERSECT ";
+        expected += c;
+        expected += " EXCEPT ";
+        expected += d;
+        expected += ") INTERSECT ";
+    } else {
+        expected += a;
+        expected += " UNION ";
+        expected += b;
+        expected += " INTERSECT ";
+        expected += c;
+        expected += " EXCEPT ";
+        expected += d;
+        expected += " INTERSECT ";
+    }
+    expected += e;
+    EXPECT_EQ(query.sql(), expected);
+}
+
+// No INTERSECT after another operator: the same flat text on both backends, no parentheses.
+TYPED_TEST(SetOpTest, ChainWithoutIntersectAfterOtherOperatorHasNoParentheses) {
+    QuerySet<Person, TypeParam> qs;
+    const auto                  a = qs.where(fields::Person.department == "Engineering").capture_operand().sql;
+    const auto                  b = qs.where(fields::Person.is_active == true).capture_operand().sql;
+    const auto                  c = qs.where(fields::Person.age > 40).capture_operand().sql;
+    const auto                  d = qs.where(fields::Person.department == "HR").capture_operand().sql;
+    const auto                  e = qs.where(fields::Person.department == "Sales").capture_operand().sql;
+
+    // INTERSECT INTERSECT, then UNION, EXCEPT, UNION ALL: left to right reads the same everywhere.
+    auto query = qs.where(fields::Person.department == "Engineering")
+                         .intersect_(qs.where(fields::Person.is_active == true))
+                         .intersect_(qs.where(fields::Person.age > 40).capture_operand())
+                         .union_(qs.where(fields::Person.department == "HR").capture_operand())
+                         .except_(qs.where(fields::Person.department == "Sales").capture_operand())
+                         .union_all(qs.where(fields::Person.department == "HR").capture_operand());
+
+    std::string expected = a;
+    expected += " INTERSECT ";
+    expected += b;
+    expected += " INTERSECT ";
+    expected += c;
+    expected += " UNION ";
+    expected += d;
+    expected += " EXCEPT ";
+    expected += e;
+    expected += " UNION ALL ";
+    expected += d;
+    const auto sql = query.sql();
+    EXPECT_EQ(sql, expected);
+    EXPECT_FALSE(sql.starts_with("(")) << sql;
 }
 
 // ============================================================================

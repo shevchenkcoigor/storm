@@ -149,6 +149,19 @@ TYPED_TEST(SetOpM2MOperandMultiplicityTest, OperandSelectsDistinctBaseColumns) {
     )) << query.sql();
 }
 
+// #908: an INTERSECT after another operator reads left to right on both backends, also when
+// the chain is led by an m2m operand (t1-aliased, DISTINCT) and ordered, so the ORDER BY follows
+// the parenthesized group on PostgreSQL. (m2m {1, 2} UNION ALL {3}) INTERSECT {2, 3} = {2, 3};
+// PostgreSQL's own precedence would return {1, 2, 3}.
+TYPED_TEST(SetOpM2MOperandMultiplicityTest, IntersectAfterUnionAllWithM2MOperandEvaluatesLeftToRight) {
+    auto query = this->qs()
+                         .template join<fields::Student.courses>()
+                         .union_all(this->qs().where(fields::Student.id == 3))
+                         .intersect_(this->qs().where(fields::Student.id >= 2).capture_operand())
+                         .template order_by<fields::Student.id, false>();
+    expect_keys(query, &Student::id, {2, 3});
+}
+
 // Ann(1)→courses[Math, Physics] clubs[Chess], Ben(2)→[Math] [], Cat(3)→[] [Chess, Robotics],
 // Dan(4)→[] [].
 template <typename ConnType>

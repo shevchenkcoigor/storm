@@ -251,6 +251,12 @@ auto common = qs1.where(...).intersect_(qs2.where(...)).select().execute();
 auto diff   = qs1.where(...).except_(qs2.where(...)).select().execute();
 ```
 
+A chain evaluates left to right on every backend (#908): `a.union_(b).intersect_(c)` is
+`(a UNION b) INTERSECT c`. SQLite reads a compound SELECT that way already; PostgreSQL binds
+`INTERSECT` tighter than `UNION` / `EXCEPT`, so there Storm parenthesizes everything before an
+`INTERSECT` that follows another operator. Other chains, and every chain on SQLite, are emitted
+without parentheses. `order_by` / `limit` / `offset` apply to the whole result.
+
 A join on a set-operation operand filters which base rows participate. The result
 contains the base model only; the joined object is not loaded, and its FK member contains
 the referenced key as in an ordinary `select()`. `left_join` keeps base rows whose optional

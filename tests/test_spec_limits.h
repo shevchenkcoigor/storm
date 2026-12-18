@@ -185,7 +185,7 @@ inline constexpr std::string_view SETOP_REPEATED_OPERANDS =
     R"({"setop":{"operands":[{},{"op":"union"},{"op":"union"},{"op":"union"}],"operands":[{},{"op":"except"}]},"dataset_size":5})";
 inline constexpr std::string_view SETOP_OPERAND_WHERE_TWICE =
     R"({"setop":{"operands":[{},{"op":"union","where":{"conditions":[{"field":"age","op":">","values":[1]}]},"where":{"conditions":[{"field":"age","op":"<","values":[9]}]}}]},"dataset_size":5})";
-// SQLite reads a chain left to right, PostgreSQL binds INTERSECT tighter: only INTERSECT-first is portable.
+// Every chain reads left to right on both backends (#908), an INTERSECT after another operator too.
 inline constexpr std::string_view SETOP_INTERSECT_FIRST =
     R"({"setop":{"operands":[{},{"op":"intersect"},{"op":"intersect"},{"op":"union"}]},"dataset_size":5})";
 inline constexpr std::string_view SETOP_INTERSECT_AFTER_UNION =
@@ -652,7 +652,7 @@ template <auto Parse> auto expect_setop_chain_is_parsed() -> void {
     ASSERT_EQ(two.setop.operands[1].root, 1);
     EXPECT_EQ(two.where.nodes[1].op.view(), "<");
     EXPECT_EQ(two.where.values[two.where.nodes[1].first_value].as_int, 20);
-    EXPECT_TRUE(well_formed(two) && two.setop.is_portable_chain() && two.within_limits());
+    EXPECT_TRUE(well_formed(two) && two.within_limits());
     EXPECT_EQ(two.dataset_size, 5);
 
     EXPECT_EQ(C::setop_whole_table.setop.operands[0].root, -1);
@@ -683,9 +683,9 @@ template <auto Parse> auto expect_setop_chain_is_parsed() -> void {
     EXPECT_FALSE(well_formed(C::setop_operand_where_twice));
     EXPECT_FALSE(well_formed(C::setop_operand_where_empty));
 
-    EXPECT_TRUE(C::setop_intersect_first.setop.is_portable_chain());
-    EXPECT_FALSE(C::setop_intersect_after_union.setop.is_portable_chain());
-    EXPECT_FALSE(C::setop_intersect_after_except.setop.is_portable_chain());
+    EXPECT_TRUE(well_formed(C::setop_intersect_first));
+    EXPECT_TRUE(well_formed(C::setop_intersect_after_union));
+    EXPECT_TRUE(well_formed(C::setop_intersect_after_except));
 
     EXPECT_FALSE(well_formed(C::setop_operand_where_malformed));
     EXPECT_FALSE(well_formed(C::setop_operand_unknown_combine));

@@ -105,11 +105,6 @@ namespace storm::orm::query_builder {
     concept SpecSetOpOpsKnown =
             SetOpOperandOpKnown<Spec, 1> && SetOpOperandOpKnown<Spec, 2> && SetOpOperandOpKnown<Spec, 3>;
 
-    // The chain returns the same rows on every backend (#870): no INTERSECT after another operator.
-    // Storm emits no parentheses; SQLite reads the chain left to right, PostgreSQL binds INTERSECT tighter.
-    template <auto Spec>
-    concept SpecSetOpPortable = Spec.setop.is_portable_chain();
-
     template <
             typename Model,
             auto spec,
@@ -117,8 +112,7 @@ namespace storm::orm::query_builder {
             typename ConnType = storm::db::sqlite::Connection>
         requires SpecWithinLimits<spec> && SpecWellFormed<spec> && SpecAggregatesWellFormed<spec> &&
                  (spec.join.enabled || SpecValuesFit<Model, spec>) && SpecHavingValuesFit<Model, spec> &&
-                 SpecSetOpShape<spec> && SpecSetOpNoTopLevelFilter<spec> && SpecSetOpOpsKnown<spec> &&
-                 SpecSetOpPortable<spec>
+                 SpecSetOpShape<spec> && SpecSetOpNoTopLevelFilter<spec> && SpecSetOpOpsKnown<spec>
     class QueryBuilder {
         // typed_value_as (a value in its field's type) is a free function in query_builder_values.hpp (#871).
 
