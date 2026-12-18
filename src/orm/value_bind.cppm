@@ -127,13 +127,11 @@ export namespace storm::orm::utilities {
             return out;
         }
 
-        // Reads exactly Width ASCII digits at `pos`; nullopt when the text is too short or has a
-        // non-digit there. These readers sit on the noexcept extract path, so they must never throw (#920).
+        // Reads exactly Width ASCII digits at `pos`; nullopt when one is not a digit. The caller
+        // guarantees s.size() >= pos + Width (read_ymd / string_to_tp check the whole length first).
+        // These readers sit on the noexcept extract path, so they must never throw (#920).
         template <std::size_t Width>
         [[nodiscard]] inline auto read_digits(std::string_view s, std::size_t pos) noexcept -> std::optional<int> {
-            if (s.size() < pos + Width) {
-                return std::nullopt;
-            }
             int val = 0;
             for (std::size_t i = pos; i < pos + Width; ++i) {
                 if (s[i] < '0' || s[i] > '9') {
@@ -150,16 +148,16 @@ export namespace storm::orm::utilities {
             if (s.size() < DATE_LEN || s[4] != '-' || s[7] != '-') {
                 return std::nullopt;
             }
-            const auto y = read_digits<4>(s, 0);
-            const auto m = read_digits<2>(s, 5);
-            const auto d = read_digits<2>(s, 8);
-            if (!y || !m || !d) {
+            const auto year_val  = read_digits<4>(s, 0);
+            const auto month_val = read_digits<2>(s, 5);
+            const auto day_val   = read_digits<2>(s, 8);
+            if (!year_val || !month_val || !day_val) {
                 return std::nullopt;
             }
             const std::chrono::year_month_day ymd{
-                    std::chrono::year{*y},
-                    std::chrono::month{static_cast<unsigned>(*m)},
-                    std::chrono::day{static_cast<unsigned>(*d)}
+                    std::chrono::year{*year_val},
+                    std::chrono::month{static_cast<unsigned>(*month_val)},
+                    std::chrono::day{static_cast<unsigned>(*day_val)}
             };
             return ymd.ok() ? std::optional{ymd} : std::nullopt;
         }
@@ -196,15 +194,15 @@ export namespace storm::orm::utilities {
             if (s.size() < DATE_TIME_LEN || s[10] != ' ' || s[13] != ':' || s[16] != ':') {
                 return {};
             }
-            const auto ymd = read_ymd(s);
-            const auto h   = read_digits<2>(s, 11);
-            const auto mi  = read_digits<2>(s, 14);
-            const auto sec = read_digits<2>(s, 17);
-            if (!ymd || !h || !mi || !sec || *h >= HOURS_PER_DAY || *mi >= SIXTY || *sec >= SIXTY) {
+            const auto ymd    = read_ymd(s);
+            const auto hour   = read_digits<2>(s, 11);
+            const auto minute = read_digits<2>(s, 14);
+            const auto second = read_digits<2>(s, 17);
+            if (!ymd || !hour || !minute || !second || *hour >= HOURS_PER_DAY || *minute >= SIXTY || *second >= SIXTY) {
                 return {};
             }
-            return std::chrono::sys_days{*ymd} + std::chrono::hours{*h} + std::chrono::minutes{*mi} +
-                   std::chrono::seconds{*sec};
+            return std::chrono::sys_days{*ymd} + std::chrono::hours{*hour} + std::chrono::minutes{*minute} +
+                   std::chrono::seconds{*second};
         }
 
     } // namespace chrono_conv
