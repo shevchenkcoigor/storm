@@ -131,6 +131,13 @@ auto result = message_qs.left_join<fields::Message.sender>().select().execute();
 **Use when**: You want all messages, even those without senders
 **Note**: FK fields must use `std::optional<User>` for NULL safety
 
+A row the LEFT JOIN did not match comes back as `std::nullopt`. Storm tells a miss from a
+match by the joined target's **primary-key** column (its first key part, for a composite
+key), which is never NULL on a matched row. Before #900 it tested the target's first
+declared column instead, so a matched target whose first member is a NULL
+`std::optional` (`struct City { std::optional<std::string> nickname; [[= primary]] int id; }`)
+was also returned as `std::nullopt`.
+
 ## Many-to-Many Joins (#203)
 
 Many-to-many relationships use a container field annotated with `many_to_many<>`

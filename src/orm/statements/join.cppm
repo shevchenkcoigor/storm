@@ -13,6 +13,7 @@ import storm_std_meta;
 import storm_orm_field_attr;
 import storm_orm_statements_base;
 import storm_orm_statements_extract;
+import storm_orm_statements_field_names;
 import storm_orm_statements_join_grammar;
 import storm_orm_statements_orderby;
 import storm_orm_utilities;
@@ -259,6 +260,17 @@ export namespace storm::orm::statements {
     template <typename RelatedBase, typename Related, int ColOffset, std::size_t I>
     consteval auto relation_column_offset() -> int {
         return relation_column_offset_impl<RelatedBase, Related, ColOffset>(std::make_index_sequence<I>{});
+    }
+
+    // SQL column position of RelatedBase's primary key (its first part, for a composite
+    // key) inside a joined block starting at ColOffset (#900). A LEFT JOIN that found no
+    // row leaves every column of the block NULL, and a matched row never has a NULL key,
+    // so this column — not the block's first one, which is whatever member the target
+    // declares first — is the one that tells a match from a miss.
+    template <typename RelatedBase, typename Related, int ColOffset>
+    consteval auto relation_primary_key_column() -> int {
+        constexpr std::size_t pk_index = FieldNameGrammar<RelatedBase>::index_of(RelatedBase::primary_key_);
+        return relation_column_offset<RelatedBase, Related, ColOffset, pk_index>();
     }
 
     // Extract one related/owner member from its (compile-time) SQL column
@@ -796,8 +808,11 @@ export namespace storm::orm::statements {
             constexpr int         col_offset  = static_cast<int>(column_offsets_[Idx]);
 
             if constexpr (utilities::is_optional_v<RawFKFieldType>) {
-                // Optional FK: NULL first joined column means no match → set nullopt
-                if (stmt->is_null(col_offset)) {
+                // Optional FK: a NULL key column means the LEFT JOIN found no row → nullopt.
+                // The key, not the block's first column: that one is NULL on a matched
+                // row whenever the target declares a nullable member first (#900).
+                constexpr int pk_col = relation_primary_key_column<FKBase_at<Idx>, FK_type<Idx>, col_offset>();
+                if (stmt->is_null(pk_col)) {
                     obj.[:FKField:] = std::nullopt;
                 } else {
                     FK_type<Idx> fk_inner{};

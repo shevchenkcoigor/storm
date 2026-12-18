@@ -70,14 +70,16 @@ export namespace storm::orm::statements {
 
         // Position of `member` within Base::all_members_ — the Index the per-member
         // writers here take. A SET list arrives as a member pack, and naming an FK's
-        // inner type needs a constant Index, so each element is converted here.
+        // inner type needs a constant Index, so each element is converted here. The
+        // JOIN extractor also uses it to find a joined target's primary key and test
+        // that column for the LEFT JOIN miss (#900, relation_primary_key_column).
         static consteval auto index_of(std::meta::info member) -> std::size_t {
             for (std::size_t i = 0; i < Base::all_members_.size(); ++i) {
                 if (Base::all_members_[i] == member) {
                     return i;
                 }
             }
-            std::unreachable(); // guarded by the caller's is_settable_member()
+            std::unreachable(); // callers pass a member of Base: a settable member or the PK
         }
 
         // The UPDATE and upsert SET-list writer (#899). Appends one assignment per SQL
