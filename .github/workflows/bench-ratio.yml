@@ -111,7 +111,7 @@ jobs:
         run: cmake --build --preset ninja-release --target storm_bench storm_anchors
 
       - name: Upload binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           # No run_attempt in this name (unlike the per-category upload below,
           # which needs it): "Re-run failed jobs" bumps run_attempt for the
@@ -274,7 +274,7 @@ jobs:
         # ratio_gate.py's exit 2 on a partial match) — keep them on a failed run too, since
         # they're exactly the evidence needed to see which benchmark drifted.
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bench-ratio-${{ matrix.category }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |

@@ -686,7 +686,7 @@ jobs:
 
       - name: Upload HTML coverage report
         if: always() && env.RUN_HEAVY != 'false'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-html
           path: build/debug/coverage/html-filtered/
@@ -803,7 +803,7 @@ jobs:
 
       - name: Upload fuzz logs and crash inputs
         if: failure() && env.RUN_HEAVY != 'false'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-smoke
           # Listed explicitly: the scratch working directories can hold files with names upload-artifact rejects.
