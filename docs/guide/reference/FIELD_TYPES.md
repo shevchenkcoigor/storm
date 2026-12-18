@@ -767,7 +767,11 @@ QuerySet<User>().update(u).execute();
   clock read — the call compiles away.
 
 The column maps to `TIMESTAMP` (PostgreSQL) / `TEXT` (SQLite) and round-trips via the
-existing `time_point` ↔ `"YYYY-MM-DD HH:MM:SS"` conversion.
+existing `time_point` ↔ `"YYYY-MM-DD HH:MM:SS"` conversion. Text after the seconds (a PostgreSQL
+fraction or zone) is ignored. Text in a `date` / `time_point` column that does not match the format
+(`"N/A"`, `"2024"`, month 13, hour 24, ...) reads as the default value (`year_month_day{}` / the
+epoch `time_point{}`) instead of an error or a crash (#920); SQLite is dynamically typed, so a database
+written by another tool can hold such text.
 
 ## Many-to-Many Container Fields (`many_to_many<>` / `many_to_many_through`)
 
