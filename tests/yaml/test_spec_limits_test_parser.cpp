@@ -126,13 +126,14 @@ namespace {
     // Set-op chains (#870): the positive controls, then each spelling the builder must reject.
     static_assert(Buildable<C::setop_two> && Buildable<C::setop_whole_table> && Buildable<C::setop_four>);
     static_assert(Buildable<C::setop_intersect_first> && Buildable<C::setop_repeated_operands>);
+    // An INTERSECT after another operator builds too: it reads left to right on both backends (#908).
+    static_assert(Buildable<C::setop_intersect_after_union> && Buildable<C::setop_intersect_after_except>);
     static_assert(!Buildable<C::setop_five> && !Buildable<C::setop_one_operand>);
     static_assert(!Buildable<C::setop_unknown_op> && !Buildable<C::setop_missing_op>);
     static_assert(!Buildable<C::setop_op_on_first> && !Buildable<C::setop_unknown_operand_key>);
     static_assert(!Buildable<C::setop_legacy_type> && !Buildable<C::setop_non_object_operand>);
     static_assert(!Buildable<C::setop_operand_where_twice> && !Buildable<C::setop_operand_where_malformed>);
     static_assert(!Buildable<C::setop_operand_where_over_cap> && !Buildable<C::setop_value_misfit>);
-    static_assert(!Buildable<C::setop_intersect_after_union> && !Buildable<C::setop_intersect_after_except>);
     static_assert(!Buildable<C::setop_with_where> && !Buildable<C::setop_with_join>);
     static_assert(!Buildable<C::setop_where_after> && !Buildable<C::setop_repeated_operands_with_where>);
     static_assert(!Buildable<C::setop_operand_where_empty> && !Buildable<C::setop_operand_unknown_combine>);

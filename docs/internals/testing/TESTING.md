@@ -323,12 +323,10 @@ aggregate or field. Names in the YAML are resolved by reflection at compile time
   result. Each of these is a compile error rather than a silent fallback (the old builder ran INTERSECT for
   any unknown type): fewer than 2 or more than 4 operands, an `op` on the first operand, a later operand
   without one, an unknown `op`, an unknown key in `setop:` or an operand (the old `type:` among them), a
-  top-level `where:` / `join:` beside `setop:` (it would not say which operand it filters), and a chain with
-  an `intersect` after any other operator. That last rule is about **portability**: Storm emits the
-  compound SELECT without parentheses; SQLite evaluates it left to right, PostgreSQL binds `INTERSECT`
-  tighter, so `A UNION B INTERSECT C` returns different rows per backend (pinned by
-  `SetOpTest.IntersectAfterUnionFollowsEachBackendsPrecedence` in `tests/query/test_setop.cpp`). An
-  `INTERSECT`-only prefix (`A INTERSECT B INTERSECT C UNION D`) reads the same on both. `expected_sql` is
+  top-level `where:` / `join:` beside `setop:` (it would not say which operand it filters). A chain with
+  an `intersect` after another operator is accepted (#908; it was a compile error under #870): the library
+  evaluates every chain left to right on both backends (see the cookbook's Set Operations), and
+  `setop_intersect_after_union_left_to_right` / `setop_intersect_after_except_left_to_right` pin it. `expected_sql` is
   accepted; `expected.first` over several rows needs an `order_by` (asserted by the runner).
 - **Conditional writes and upsert (#871)** — five query types in the crud slice, all on SQLite and
   PostgreSQL (`tests/test_cases/writes.yaml`):

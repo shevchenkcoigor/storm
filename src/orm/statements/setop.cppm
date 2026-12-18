@@ -129,11 +129,28 @@ export namespace storm::orm::statements {
         }
 
       private:
+        // #908: a chain reads left to right on every backend. SQLite already does; PostgreSQL binds
+        // INTERSECT tighter than UNION / EXCEPT, so there each INTERSECT that follows another
+        // operator closes a parenthesis around everything before it: (A UNION B) INTERSECT C.
+        // All the opening parentheses go first, ((A UNION B) INTERSECT C EXCEPT D) INTERSECT E.
+        // Operand SQL and bind order are unchanged; ORDER BY / LIMIT still apply to the whole.
         [[nodiscard]] auto build_combined_sql() const -> std::string {
             std::string sql;
 
+            if constexpr (db::SupportsPgDialect<ConnType>) {
+                for (std::size_t i = 1; i < operators_.size(); ++i) {
+                    if (closes_group(i)) {
+                        sql += '(';
+                    }
+                }
+            }
             for (std::size_t i = 0; i < operands_.size(); ++i) {
                 if (i > 0) {
+                    if constexpr (db::SupportsPgDialect<ConnType>) {
+                        if (closes_group(i - 1)) {
+                            sql += ')';
+                        }
+                    }
                     sql += op_to_sql(operators_[i - 1]);
                 }
                 sql += operands_[i].sql;
@@ -190,6 +207,12 @@ export namespace storm::orm::statements {
 
             stmt_ptr->reset();
             return results;
+        }
+
+        // Operator `op_index` is an INTERSECT that follows another operator (#908).
+        [[nodiscard]] auto closes_group(std::size_t op_index) const -> bool {
+            return op_index > 0 && operators_[op_index] == SetOpType::Intersect &&
+                   operators_[op_index - 1] != SetOpType::Intersect;
         }
 
         static constexpr auto op_to_sql(SetOpType op) -> std::string_view {

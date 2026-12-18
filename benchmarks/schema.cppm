@@ -491,8 +491,8 @@ export namespace storm::benchmark {
     };
 
     // ========================================================================
-    // SetOpSpec — a chain of 2..MAX_OPERANDS operands, `setop: {operands: [...]}` (#870). The chain is
-    // one flat compound SELECT, evaluated as each backend reads it; see is_portable_chain().
+    // SetOpSpec — a chain of 2..MAX_OPERANDS operands, `setop: {operands: [...]}` (#870), evaluated
+    // left to right on every backend (#908).
     // ========================================================================
     struct SetOpSpec {
         bool                                       enabled      = false;
@@ -533,21 +533,6 @@ export namespace storm::benchmark {
                 roots[i] = operand.root;
             }
             return pool.is_forest_well_formed(roots, stored_operand_count());
-        }
-
-        // The chain means the same rows on every backend. Storm emits it without parentheses; SQLite
-        // reads a compound SELECT left to right, while PostgreSQL binds INTERSECT tighter than UNION /
-        // EXCEPT. The two agree exactly when no INTERSECT follows another operator, so A INTERSECT B
-        // UNION C is portable and A UNION B INTERSECT C is not.
-        [[nodiscard]] constexpr auto is_portable_chain() const -> bool {
-            bool other_op_seen = false;
-            for (std::size_t i = 1; i < stored_operand_count(); ++i) {
-                const bool intersect = operands[i].op == "intersect";
-                if (intersect && other_op_seen)
-                    return false;
-                other_op_seen = other_op_seen || !intersect;
-            }
-            return true;
         }
     };
 
