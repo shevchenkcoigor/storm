@@ -107,14 +107,6 @@ export namespace storm::orm::utilities {
 
     namespace chrono_conv {
 
-        inline auto parse_int(std::string_view sv) -> int {
-            int val = 0;
-            for (char const c : sv) {
-                val = (val * 10) + (c - '0');
-            }
-            return val;
-        }
-
         // year_month_day → "YYYY-MM-DD"
         inline auto ymd_to_string(std::chrono::year_month_day ymd) -> std::string {
             // The sign counts toward the 4-character year field, as "{:04d}" rendered it.
@@ -135,13 +127,46 @@ export namespace storm::orm::utilities {
             return out;
         }
 
-        // "YYYY-MM-DD" → year_month_day
-        inline auto string_to_ymd(std::string_view s) -> std::chrono::year_month_day {
-            return std::chrono::year_month_day{
-                    std::chrono::year{parse_int(s.substr(0, 4))},
-                    std::chrono::month{static_cast<unsigned>(parse_int(s.substr(5, 2)))},
-                    std::chrono::day{static_cast<unsigned>(parse_int(s.substr(8, 2)))}
+        // Reads exactly Width ASCII digits at `pos`; nullopt when the text is too short or has a
+        // non-digit there. These readers sit on the noexcept extract path, so they must never throw (#920).
+        template <std::size_t Width>
+        [[nodiscard]] inline auto read_digits(std::string_view s, std::size_t pos) noexcept -> std::optional<int> {
+            if (s.size() < pos + Width) {
+                return std::nullopt;
+            }
+            int val = 0;
+            for (std::size_t i = pos; i < pos + Width; ++i) {
+                if (s[i] < '0' || s[i] > '9') {
+                    return std::nullopt;
+                }
+                val = (val * 10) + (s[i] - '0');
+            }
+            return val;
+        }
+
+        // "YYYY-MM-DD" at the start of `s` → a valid date; nullopt for anything else.
+        [[nodiscard]] inline auto read_ymd(std::string_view s) noexcept -> std::optional<std::chrono::year_month_day> {
+            constexpr std::size_t DATE_LEN = 10; // "YYYY-MM-DD"; the separator reads below stay in bounds
+            if (s.size() < DATE_LEN || s[4] != '-' || s[7] != '-') {
+                return std::nullopt;
+            }
+            const auto y = read_digits<4>(s, 0);
+            const auto m = read_digits<2>(s, 5);
+            const auto d = read_digits<2>(s, 8);
+            if (!y || !m || !d) {
+                return std::nullopt;
+            }
+            const std::chrono::year_month_day ymd{
+                    std::chrono::year{*y},
+                    std::chrono::month{static_cast<unsigned>(*m)},
+                    std::chrono::day{static_cast<unsigned>(*d)}
             };
+            return ymd.ok() ? std::optional{ymd} : std::nullopt;
+        }
+
+        // "YYYY-MM-DD" → year_month_day; malformed text yields the default value, never an exception.
+        inline auto string_to_ymd(std::string_view s) noexcept -> std::chrono::year_month_day {
+            return read_ymd(s).value_or(std::chrono::year_month_day{});
         }
 
         // system_clock::time_point → "YYYY-MM-DD HH:MM:SS"
@@ -162,16 +187,24 @@ export namespace storm::orm::utilities {
             return out;
         }
 
-        // "YYYY-MM-DD HH:MM:SS" → system_clock::time_point
-        inline auto string_to_tp(std::string_view s) -> std::chrono::system_clock::time_point {
-            auto ymd = std::chrono::year_month_day{
-                    std::chrono::year{parse_int(s.substr(0, 4))},
-                    std::chrono::month{static_cast<unsigned>(parse_int(s.substr(5, 2)))},
-                    std::chrono::day{static_cast<unsigned>(parse_int(s.substr(8, 2)))}
-            };
-            auto dp = std::chrono::sys_days{ymd};
-            return dp + std::chrono::hours{parse_int(s.substr(11, 2))} +
-                   std::chrono::minutes{parse_int(s.substr(14, 2))} + std::chrono::seconds{parse_int(s.substr(17, 2))};
+        // "YYYY-MM-DD HH:MM:SS" → system_clock::time_point. Text after the seconds (a PG fraction
+        // or zone) is ignored; malformed text yields the default value, never an exception.
+        inline auto string_to_tp(std::string_view s) noexcept -> std::chrono::system_clock::time_point {
+            constexpr std::size_t DATE_TIME_LEN = 19; // "YYYY-MM-DD HH:MM:SS"
+            constexpr int         HOURS_PER_DAY = 24;
+            constexpr int         SIXTY         = 60;
+            if (s.size() < DATE_TIME_LEN || s[10] != ' ' || s[13] != ':' || s[16] != ':') {
+                return {};
+            }
+            const auto ymd = read_ymd(s);
+            const auto h   = read_digits<2>(s, 11);
+            const auto mi  = read_digits<2>(s, 14);
+            const auto sec = read_digits<2>(s, 17);
+            if (!ymd || !h || !mi || !sec || *h >= HOURS_PER_DAY || *mi >= SIXTY || *sec >= SIXTY) {
+                return {};
+            }
+            return std::chrono::sys_days{*ymd} + std::chrono::hours{*h} + std::chrono::minutes{*mi} +
+                   std::chrono::seconds{*sec};
         }
 
     } // namespace chrono_conv

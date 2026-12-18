@@ -20,6 +20,9 @@ namespace {
     static_assert(is_chrono_duration_v<std::chrono::minutes>);
     static_assert(BindableType<std::optional<std::chrono::year_month_day>>);
     static_assert(!BindableType<NotBindable>);
+    // #920: the readers run on the noexcept extract path, so they must never throw.
+    static_assert(noexcept(chrono_conv::string_to_ymd(std::string_view{})));
+    static_assert(noexcept(chrono_conv::string_to_tp(std::string_view{})));
 
     // ── storm_orm_stitch_key ─────────────────────────────────────────────────────
     static_assert(StitchKey::MAX_PARTS == 4, "StitchKey holds at most four 8-byte parts");
@@ -38,6 +41,59 @@ TEST(UtilitiesModules, ValueBindRoundTripsTimePointThroughChronoConv) {
     const auto text = chrono_conv::tp_to_string(tp);
     EXPECT_EQ(text, "2026-10-22 13:04:05");
     EXPECT_TRUE(chrono_conv::string_to_tp(text) == tp);
+}
+
+// #920: text a foreign writer left in a date column must not terminate the process.
+TEST(UtilitiesModules, MalformedDateTextYieldsDefaultInsteadOfThrowing) {
+    for (const std::string_view bad :
+         {"N/A",
+          "2024",
+          "2024-01",
+          "2024-01-",
+          "abcd-ef-gh",
+          "2024/01/15",
+          "2024-13-01",
+          "2024-02-30",
+          "2024-00-10",
+          "-",
+          "  ",
+          ""}) {
+        EXPECT_TRUE(chrono_conv::string_to_ymd(bad) == std::chrono::year_month_day{}) << bad;
+    }
+}
+
+TEST(UtilitiesModules, MalformedTimePointTextYieldsDefaultInsteadOfThrowing) {
+    for (const std::string_view bad :
+         {"N/A",
+          "2024",
+          "2024-01-15",
+          "2024-01-15 10",
+          "2024-01-15 10:30",
+          "2024-01-15 10:30:",
+          "2024-01-15 ab:cd:ef",
+          "2024-13-15 10:30:00",
+          "2024-01-15T10:30:00",
+          "garbage garbage garbage",
+          "",
+          "2024-01-15 24:00:00",
+          "2024-01-15 10:60:00",
+          "2024-01-15 10:30:60",
+          "2024-01-15 99:99:99"}) {
+        EXPECT_TRUE(chrono_conv::string_to_tp(bad) == std::chrono::system_clock::time_point{}) << bad;
+    }
+}
+
+TEST(UtilitiesModules, WellFormedDateAndTimePointTextStillParses) {
+    using namespace std::chrono;
+    const year_month_day expected_date{year{2024} / 2 / 29};
+    EXPECT_TRUE(chrono_conv::string_to_ymd("2024-02-29") == expected_date);
+    const auto expected_tp = sys_days{year{2024} / 1 / 15} + hours{10} + minutes{30} + seconds{45};
+    EXPECT_TRUE(chrono_conv::string_to_tp("2024-01-15 10:30:45") == expected_tp);
+    // Text after the seconds (PG fraction / zone) is ignored, and so is text after a date.
+    EXPECT_TRUE(chrono_conv::string_to_tp("2024-01-15 10:30:45.123456") == expected_tp);
+    EXPECT_TRUE(chrono_conv::string_to_tp("2024-01-15 10:30:45+00") == expected_tp);
+    const year_month_day jan15{year{2024} / 1 / 15};
+    EXPECT_TRUE(chrono_conv::string_to_ymd("2024-01-15 10:30:45") == jan15);
 }
 
 TEST(UtilitiesModules, ZeroPaddedPadsToWidthAndNeverTruncates) {
