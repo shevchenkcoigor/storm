@@ -36,14 +36,16 @@ export namespace storm::orm::statements {
             first = false;
         }
 
-        // (col1, col2, ...) — conflict-target column list, FK "_id"-aware (#422).
+        // (col1, col2, ...) — conflict-target column list, FK "_id"-aware (#422). An FK to a
+        // composite-PK target names every "<member>_<part>" column it spans (#934), the
+        // columns its unique index / UniqueIndex<> actually covers.
         template <std::meta::info... Target, typename Buf> static consteval void write_conflict_target(Buf& result) {
             result.append("(");
             bool first = true;
             (
                     [&] {
                         append_separator(result, first);
-                        meta::append_column_name(result, Target);
+                        Names::template append_column_names_of<Names::index_of(Target)>(result);
                     }(),
                     ...
             );

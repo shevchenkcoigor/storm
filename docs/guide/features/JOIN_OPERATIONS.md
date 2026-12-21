@@ -476,6 +476,12 @@ INNER JOIN "orderline" t2
 Matching only the first part would silently join rows that share it but differ
 later, so all parts are always compared.
 
+The target side names the target's own key columns, so a key part that is itself
+an FK is its `_id` column (#831). For `StockEntry { [[= primary_part]][[= fk<>]] Person
+warehouse; [[= primary_part]] int sku; }`, a `[[= fk<>]] StockEntry entry` joins as
+`t2."warehouse_id" = t1."entry_warehouse" AND t2."sku" = t1."entry_sku"` (the local
+columns follow the FK rule above: the target part's bare identifier).
+
 ### Junction tables (m2m)
 
 A composite side contributes one junction column per PK part, `<Side>_<part>`.

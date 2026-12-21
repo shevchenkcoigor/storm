@@ -587,11 +587,11 @@ export namespace storm::orm::statements {
         // LCOV_EXCL_STOP
 
         // Byte size of the AND-joined ON clause body for FK index Is:
-        // "<part1> = t1.<fk>_<part1> AND <part2> = t1.<fk>_<part2> ..." (target-side
-        // identifiers are the target's OWN PK column names — never suffixed; only the
-        // local side goes through the composite naming convention, #504). N == 1
-        // collapses to EXACTLY "<pk> = t1.<fk>_id" — byte-identical to the pre-#504
-        // single-column clause.
+        // "<part1> = t1.<fk>_<part1> AND <part2> = t1.<fk>_<part2> ..." (target side: the
+        // target's OWN PK column names, via column_name_size — a key part that is itself
+        // an FK is the column "<part>_id", #831; only the local side goes through the
+        // composite naming convention, #504). N == 1 collapses to EXACTLY
+        // "<pk> = t1.<fk>_id" — byte-identical to the pre-#504 single-column clause.
         template <std::size_t Is> static consteval auto fk_on_clause_body_size() -> std::size_t {
             using utilities::numeric::digits_of;
             using utilities::sql_len::AND;
@@ -604,7 +604,7 @@ export namespace storm::orm::statements {
                     // alias's digit width + ".".
                     total += AND + 1 + digits_of(Is + 2) + 1;
                 }
-                total += storm::meta::identifier_size(std::meta::identifier_of(target_pk[p]));
+                total += storm::meta::column_name_size(target_pk[p]);
                 total += 6; // " = t1."
                 total += storm::meta::fk_column_name_size_for_part(FKFields...[Is], target_pk, p);
             }
@@ -640,7 +640,7 @@ export namespace storm::orm::statements {
                     result.append_uint(Is + 2);
                     result.append(".");
                 }
-                storm::meta::append_identifier(result, std::meta::identifier_of(target_pk[p]));
+                storm::meta::append_column_name(result, target_pk[p]);
                 result.append(" = t1.");
                 storm::meta::append_fk_column_name_for_part(result, FKFields...[Is], target_pk, p);
             }

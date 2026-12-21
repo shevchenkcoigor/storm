@@ -399,6 +399,44 @@ struct BothSidesLink {
     [[= storm::fk<>]] ShelfCode code;
 };
 
+// #898/#934 — a `unique` FK to a composite-PK target. The member spans two columns,
+// "line_order_id" and "line_product_id"; its unique index, its column-level UNIQUE and
+// an ON CONFLICT naming it must all list both. Spelling "line_id" names a column the
+// table does not have.
+struct UniqueLineTicket {
+    [[= primary]] int id{};
+    [[= storm::unique]][[= storm::fk<>]] OrderLine line;
+    std::string label;
+};
+
+// #934 — a composite FK listed in an Index<> and a UniqueIndex<>. Each must expand the
+// member to its two key-part columns; the UniqueIndex is also an ON CONFLICT target.
+struct IndexedLineTicket {
+    [[= primary]] int id{};
+    [[= storm::fk<>]] OrderLine line;
+    std::string label;
+    int batch{};
+
+    using storm_indexes = std::tuple<storm::UniqueIndex<^^IndexedLineTicket::line, ^^IndexedLineTicket::label>,
+                                     storm::Index<^^IndexedLineTicket::batch, ^^IndexedLineTicket::line>>;
+};
+
+// #831 — an FK onto a composite-key target one of whose key parts is itself an FK
+// (StockEntry::warehouse -> Person). The target-side column of that part is
+// "warehouse_id"; the local columns are "entry_warehouse" and "entry_sku".
+struct StockMovement {
+    [[= primary]] int id{};
+    [[= storm::fk<>]] StockEntry entry;
+    int delta{};
+};
+
+// #831 — the nullable twin, for LEFT JOIN.
+struct OptionalStockMovement {
+    [[= primary]] int id{};
+    [[= storm::fk<>]] std::optional<StockEntry> entry;
+    int delta{};
+};
+
 // fields:: selector proxies (#518) — two mechanical lines per model, no field
 // names, so they cannot drift when a model gains or loses a member.
 namespace fields {
@@ -441,6 +479,15 @@ inline constexpr auto ShelfOwner = storm::fields_of<::ShelfOwner>;
 inline constexpr auto FkPartEntry = storm::fields_of<::FkPartEntry>;
 
 inline constexpr auto BothSidesOwner = storm::fields_of<::BothSidesOwner>;
+
+// #898/#934/#831 — FK column naming.
+inline constexpr auto UniqueLineTicket = storm::fields_of<::UniqueLineTicket>;
+
+inline constexpr auto IndexedLineTicket = storm::fields_of<::IndexedLineTicket>;
+
+inline constexpr auto StockMovement = storm::fields_of<::StockMovement>;
+
+inline constexpr auto OptionalStockMovement = storm::fields_of<::OptionalStockMovement>;
 } // namespace fields
 
 #endif // STORM_TESTS_TEST_COMPOSITE_PK_MODELS_H
