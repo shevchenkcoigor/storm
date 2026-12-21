@@ -996,6 +996,138 @@ namespace {
         EXPECT_TRUE(conn_result->is_open());
     }
 
+    // Issue #887: a PGconn the server dropped (restart, idle kill) keeps
+    // its non-null handle, so is_open() must ask libpq for the status, not test the pointer.
+    TEST_F(PgConnectionAccessorTest, IsOpenFalseWhenStatusBad) {
+        auto conn_result = open_test_conn();
+        ASSERT_TRUE(conn_result.has_value());
+        ASSERT_NE(conn_result->get(), nullptr);
+
+        FakePqConfig::status_returns(CONNECTION_BAD);
+        EXPECT_FALSE(conn_result->is_open());
+
+        FakePqConfig::status_returns(CONNECTION_OK);
+        EXPECT_TRUE(conn_result->is_open());
+    }
+
+    // Issue #887: a server-closed idle connection still reports CONNECTION_OK until
+    // libpq reads the peer's EOF. is_open() must poll the socket and, when it is
+    // readable, let PQconsumeInput read it — which is what flips the status.
+    TEST_F(PgConnectionAccessorTest, IsOpenConsumesReadableSocket) {
+        auto conn_result = open_test_conn();
+        ASSERT_TRUE(conn_result.has_value());
+
+        FakePqApi::plan.readable             = true;
+        FakePqApi::plan.status_after_consume = CONNECTION_BAD;
+        EXPECT_FALSE(conn_result->is_open());
+        EXPECT_EQ(FakePqApi::plan.consume_input_calls, 1);
+    }
+
+    // A failed PQconsumeInput ends the drain; the status libpq then reports decides.
+    TEST_F(PgConnectionAccessorTest, IsOpenStopsWhenConsumeInputFails) {
+        auto conn_result = open_test_conn();
+        ASSERT_TRUE(conn_result.has_value());
+
+        FakePqApi::plan.readable             = true;
+        FakePqApi::plan.consume_input_result = 0;
+        EXPECT_TRUE(conn_result->is_open()); // status was left CONNECTION_OK
+        EXPECT_EQ(FakePqApi::plan.consume_input_calls, 1);
+    }
+
+    // The drain is bounded: a socket that stays readable while the connection stays
+    // healthy (a stream of NOTIFYs) costs at most MAX_INPUT_DRAINS (4, private) reads.
+    TEST_F(PgConnectionAccessorTest, IsOpenDrainIsBounded) {
+        auto conn_result = open_test_conn();
+        ASSERT_TRUE(conn_result.has_value());
+
+        FakePqApi::plan.readable = true;
+        EXPECT_TRUE(conn_result->is_open());
+        EXPECT_EQ(FakePqApi::plan.consume_input_calls, 4);
+    }
+
+    // An idle healthy connection has nothing to read: no PQconsumeInput, still open.
+    TEST_F(PgConnectionAccessorTest, IsOpenTrueWhenSocketQuiet) {
+        auto conn_result = open_test_conn();
+        ASSERT_TRUE(conn_result.has_value());
+
+        FakePqApi::plan.readable = false;
+        EXPECT_TRUE(conn_result->is_open());
+        EXPECT_EQ(FakePqApi::plan.consume_input_calls, 0);
+    }
+
+    TEST_F(PgConnectionAccessorTest, IsOpenFalseWhenNoSocket) {
+        auto conn_result = open_test_conn();
+        ASSERT_TRUE(conn_result.has_value());
+
+        FakePqApi::plan.socket = -1;
+        EXPECT_FALSE(conn_result->is_open());
+    }
+
+    // Issue #887, end to end on the live server: terminate this connection's backend
+    // from another session; the idle connection must then report closed — no query
+    // sent on it first. pg_terminate_backend(pid, timeout) (PG 14+) waits until the
+    // backend has exited; the short retry only absorbs the socket close reaching us.
+    TEST_F(PgConnectionAccessorTest, IsOpenFalseAfterServerTerminatesBackend) {
+        auto conn_result = open_test_conn();
+        ASSERT_TRUE(conn_result.has_value());
+        ASSERT_TRUE(conn_result->is_open());
+
+        auto admin = open_admin();
+        ASSERT_TRUE(admin.has_value());
+        const int pid = PQbackendPID(conn_result->get());
+        // Read the result: 'f' means the backend did not exit within the timeout, which
+        // would otherwise surface only as the vaguer "still reports open" below.
+        PGresult* res = PQexec(admin->get(), std::format("SELECT pg_terminate_backend({}, 5000)", pid).c_str());
+        ASSERT_NE(res, nullptr);
+        const bool        tuples     = PQresultStatus(res) == PGRES_TUPLES_OK;
+        const std::string terminated = tuples ? PQgetvalue(res, 0, 0) : PQresultErrorMessage(res);
+        PQclear(res);
+        ASSERT_TRUE(tuples) << terminated;
+        ASSERT_EQ(terminated, "t") << "pg_terminate_backend did not finish within 5 s";
+
+        bool open = true;
+        for (int i = 0; i < 200 && open; ++i) {
+            open = conn_result->is_open();
+            if (open) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{10});
+            }
+        }
+        EXPECT_FALSE(open) << "a server-terminated connection still reports open";
+    }
+
+    TEST_F(PgConnectionAccessorTest, IsOpenFalseWhenHandleNull) {
+        auto conn_result = open_test_conn();
+        ASSERT_TRUE(conn_result.has_value());
+
+        auto moved = std::move(*conn_result);
+        EXPECT_FALSE(conn_result->is_open()); // NOLINT(bugprone-use-after-move) -- intentional moved-from check
+        EXPECT_TRUE(moved.is_open());
+    }
+
+    // Issue #887: validate_on_checkout must drop an idle connection whose status went
+    // bad instead of handing it out. The replacement open() sees the same armed
+    // CONNECTION_BAD, so the checkout fails — what matters is that the dead
+    // connection was discarded and a fresh connectdb() was attempted.
+    TEST_F(PgConnectionAccessorTest, PoolCheckoutDiscardsDeadConnection) {
+        auto pool = storm::db::ConnectionPool<FakeConn>::create(
+                connstr_, {.min_connections = 1, .max_connections = 2, .validate_on_checkout = true}
+        );
+        ASSERT_TRUE(pool.has_value()) << pool.error().message();
+        {
+            auto conn = pool->checkout();
+            ASSERT_TRUE(conn.has_value()) << conn.error().message();
+        }
+        ASSERT_EQ(pool->size(), 1);
+
+        FakePqConfig::reset();
+        FakePqConfig::status_returns(CONNECTION_BAD);
+        auto conn = pool->checkout();
+
+        EXPECT_FALSE(conn.has_value()) << "a dead connection was handed out";
+        EXPECT_EQ(FakePqConfig::get_connectdb_call_count(), 1);
+        EXPECT_EQ(pool->size(), 0);
+    }
+
     // ============================================================================
     // Quote / comment handling in placeholder translation (#418). Each test
     // asserts the exact translated SQL the server was asked to prepare.
