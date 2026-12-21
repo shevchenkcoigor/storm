@@ -88,7 +88,10 @@ namespace {
         }
     };
 
-    TEST_F(ReturningCommitErrorTest, InsertReturningIdReportsFailedCommit) {
+    // Since #968 a plain insert() on SQLite has no RETURNING: it steps to DONE, so the
+    // failed commit surfaces from the step itself. Kept as the regression anchor for
+    // "no id for a row that was not committed" on that path.
+    TEST_F(ReturningCommitErrorTest, InsertIdReportsFailedCommit) {
         const Person person = make_person("alice", 30);
         ASSERT_NO_FATAL_FAILURE(hold_read());
 
@@ -102,9 +105,13 @@ namespace {
 
         // Same SQL, same cached statement: the connection is usable again.
         auto retried = writer->insert(person).execute();
-        ASSERT_TRUE(retried.has_value());
+        ASSERT_TRUE(retried.has_value()) << retried.error().message();
         EXPECT_GT(*retried, 0);
         EXPECT_EQ(row_count(), 1);
+        auto stored = writer->where(fields::Person.id == *retried).select().execute();
+        ASSERT_TRUE(stored.has_value()) << stored.error().message();
+        ASSERT_EQ(stored->size(), 1U);
+        EXPECT_EQ(stored->begin()->name, "alice");
     }
 
     TEST_F(ReturningCommitErrorTest, UpsertDoUpdateReportsFailedCommit) {

@@ -459,7 +459,12 @@ qs.insert(oi).execute();   // → std::expected<void, Error>
 - **Chunking unchanged** — the auto batch size already divides by field count, which becomes
   exactly right once the key columns count toward the parameter budget.
 
-**Single-PK models remain unchanged** — they still return `int64_t` and emit `RETURNING id`.
+**Single-PK models remain unchanged** — they still return `int64_t`. PostgreSQL reads it through
+`RETURNING id`; SQLite emits a plain `INSERT` and reads it with `sqlite3_last_insert_rowid()` (#968).
+On SQLite that id is meaningless if the row is silently dropped by a trigger's `RAISE(IGNORE)` or an
+`ON CONFLICT IGNORE` constraint you added outside Storm's DDL: the insert succeeds without a row and the
+id is the previous insert's on that connection, possibly from another table. Storm's own DDL never
+declares either.
 
 ### UPSERT by composite key (#503)
 

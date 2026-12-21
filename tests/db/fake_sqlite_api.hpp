@@ -29,6 +29,9 @@ namespace fake_sqlite {
         int bind_null_rc    = SQLITE_OK;
         int bind_blob_rc    = SQLITE_OK;
 
+        // last_insert_rowid (#968): forwarded unless armed.
+        std::optional<std::int64_t> last_insert_rowid_value;
+
         // Fail on the Nth call (1-based, counted since the last reset); -1 = never.
         int prepare_fail_on    = -1;
         int prepare_fail_rc    = SQLITE_OK;
@@ -56,6 +59,7 @@ namespace fake_sqlite {
         int bind_text_calls   = 0;
         int bind_null_calls   = 0;
         int bind_blob_calls   = 0;
+        int last_rowid_calls  = 0;
     };
 
     struct FakeSqliteApi {
@@ -154,6 +158,10 @@ namespace fake_sqlite {
         static auto expanded_sql(sqlite3_stmt* stmt) noexcept -> char* {
             return plan.expanded_sql_null ? nullptr : Real::expanded_sql(stmt);
         }
+        static auto last_insert_rowid(sqlite3* db) noexcept -> std::int64_t {
+            ++plan.last_rowid_calls;
+            return plan.last_insert_rowid_value.value_or(Real::last_insert_rowid(db));
+        }
     };
 
     using FakeConn = storm::db::sqlite::BasicConnection<FakeSqliteApi>;
@@ -231,6 +239,9 @@ namespace fake_sqlite {
         static auto bind_text_fails_on_call(int call, int rc) -> void {
             FakeSqliteApi::plan.bind_text_fail_on = call;
             FakeSqliteApi::plan.bind_text_fail_rc = rc;
+        }
+        static auto last_insert_rowid_returns(std::int64_t id) -> void {
+            FakeSqliteApi::plan.last_insert_rowid_value = id;
         }
         static auto expanded_sql_returns_null() -> void {
             FakeSqliteApi::plan.expanded_sql_null = true;

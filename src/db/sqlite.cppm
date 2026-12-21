@@ -213,6 +213,16 @@ export namespace storm::db::sqlite {
             return db.get();
         }
 
+        // The rowid of the last row a successful INSERT on this connection wrote (#968).
+        // Per connection, which matches the one-connection-per-thread rule; read it
+        // right after the step that reported SQLITE_DONE. The step and this read are two
+        // calls, so a connection shared between threads (already unsupported) can return
+        // the other thread's id.
+        template <typename = void>
+        [[nodiscard]] __attribute__((always_inline)) auto last_insert_rowid() const noexcept -> std::int64_t {
+            return Api::last_insert_rowid(db.get());
+        }
+
         // Transaction-nesting state (#415). The public transaction guard calls
         // enter_transaction() after a successful BEGIN and leave_transaction()
         // after COMMIT/ROLLBACK; batch ops query in_transaction() and skip their
@@ -330,5 +340,6 @@ export namespace storm::db::sqlite {
     static_assert(!storm::db::SupportsPgDialect<Connection>);
     static_assert(storm::db::SupportsLimitAll<Connection>);
     static_assert(storm::db::TransactionCapable<Connection>);
+    static_assert(storm::db::SupportsLastInsertRowid<Connection>);
 
 } // namespace storm::db::sqlite

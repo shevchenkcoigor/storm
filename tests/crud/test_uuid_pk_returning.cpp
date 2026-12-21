@@ -227,10 +227,13 @@ TEST(UuidPkReturningSql, ExplicitNoMatchesTheNewDefault) {
     EXPECT_EQ((insert_sql<UuidNoteRec, ReturnId::No>()), insert_sql<UuidNoteRec>());
 }
 
-// Regression anchor: the shape a DB really does generate keeps RETURNING.
+// Regression anchor: the shape a DB really does generate still returns its id. On
+// SQLite (this helper's backend) the single-row text has no RETURNING: the id is read
+// with sqlite3_last_insert_rowid (#968); PostgreSQL's RETURNING is asserted in
+// tests/crud/test_insert_last_insert_rowid.cpp.
 TEST(UuidPkReturningSql, SingleIntegerPkTextIsByteIdentical) {
     EXPECT_EQ((insert_sql<IntNoteRec, ReturnId::No>()), R"(INSERT INTO "intnoterec" ("title") VALUES (?))");
-    EXPECT_EQ(insert_sql<IntNoteRec>(), R"(INSERT INTO "intnoterec" ("title") VALUES (?) RETURNING "id")");
+    EXPECT_EQ(insert_sql<IntNoteRec>(), R"(INSERT INTO "intnoterec" ("title") VALUES (?))");
 }
 
 // The upsert half of the same defect: DO UPDATE / DO NOTHING both echoed the

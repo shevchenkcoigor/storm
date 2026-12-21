@@ -261,7 +261,8 @@ TYPED_TEST(SqlInspectionTest, InsertSingleToSql) {
     EXPECT_TRUE(contains(sql, "VALUES")) << "Should contain VALUES";
     EXPECT_TRUE(contains(sql, "Alice")) << "Should contain name value";
     EXPECT_TRUE(contains(sql, "30")) << "Should contain age value";
-    EXPECT_TRUE(contains(sql, "RETURNING")) << "Both SQLite 3.35+ and PostgreSQL support RETURNING";
+    // PostgreSQL reads the id through RETURNING; SQLite through sqlite3_last_insert_rowid (#968).
+    EXPECT_EQ(contains(sql, "RETURNING"), storm::test::is_postgresql<TypeParam>()) << sql;
 }
 
 TYPED_TEST(SqlInspectionTest, InsertSingleToSqlDoesNotExecute) {

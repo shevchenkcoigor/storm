@@ -456,9 +456,9 @@ class WorkflowStepTest(unittest.TestCase):
 
     def test_step_applies_the_single_row_insert_overrides(self):
         # #958: only single-row INSERT is below 95% of raw. Each override is pinned from both
-        # sides: just above it passes, just below it warns (insert/N:1 at 90, no_return at 84).
-        cases = (("Storm/INSERT/insert/N:1", 110.0, False),          # 90.9%
-                 ("Storm/INSERT/insert/N:1", 112.0, True),           # 89.3%
+        # sides: just above it passes, just below it warns (both at 84; insert/N:1 since #968).
+        cases = (("Storm/INSERT/insert/N:1", 118.0, False),          # 84.7%
+                 ("Storm/INSERT/insert/N:1", 120.0, True),           # 83.3%
                  ("Storm/INSERT/insert_no_return/N:1", 118.0, False),  # 84.7%
                  ("Storm/INSERT/insert_no_return/N:1", 120.0, True))   # 83.3%
         for name, storm_ns, warns in cases:
@@ -470,7 +470,7 @@ class WorkflowStepTest(unittest.TestCase):
 
     def test_step_holds_bulk_insert_and_insert_edge_to_the_default(self):
         # Bulk INSERT and INSERT_EDGE measured >= 98% over 8 nightly runs (#958). 89.3% is above
-        # the single-row overrides (84, 90) and below the default 95, so a prefix leak of "N:1"
+        # the single-row overrides (84) and below the default 95, so a prefix leak of "N:1"
         # onto N:10 .. N:100000 would let it pass silently.
         for name in (INSERT, "Storm/INSERT/insert/N:10", "Storm/INSERT/insert_no_return/N:1000",
                      "Storm/INSERT/insert_no_return/N:100000", "Storm/INSERT_EDGE/insert_edge/N:249"):

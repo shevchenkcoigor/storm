@@ -119,6 +119,23 @@ export namespace storm::db {
         { ConnType::supports_limit_all } -> std::convertible_to<bool>;
     };
 
+    // A connection that reports the id its last single-row INSERT generated, so that
+    // INSERT can skip `RETURNING <pk>` (#968). SQLite has it (sqlite3_last_insert_rowid,
+    // about half the cost of a RETURNING row on a one-row insert); PostgreSQL does not
+    // and keeps RETURNING. Only a plain single-row INSERT reads it: after ON CONFLICT
+    // DO UPDATE / DO NOTHING it does not name the affected row, and a multi-row INSERT
+    // reports only its last row.
+    // Limitation: the id is meaningless if the row is silently dropped by something
+    // outside Storm's DDL — a table trigger's RAISE(IGNORE) or an ON CONFLICT IGNORE
+    // constraint clause. The INSERT then succeeds with no row, and the call returns the
+    // previous insert's rowid on this connection, possibly another table's. Storm's own
+    // DDL never declares either.
+    template <typename ConnType>
+    concept SupportsLastInsertRowid = requires(ConnType& conn) {
+        { conn.last_insert_rowid() } -> std::same_as<std::int64_t>;
+        requires noexcept(conn.last_insert_rowid());
+    };
+
     // A connection that can run an RAII transaction (storm::begin /
     // TransactionGuard, #415). Captures exactly the surface TransactionGuard
     // calls, so a mis-typed connection fails at the begin() call site with a

@@ -1246,6 +1246,21 @@ namespace {
         EXPECT_EQ(result.value(), 1); // first IDENTITY value of the fresh table
     }
 
+    // INSERT ... RETURNING that finishes with no row yields id 0 (insert.cppm
+    // execute_single, R == ReturnId::Yes). PostgreSQL never does this on its own, so it
+    // takes an injected empty PGRES_COMMAND_OK result. Since #968 only a backend without
+    // last_insert_rowid reaches this branch, so it is covered here rather than on SQLite.
+    TEST_F(PgOrmInsertReturningTest, InsertReturningYieldsZeroWhenNoRowComesBack) {
+        FakePqConfig::exec_prepared_status(PGRES_COMMAND_OK);
+
+        PgQuerySet         qs;
+        MockPgPerson const person{.id = 0, .name = "Dora", .age = 40};
+
+        auto result = qs.insert(person).execute();
+        ASSERT_TRUE(result.has_value()) << result.error().message();
+        EXPECT_EQ(*result, 0);
+    }
+
     TEST_F(PgOrmInsertReturningTest, InsertReturningPrepareError) {
         FakePqConfig::prepare_returns_null();
 
@@ -1319,6 +1334,8 @@ namespace {
     // ============================================================================
     // Concept-based mock connection with failing binds: the INSERT RETURNING
     // bind-error path, which real PG binds (text, never failing) cannot reach.
+    // It can also fail the commit at reset_raw(), a SQLite-shaped backend
+    // without last_insert_rowid() that no real backend is (#968).
     // No server involved, so these tests do not skip.
     // ============================================================================
 
@@ -1388,6 +1405,11 @@ namespace {
             // Intentionally empty.
         }
 
+        // The commit-at-reset of a write stopped at its RETURNING row (insert.cppm reset_after_row).
+        template <typename = void> [[nodiscard]] auto reset_raw() const noexcept -> int {
+            return fail_commit_ ? COMMIT_FAILURE_RC : 0;
+        }
+
         template <typename = void> auto finalize() noexcept -> void {
             // Intentionally empty.
         }
@@ -1451,8 +1473,15 @@ namespace {
             fail_ = fail;
         }
 
+        auto set_fail_commit(bool fail) noexcept -> void {
+            fail_commit_ = fail;
+        }
+
+        static constexpr int COMMIT_FAILURE_RC = 5; // the value of SQLITE_BUSY
+
       private:
-        bool fail_ = false;
+        bool fail_        = false;
+        bool fail_commit_ = false;
 
         [[nodiscard]] auto check_fail() const noexcept -> std::expected<void, Error> {
             if (fail_) {
@@ -1488,6 +1517,7 @@ namespace {
 
         [[nodiscard]] auto prepare_cached(std::string_view /*sql*/) -> std::expected<Statement*, Error> {
             cached_stmt_.set_fail(fail_binds_);
+            cached_stmt_.set_fail_commit(fail_commit_);
             return &cached_stmt_;
         }
 
@@ -1519,10 +1549,15 @@ namespace {
             fail_binds_ = fail;
         }
 
+        auto set_fail_commit(bool fail) noexcept -> void {
+            fail_commit_ = fail;
+        }
+
       private:
         BindFailConnection() = default;
         Statement cached_stmt_;
-        bool      fail_binds_ = false;
+        bool      fail_binds_  = false;
+        bool      fail_commit_ = false;
     };
 
     static_assert(storm::db::DatabaseConnection<BindFailConnection>);
@@ -1558,6 +1593,25 @@ namespace {
         BindFailDefault::clear();
         ASSERT_FALSE(result.has_value());
         EXPECT_EQ(result.error().code(), -1);
+    }
+
+    // The RETURNING row came back but the commit at reset failed: execute_single
+    // must return that error, not the id (insert.cppm, R == ReturnId::Yes on a
+    // backend without last_insert_rowid). Since #968 SQLite reads the id with
+    // last_insert_rowid and PostgreSQL has no reset_raw(), so only this mock
+    // reaches the branch.
+    TEST(PgInsertReturningBindErrorTest, CommitFailureAtResetReturnsError) {
+        ASSERT_TRUE(BindFailDefault::set("mock").has_value());
+        BindFailDefault::get()->set_fail_commit(true);
+
+        BindFailQuerySet   qs;
+        MockPgPerson const person{.id = 0, .name = "Alice", .age = 30};
+
+        auto result = qs.insert(person).execute();
+        BindFailDefault::clear();
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error().code(), BindFailStatement::COMMIT_FAILURE_RC);
+        EXPECT_EQ(result.error().message(), "mock error");
     }
 
     // ============================================================================

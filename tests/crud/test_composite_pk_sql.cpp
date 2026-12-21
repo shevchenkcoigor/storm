@@ -315,10 +315,12 @@ TEST(CompositePkInsertSql, MixedTypeKeyParts) {
 }
 
 // Single-PK INSERT text must be byte-identical to before this issue, on both
-// the void and the RETURNING variants.
+// the void and the id-returning variants. On SQLite (this helper's backend) the
+// id-returning one has no RETURNING since #968: the id comes from
+// sqlite3_last_insert_rowid.
 TEST(CompositePkInsertSql, SinglePkTextIsByteIdentical) {
     EXPECT_EQ((insert_sql<Widget, ReturnId::No>()), R"(INSERT INTO "widget" ("name", "weight") VALUES (?, ?))");
-    EXPECT_EQ(insert_sql<Widget>(), R"(INSERT INTO "widget" ("name", "weight") VALUES (?, ?) RETURNING "id")");
+    EXPECT_EQ(insert_sql<Widget>(), R"(INSERT INTO "widget" ("name", "weight") VALUES (?, ?))");
 }
 
 // ── (#502) ReturnId gate ─────────────────────────────────────────────────────

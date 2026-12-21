@@ -274,7 +274,7 @@ cmake --preset ninja-release && cmake --build --preset ninja-release --target st
 ./build/release/benchmarks/storm_anchors                                        # Raw SQLite anchors (release-time spot check)
 ```
 
-**CI ratio gate (#752)**: `.github/workflows/bench-ratio.yml` runs storm and raw interleaved in one job nightly (03:30 UTC), on dispatch, and on PRs touching `src/db/**`, `src/orm/**`, `src/storm*.cppm`, `shared/models/**`, `benchmarks/**` (not `*.md`), `cmake/libcxx.cmake` or `CMakePresets.json`, and `benchmarks/scripts/ratio_gate.py` turns the `% of raw` ratios into a verdict (exit 0 pass / 1 below threshold / 2 unusable data). Below-threshold is a **warning** until the threshold decision lands; it is deliberately NOT in `CI gate`'s required set (a path-filtered required check never reports when skipped, #638). A failed nightly opens a tracking issue. Only single-row INSERT sits below 95% of raw (#958: `insert_no_return/N:1` ~91%, `insert/N:1` ~94%), hence the 84% / 90% overrides for those two; bulk INSERT and `INSERT_EDGE` meet the default. Every anchored benchmark is in the matrix; the unanchored categories are tracked in #780. Details: [benchmarks/README.md](benchmarks/README.md).
+**CI ratio gate (#752)**: `.github/workflows/bench-ratio.yml` runs storm and raw interleaved in one job nightly (03:30 UTC), on dispatch, and on PRs touching `src/db/**`, `src/orm/**`, `src/storm*.cppm`, `shared/models/**`, `benchmarks/**` (not `*.md`), `cmake/libcxx.cmake` or `CMakePresets.json`, and `benchmarks/scripts/ratio_gate.py` turns the `% of raw` ratios into a verdict (exit 0 pass / 1 below threshold / 2 unusable data). Below-threshold is a **warning** until the threshold decision lands; it is deliberately NOT in `CI gate`'s required set (a path-filtered required check never reports when skipped, #638). A failed nightly opens a tracking issue. Only single-row INSERT sits below 95% of raw (#958: `insert_no_return/N:1` ~91%; `insert/N:1` 87.4-90.6% since #968 dropped its RETURNING cost from both sides), hence the 84% override for those two; bulk INSERT and `INSERT_EDGE` meet the default. Every anchored benchmark is in the matrix; the unanchored categories are tracked in #780. Details: [benchmarks/README.md](benchmarks/README.md).
 
 ### Code Coverage
 ```bash
@@ -471,6 +471,16 @@ agree or the runtime reads a row the SQL never asked for. #572 was **BREAKING** 
 `insert(uuid_model).execute()` returned `expected<int64_t>` (a meaningless `extract_int64` over a
 TEXT/UUID column) and now returns `expected<void>`.
 
+**SQLite reads a single-row id without RETURNING (#968)**: on a backend satisfying
+`storm::db::SupportsLastInsertRowid<ConnType>` (SQLite — `Connection::last_insert_rowid()` →
+`RealApi::last_insert_rowid`), plain single-row `insert()` of a DB-generated key emits `INSERT … VALUES (…)`
+with no `RETURNING` and reads the id after the step reaches `SQLITE_DONE` (`execute_single`, chosen in
+`single_insert_sql<R>()` by `id_from_last_insert_rowid_`). PostgreSQL keeps `RETURNING`; so do bulk
+`insert<ReturnId::Yes>(span)` (last_insert_rowid knows only the last row) and both `on_conflict()`
+terminals on both backends (after `DO UPDATE`/`DO NOTHING` it does not name the affected row). The id is
+read only on success — a failed step returns its error, never an earlier row's id. `InsertGrammar` is
+unchanged (still connection-free); the dialect choice lives in the statement.
+
 The same predicate answers **which PK can be an `ON CONFLICT` target** (#585) — a key is targetable
 exactly when INSERT emits it, so it can actually collide:
 
@@ -647,8 +657,10 @@ EXISTENCE probe true for BOTH backends; `append_limit_offset` still reads the bo
 `TransactionGuard` (#415) calls, and now constrains `TransactionGuard` + `storm::begin`/`storm::transaction`,
 so a mis-typed connection fails at the `begin()` call site. NOT added: `SupportsRightJoin`
 (`right_join()` was removed in #397 — no call site) and `SupportsReturning`/`SupportsStrictTables`
-(declared on the connections but never read). Each backend static-asserts these next to its
-`Connection` definition.
+(declared on the connections but never read). `SupportsLastInsertRowid<ConnType>` (#968) is a
+method-shape probe (a `noexcept` `last_insert_rowid() -> int64_t`), not a static trait — true for
+SQLite, false for PG — and picks plain single-row INSERT + rowid read over `RETURNING`.
+Each backend static-asserts these next to its `Connection` definition.
 
 **ValidFieldInfo concept (#478)**: `storm::meta::ValidFieldInfo<MemberInfo>` is the compile-time gate
 that a `std::meta::info` NTTP names a real field — `std::meta::is_nonstatic_data_member(MemberInfo) &&

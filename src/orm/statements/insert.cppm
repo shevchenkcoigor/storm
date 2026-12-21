@@ -200,8 +200,14 @@ export namespace storm::orm::statements {
         }
 
       private:
+        // A backend that reports the generated id per connection (SQLite's
+        // sqlite3_last_insert_rowid) reads it after a plain single-row INSERT instead
+        // of stepping a RETURNING row, about half the cost (#968). PostgreSQL keeps
+        // RETURNING. Only the single-row path: bulk and on_conflict() keep RETURNING.
+        static constexpr bool id_from_last_insert_rowid_ = storm::db::SupportsLastInsertRowid<ConnType>;
+
         template <ReturnId R> static auto __attribute__((always_inline)) single_insert_sql() -> const std::string& {
-            if constexpr (R == ReturnId::Yes) {
+            if constexpr (R == ReturnId::Yes && !id_from_last_insert_rowid_) {
                 return InsertG::insert_returning_sql_string;
             } else {
                 return InsertG::insert_sql_string;
@@ -341,7 +347,8 @@ export namespace storm::orm::statements {
             return execute_chunked_bulk<R>(objects, batch);
         }
 
-        // Single INSERT; R = Yes appends RETURNING <pk> and yields the id.
+        // Single INSERT; R = Yes yields the generated id — from sqlite3_last_insert_rowid
+        // on SQLite (#968), from RETURNING <pk> elsewhere.
         template <ReturnId R>
             requires ReturnIdSupported<T, R>
         [[nodiscard]] __attribute__((hot)) auto execute_single(const T& obj) noexcept -> std::
@@ -354,7 +361,16 @@ export namespace storm::orm::statements {
 
             // step_raw() avoids std::expected overhead on the hot path
             const int rc = stmt->step_raw();
-            if constexpr (R == ReturnId::Yes) {
+            if constexpr (R == ReturnId::Yes && id_from_last_insert_rowid_) {
+                // An autocommit INSERT that reached DONE has committed inside the step, so
+                // the plain reset cannot fail it (unlike reset_after_row). Read the id only
+                // on success: after a failure it still names an earlier row.
+                stmt->reset();
+                if (rc == Statement::NO_MORE_ROWS) [[likely]] {
+                    return conn_->last_insert_rowid();
+                }
+                return make_error(rc, stmt);
+            } else if constexpr (R == ReturnId::Yes) {
                 if (rc == Statement::ROW_AVAILABLE) [[likely]] {
                     const auto id = stmt->extract_int64(0);
                     if (const int commit_rc = reset_after_row(stmt); commit_rc != 0) [[unlikely]] {

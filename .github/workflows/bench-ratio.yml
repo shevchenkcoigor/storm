@@ -236,13 +236,16 @@ jobs:
         # The verdict is ratio_gate.py's exit status (0 pass / 1 below threshold /
         # 2 unusable data) — the same script a local run uses, tested by
         # scripts/ci/tests/test_ratio_gate.py. INSERT overrides (#958, 8 nightly runs 2026-12-14..21):
-        # only single-row INSERT sits below 95% of raw. insert_no_return/N:1 was 85.6-92.2% and
-        # insert/N:1 92.5-95.9%; every other INSERT case was >= 98% and INSERT_EDGE >= 101%, so
-        # those use the default threshold. The remaining single-row gap is the shared statement
+        # only single-row INSERT sits below 95% of raw. insert_no_return/N:1 was 85.6-92.2%;
+        # every other INSERT case was >= 98% and INSERT_EDGE >= 101%, so those use the default
+        # threshold. Since #968 insert/N:1 carries no RETURNING cost (SQLite reads the id with
+        # sqlite3_last_insert_rowid, and the raw anchor dropped with it from ~1845 to ~880 ns),
+        # so it now behaves like insert_no_return/N:1: 87.4 / 90.6 / 89.7% over the 3 runs of
+        # PR #1030 (92.5-95.9% before). The remaining single-row gap is the shared statement
         # cache plus the bind/statement wrapper (#958); #964 is the one safe fix left. Overrides
         # are prefix matches and the first wins: the N:10 lines (95, the default repeated) come
-        # first so that N:1 only catches the bare N:1 and not N:10 .. N:100000. The 84/90 margins
-        # (1.6 / 2.5 points under the observed minima) are tuned for warning-only mode.
+        # first so that N:1 only catches the bare N:1 and not N:10 .. N:100000. Both N:1 lines
+        # sit at 84 (1.6 / 3.4 points under the observed minima), tuned for warning-only mode.
         #
         # Exit 1 (below threshold) is only a warning for now: the 8-run spike data in
         # #752 has WHERE/SELECT at a minimum of 95.6% and INSERT at 80.5%, so a
@@ -258,7 +261,7 @@ jobs:
             --override Storm/INSERT/insert_no_return/N:10=95 \
             --override Storm/INSERT/insert/N:10=95 \
             --override Storm/INSERT/insert_no_return/N:1=84 \
-            --override Storm/INSERT/insert/N:1=90 \
+            --override Storm/INSERT/insert/N:1=84 \
             --title "storm/raw ratio — run ${GITHUB_RUN_NUMBER} / ${MATRIX_CATEGORY}" \
             > ratio_section.md
           status=$?

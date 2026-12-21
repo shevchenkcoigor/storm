@@ -103,6 +103,13 @@ export namespace storm::db::sqlite {
         static auto expanded_sql(sqlite3_stmt* stmt) noexcept -> char* {
             return sqlite3_expanded_sql(stmt);
         }
+        // The id a single-row INSERT generated, read instead of RETURNING (#968). In the
+        // policy (not called directly) so a test can tell it is the call the insert uses.
+        template <typename = void>
+        [[nodiscard]] __attribute__((always_inline)) static auto last_insert_rowid(sqlite3* db) noexcept
+                -> std::int64_t {
+            return sqlite3_last_insert_rowid(db);
+        }
     };
 
     // RAII wrapper for sqlite3_stmt
