@@ -454,11 +454,31 @@ class WorkflowStepTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 2)
 
-    def test_step_applies_the_insert_override(self):
-        result = self.run_step({INSERT: 100.0}, {INSERT: 125.0})  # 80%: at the override
+    def test_step_applies_the_single_row_insert_overrides(self):
+        # #958: only single-row INSERT is below 95% of raw. Each override is pinned from both
+        # sides: just above it passes, just below it warns (insert/N:1 at 90, no_return at 84).
+        cases = (("Storm/INSERT/insert/N:1", 110.0, False),          # 90.9%
+                 ("Storm/INSERT/insert/N:1", 112.0, True),           # 89.3%
+                 ("Storm/INSERT/insert_no_return/N:1", 118.0, False),  # 84.7%
+                 ("Storm/INSERT/insert_no_return/N:1", 120.0, True))   # 83.3%
+        for name, storm_ns, warns in cases:
+            with self.subTest(name=name, storm_ns=storm_ns):
+                result = self.run_step({name: 100.0}, {name: storm_ns})
 
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("::warning::", result.stdout)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("::warning::" in result.stdout, warns)
+
+    def test_step_holds_bulk_insert_and_insert_edge_to_the_default(self):
+        # Bulk INSERT and INSERT_EDGE measured >= 98% over 8 nightly runs (#958). 89.3% is above
+        # the single-row overrides (84, 90) and below the default 95, so a prefix leak of "N:1"
+        # onto N:10 .. N:100000 would let it pass silently.
+        for name in (INSERT, "Storm/INSERT/insert/N:10", "Storm/INSERT/insert_no_return/N:1000",
+                     "Storm/INSERT/insert_no_return/N:100000", "Storm/INSERT_EDGE/insert_edge/N:249"):
+            with self.subTest(name=name):
+                result = self.run_step({name: 100.0}, {name: 112.0})
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("::warning::", result.stdout)
 
     def test_runs_nightly_and_only_on_prs_that_can_move_the_ratio(self):
         text = WORKFLOW.read_text()
@@ -490,15 +510,6 @@ class WorkflowStepTest(unittest.TestCase):
         self.assertIn("notify-failure:", text)
         self.assertIn("github.event_name == 'schedule'", text)
         self.assertIn("issues: write", text)
-
-    def test_step_applies_the_insert_edge_override(self):
-        # "Storm/INSERT/" does not prefix "Storm/INSERT_EDGE/", so it needs its own override.
-        edge = "Storm/INSERT_EDGE/insert_edge/N:249"
-
-        result = self.run_step({edge: 100.0}, {edge: 125.0})  # 80%: at the override
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("::warning::", result.stdout)
 
     def test_every_raw_anchor_size_is_matched_by_a_matrix_filter(self):
         # An anchored benchmark that no filter selects is one the gate never looks at (#752).

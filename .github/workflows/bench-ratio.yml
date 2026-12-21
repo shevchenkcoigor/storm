@@ -235,8 +235,14 @@ jobs:
       - name: Compute storm/raw ratio and apply the gate
         # The verdict is ratio_gate.py's exit status (0 pass / 1 below threshold /
         # 2 unusable data) — the same script a local run uses, tested by
-        # scripts/ci/tests/test_ratio_gate.py. The INSERT / INSERT_EDGE 80% overrides are temporary:
-        # the bulk path sits at ~85–90% of raw (#779); raise it when that is closed.
+        # scripts/ci/tests/test_ratio_gate.py. INSERT overrides (#958, 8 nightly runs 2026-12-14..21):
+        # only single-row INSERT sits below 95% of raw. insert_no_return/N:1 was 85.6-92.2% and
+        # insert/N:1 92.5-95.9%; every other INSERT case was >= 98% and INSERT_EDGE >= 101%, so
+        # those use the default threshold. The remaining single-row gap is the shared statement
+        # cache plus the bind/statement wrapper (#958); #964 is the one safe fix left. Overrides
+        # are prefix matches and the first wins: the N:10 lines (95, the default repeated) come
+        # first so that N:1 only catches the bare N:1 and not N:10 .. N:100000. The 84/90 margins
+        # (1.6 / 2.5 points under the observed minima) are tuned for warning-only mode.
         #
         # Exit 1 (below threshold) is only a warning for now: the 8-run spike data in
         # #752 has WHERE/SELECT at a minimum of 95.6% and INSERT at 80.5%, so a
@@ -249,8 +255,10 @@ jobs:
             --raw raw_1.json raw_2.json raw_3.json \
             --storm storm_1.json storm_2.json storm_3.json \
             --threshold 95 \
-            --override Storm/INSERT/=80 \
-            --override Storm/INSERT_EDGE/=80 \
+            --override Storm/INSERT/insert_no_return/N:10=95 \
+            --override Storm/INSERT/insert/N:10=95 \
+            --override Storm/INSERT/insert_no_return/N:1=84 \
+            --override Storm/INSERT/insert/N:1=90 \
             --title "storm/raw ratio — run ${GITHUB_RUN_NUMBER} / ${MATRIX_CATEGORY}" \
             > ratio_section.md
           status=$?
