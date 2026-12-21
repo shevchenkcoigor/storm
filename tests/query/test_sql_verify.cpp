@@ -44,6 +44,16 @@ template <typename ConnType> constexpr auto limit_all() -> std::string_view {
     }
 }
 
+// " RETURNING \"id\"" on PostgreSQL; nothing on SQLite, whose single-row INSERT
+// reads the id with sqlite3_last_insert_rowid (#968)
+template <typename ConnType> constexpr auto returning_id() -> std::string_view {
+    if constexpr (storm::test::is_postgresql<ConnType>()) {
+        return R"( RETURNING "id")";
+    } else {
+        return "";
+    }
+}
+
 // ============================================================================
 // Fixture — no data needed, SQL verification is structural only
 // ============================================================================
@@ -215,14 +225,18 @@ TYPED_TEST(SqlVerifyTest, GetWithWhere) {
 // INSERT sql()
 // ============================================================================
 
+// The id-returning single-row INSERT: RETURNING on PostgreSQL, none on SQLite,
+// which reads the id with sqlite3_last_insert_rowid (#968).
 TYPED_TEST(SqlVerifyTest, InsertSingleReturning) {
     QuerySet<Person, TypeParam> qs;
     Person const                p{};
     auto                        sql = qs.insert(p).sql();
     EXPECT_EQ(
             sql,
-            R"(INSERT INTO "person" ("name", "age", "salary", "is_active", "years_experience", "department", "score", "nickname", "avatar"))"
-            R"( VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING "id")"
+            std::string{
+                    R"(INSERT INTO "person" ("name", "age", "salary", "is_active", "years_experience", "department", "score", "nickname", "avatar"))"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            } + returning_id<TypeParam>()
     );
 }
 
@@ -269,7 +283,10 @@ TYPED_TEST(SqlVerifyTest, InsertSimpleRecord) {
     QuerySet<SimpleRecord, TypeParam> qs;
     SimpleRecord const                r{};
     auto                              sql = qs.insert(r).sql();
-    EXPECT_EQ(sql, R"(INSERT INTO "simplerecord" ("name", "value") VALUES (?, ?) RETURNING "id")");
+    EXPECT_EQ(
+            sql,
+            std::string{R"(INSERT INTO "simplerecord" ("name", "value") VALUES (?, ?))"} + returning_id<TypeParam>()
+    );
 }
 
 // ============================================================================
@@ -280,7 +297,11 @@ TYPED_TEST(SqlVerifyTest, InsertMessageWithFK) {
     QuerySet<Message, TypeParam> qs;
     Message const                m{};
     auto                         sql = qs.insert(m).sql();
-    EXPECT_EQ(sql, R"(INSERT INTO "message" ("content", "value", "sender_id") VALUES (?, ?, ?) RETURNING "id")");
+    EXPECT_EQ(
+            sql,
+            std::string{R"(INSERT INTO "message" ("content", "value", "sender_id") VALUES (?, ?, ?))"} +
+                    returning_id<TypeParam>()
+    );
 }
 
 // ============================================================================

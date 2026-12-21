@@ -93,14 +93,16 @@ TYPED_TEST(InsertNoReturnTest, InsertNoReturnToSql) {
     EXPECT_FALSE(sql.value().contains("RETURNING")) << "SQL should NOT contain RETURNING";
 }
 
-TYPED_TEST(InsertNoReturnTest, InsertYesToSqlHasReturning) {
+// ReturnId::Yes: PostgreSQL reads the id through RETURNING, SQLite through
+// sqlite3_last_insert_rowid with no RETURNING in the SQL (#968).
+TYPED_TEST(InsertNoReturnTest, InsertYesToSqlHasReturningOnlyOnPostgres) {
     using ReturnId = ReturnId;
 
     Person const alice{.name = "Alice", .age = 30};
     auto         sql = (InsertStatement<Person, TypeParam>{}).template query<ReturnId::Yes>(alice).to_sql();
     ASSERT_TRUE(sql.has_value());
 
-    EXPECT_TRUE(sql.value().contains("RETURNING")) << "SQL should contain RETURNING";
+    EXPECT_EQ(sql.value().contains("RETURNING"), storm::test::is_postgresql<TypeParam>()) << sql.value();
 }
 
 TYPED_TEST(InsertNoReturnTest, MixedInsertModes) {

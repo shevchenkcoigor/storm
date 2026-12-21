@@ -164,9 +164,16 @@ TEST(CallerAssignedPkSqlTest, InsertWithNonIdPkNameEmitsCorrectColumn) {
     EXPECT_FALSE(sql.contains("RETURNING")) << "no RETURNING for a caller-assigned key: " << sql;
 }
 
+// A plain primary key still returns its id, read on SQLite (this helper's backend)
+// with sqlite3_last_insert_rowid rather than RETURNING (#968): the key column stays
+// out of the INSERT, and the result type is the id.
 TEST(CallerAssignedPkSqlTest, AutoIdInsertStillReturnsId) {
     const std::string& sql = insert_sql<AutoIdRec>();
-    EXPECT_TRUE(sql.ends_with(R"(RETURNING "id")")) << "plain primary INSERT must still RETURN id: " << sql;
+    EXPECT_EQ(sql, R"(INSERT INTO "autoidrec" ("label") VALUES (?))");
+    static_assert(
+            storm::orm::statements::default_return_id<AutoIdRec>() == ReturnId::Yes,
+            "plain primary INSERT must still return its id"
+    );
 }
 
 // ============================================================================

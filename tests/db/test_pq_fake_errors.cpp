@@ -1246,6 +1246,21 @@ namespace {
         EXPECT_EQ(result.value(), 1); // first IDENTITY value of the fresh table
     }
 
+    // INSERT ... RETURNING that finishes with no row yields id 0 (insert.cppm
+    // execute_single, R == ReturnId::Yes). PostgreSQL never does this on its own, so it
+    // takes an injected empty PGRES_COMMAND_OK result. Since #968 only a backend without
+    // last_insert_rowid reaches this branch, so it is covered here rather than on SQLite.
+    TEST_F(PgOrmInsertReturningTest, InsertReturningYieldsZeroWhenNoRowComesBack) {
+        FakePqConfig::exec_prepared_status(PGRES_COMMAND_OK);
+
+        PgQuerySet         qs;
+        MockPgPerson const person{.id = 0, .name = "Dora", .age = 40};
+
+        auto result = qs.insert(person).execute();
+        ASSERT_TRUE(result.has_value()) << result.error().message();
+        EXPECT_EQ(*result, 0);
+    }
+
     TEST_F(PgOrmInsertReturningTest, InsertReturningPrepareError) {
         FakePqConfig::prepare_returns_null();
 

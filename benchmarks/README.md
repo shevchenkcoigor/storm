@@ -100,9 +100,11 @@ The raw baseline covers these pinned benchmarks (exact Google Benchmark names wi
   `BATCH_STANDARD` sweep `{1, 10, 100, 500, 1000, 5000, 10000, 50000, 100000}`
   (mirrors `benchmarks/sizes.cppm`). Each iteration inserts `n` rows the way Storm
   does — one multi-row `VALUES` statement per chunk of 249 rows (`999 / 4` fields),
-  in a transaction only when `n` spans more than one chunk. `RETURNING id` is read
-  back only for `insert/N:1`, since the Storm fixture sends `N=1` through the
+  in a transaction only when `n` spans more than one chunk. The id is read back
+  only for `insert/N:1`, since the Storm fixture sends `N=1` through the
   single-row `insert(obj)` path but `N>1` through the bulk `insert(span)` VOID path.
+  On SQLite that single-row path reads the id with `sqlite3_last_insert_rowid()`
+  after a plain `INSERT` (no `RETURNING`, #968), and the anchor does the same.
   Both sides start each invocation from an empty database: the raw anchor opens a
   new `:memory:` one, and `storm_bench` swaps its default connection for a new
   `:memory:` database with the same schema before every INSERT-family setup

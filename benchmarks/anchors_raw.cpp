@@ -25,10 +25,11 @@
  *     does: one multi-row VALUES statement per chunk of 249 rows (999 / 4-field
  *     BenchPerson = max_allowed), wrapped in a transaction only when n spans
  *     more than one chunk (insert.cppm execute_bulk vs execute_chunked_bulk_*).
- *     RETURNING id is read back only for insert/N:1 — the Storm fixture sends
- *     N=1 through single-row insert(obj).execute() (RETURNING) but N>1 through
- *     the bulk insert(span).execute() VOID path (no RETURNING), so at N>1 the
- *     two anchors are identical plain bulk inserts.
+ *     The id is read back only for insert/N:1 — the Storm fixture sends N=1
+ *     through single-row insert(obj).execute() (on SQLite: INSERT, then
+ *     sqlite3_last_insert_rowid, no RETURNING, #968) but N>1 through the bulk
+ *     insert(span).execute() VOID path, so at N>1 the two anchors are
+ *     identical plain bulk inserts.
  *   - Storm/UPDATE_PK/update_pk/N:<n> — UPDATE-by-PK over the full Person model,
  *     same BATCH_STANDARD sweep. n==1 binds+executes once, no transaction; n>1
  *     reuses one prepared statement across the whole batch inside a single

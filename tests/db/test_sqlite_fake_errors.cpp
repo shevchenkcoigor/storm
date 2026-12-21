@@ -215,34 +215,53 @@ namespace {
     // doesn't propagate bind errors - the insert succeeds even when bind fails.
     // This is a potential improvement area for the ORM error handling.
 
-    // INSERT ... RETURNING that finishes with no row (step -> DONE) yields id 0
-    // (insert.cppm execute_single, R == ReturnId::Yes). SQLite never does this on its
-    // own, so it takes an injected step result; this branch used to be reached only
-    // incidentally by a test whose armed bind_int64 failure never fired.
-    TEST_F(ORMMockErrorTest, InsertReturningYieldsZeroWhenNoRowComesBack) {
+    // #968: a single-row insert of a DB-generated key reads its id with
+    // sqlite3_last_insert_rowid once the step reports DONE; the SQL has no RETURNING.
+    // The step is faked, so the value can only come from the armed last_insert_rowid.
+    TEST_F(ORMMockErrorTest, InsertReadsIdFromLastInsertRowid) {
         FakeSqliteConfig::step_returns(SQLITE_DONE);
+        FakeSqliteConfig::last_insert_rowid_returns(4242);
+
+        QuerySet<MockPerson> qs;
+        MockPerson const     person{.id = 0, .name = "Alice", .age = 30};
+
+        EXPECT_FALSE(qs.insert(person).sql().contains("RETURNING"));
+        auto result = qs.insert(person).execute();
+
+        ASSERT_TRUE(result.has_value()) << result.error().message();
+        EXPECT_EQ(*result, 4242);
+        EXPECT_EQ(FakeSqliteApi::plan.last_rowid_calls, 1);
+    }
+
+    // A failed step returns its error and never reads sqlite3_last_insert_rowid,
+    // which would still hold the id of an earlier row.
+    TEST_F(ORMMockErrorTest, FailedInsertDoesNotReadLastInsertRowid) {
+        FakeSqliteConfig::step_returns(SQLITE_CONSTRAINT);
+        FakeSqliteConfig::last_insert_rowid_returns(7);
 
         QuerySet<MockPerson> qs;
         MockPerson const     person{.id = 0, .name = "Alice", .age = 30};
 
         auto result = qs.insert(person).execute();
 
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(*result, 0);
+        ASSERT_FALSE(result.has_value()) << "got stale id " << *result;
+        EXPECT_EQ(result.error().code(), SQLITE_CONSTRAINT);
+        EXPECT_EQ(FakeSqliteApi::plan.last_rowid_calls, 0);
     }
 
-    // #953: INSERT ... RETURNING commits at the reset after its row, so a failed
+    // #953: DO UPDATE ... RETURNING commits at the reset after its row, so a failed
     // commit is reported by sqlite3_reset alone. The real step yields the row and the
     // fake reports an I/O error from the reset; the id must not be returned. (The real
     // reset underneath still commits, so the table is not checked here; the
     // real-database test in tests/crud/test_returning_commit_error.cpp does that.)
-    TEST_F(ORMMockErrorTest, InsertReturningFailsWhenCommitAtResetFails) {
+    TEST_F(ORMMockErrorTest, UpsertReturningFailsWhenCommitAtResetFails) {
         FakeSqliteConfig::reset_statement_returns(SQLITE_IOERR);
 
         QuerySet<MockPerson> qs;
         MockPerson const     person{.id = 0, .name = "Alice", .age = 30};
 
-        auto result = qs.insert(person).execute();
+        auto result =
+                qs.insert(person).on_conflict<fields::MockPerson.name>().update<fields::MockPerson.age>().execute();
 
         ASSERT_FALSE(result.has_value());
         EXPECT_EQ(result.error().code(), SQLITE_IOERR);
@@ -1496,9 +1515,9 @@ namespace {
     // ============================================================================
 
     TEST_F(ORMMockErrorTest, InsertStepReturnsUnexpectedError) {
-        // With supports_returning=true (SQLite 3.35+), INSERT uses step() which
-        // expects SQLITE_ROW to retrieve the RETURNING result. Test that an
-        // unexpected error code (not ROW, not DONE) causes failure.
+        // A single-row INSERT steps to SQLITE_DONE and reads the id with
+        // sqlite3_last_insert_rowid (#968). Test that an unexpected error code
+        // (not ROW, not DONE) causes failure.
         FakeSqliteConfig::step_returns(SQLITE_ERROR);
 
         QuerySet<MockPerson> qs;

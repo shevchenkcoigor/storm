@@ -139,7 +139,22 @@ Two optimized batch operation strategies:
 Returns generated IDs from insert operations:
 - Single insert: `std::expected<int64_t, Error>`
 - Batch insert: `std::expected<std::vector<int64_t>, Error>`
-- Uses `RETURNING id` clause for both single and bulk INSERT
+- Bulk INSERT with ids (`insert<ReturnId::Yes>(span)`) uses a `RETURNING id` clause on both backends
+- Single-row INSERT uses `RETURNING id` on PostgreSQL; on SQLite it emits a plain `INSERT` and reads
+  the id with `sqlite3_last_insert_rowid()` after the step reports `SQLITE_DONE` (#968) — about half the
+  cost of stepping a `RETURNING` row on a one-row `:memory:` insert (~1140 ns vs ~2400 ns, raw SQLite,
+  CI run of #966). The choice is compile-time, on the `storm::db::SupportsLastInsertRowid<ConnType>`
+  capability concept (`src/db/concept.cppm`); the id is read only on success, so a failed INSERT returns
+  its error and never the id of an earlier row. This partly reverses #184, which had dropped
+  `last_insert_rowid` for `RETURNING` everywhere.
+  **Limitation**: the id is meaningless when the row is silently dropped by something declared
+  outside Storm's DDL — a table trigger that runs `RAISE(IGNORE)`, or an `ON CONFLICT IGNORE`
+  constraint clause. The INSERT then succeeds without writing a row, and
+  `sqlite3_last_insert_rowid()` returns the previous insert's rowid on that connection, possibly
+  from another table. Storm's own DDL never declares either; no `sqlite3_changes()` guard is added
+  for a schema Storm does not produce.
+- `on_conflict()` (upsert) keeps `RETURNING` on both backends: after `DO UPDATE` / `DO NOTHING`,
+  `sqlite3_last_insert_rowid()` does not name the affected row
 
 **Table creation uses a plain integer primary key (auto-assigned by SQLite):**
 ```cpp

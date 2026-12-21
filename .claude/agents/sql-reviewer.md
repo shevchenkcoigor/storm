@@ -79,6 +79,7 @@ Walk the changed clause against the enumerable SQLite/PostgreSQL differences. Mo
 - `GENERATED ... AS IDENTITY` (PG) vs `AUTOINCREMENT` (SQLite)
 - `$1`/`$2`… vs `?` placeholder translation (`translate_placeholders`)
 - Row-value `IN` support floor: SQLite >= 3.15, project floor 3.35 — fine; PG always supports it
+- Single-row INSERT id (#968): `RETURNING <pk>` on PG; plain `INSERT` + `sqlite3_last_insert_rowid()` on SQLite (`SupportsLastInsertRowid<ConnType>`, `single_insert_sql<R>()` in insert.cppm). Bulk `insert<ReturnId::Yes>(span)` and both `on_conflict()` terminals keep `RETURNING` on both backends — a change that routes either through last_insert_rowid reports the wrong row
 
 ### 7. Byte-identity regression
 - When a commit message or comment claims a change is "spelling-only" or "leaves the single-PK/single-field path unchanged," verify there is an actual assertion or test proving it (a literal SQL-string comparison, not just "tests still pass").

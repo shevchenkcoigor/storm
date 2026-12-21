@@ -471,5 +471,6 @@ export namespace storm::db::postgresql {
     static_assert(storm::db::SupportsPgDialect<Connection>);
     static_assert(storm::db::SupportsLimitAll<Connection>);
     static_assert(storm::db::TransactionCapable<Connection>);
+    static_assert(!storm::db::SupportsLastInsertRowid<Connection>); // keeps INSERT ... RETURNING (#968)
 
 } // namespace storm::db::postgresql
