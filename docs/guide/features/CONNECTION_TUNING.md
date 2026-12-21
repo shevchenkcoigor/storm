@@ -119,5 +119,32 @@ A thread whose own `DefaultConnection` slot holds a checkout can never return it
 while blocked in `shutdown()`; call `DefaultConnection<...>::clear()` first, or
 `shutdown()` will wait out the full timeout and return `false`.
 
+## Checkout validation (`validate_on_checkout`)
+
+With `PoolConfig::validate_on_checkout` (default `true`) the pool calls `is_open()` on an
+idle connection before handing it out; one that fails is discarded and a new one is opened
+in its place.
+
+On PostgreSQL (#887) `is_open()` sends nothing to the server. It polls the connection's
+socket with a zero timeout; an idle healthy connection usually has nothing to read, so that
+is one cheap syscall (anything pending, such as a `NOTIFY`, is read into libpq's buffer
+harmlessly and handled by the next query). A `poll()` error counts as "nothing pending", so
+a failed probe never reports a healthy connection closed. When the server has closed the connection (restart, `pg_terminate_backend`,
+`idle_session_timeout`) the socket is readable — the server's last message, then EOF — and
+`is_open()` lets `PQconsumeInput` read it, which turns libpq's status to `CONNECTION_BAD`.
+The pool then discards that connection instead of failing the caller's first query.
+
+A **silent** network loss — a cable pulled, a NAT or firewall entry expired, a host that
+vanished without sending FIN or RST — leaves nothing on the socket, so `is_open()` still
+reports `true` and the next query fails. To bound how long such a connection lingers, turn
+on libpq's TCP keepalives in the connection string; the kernel then probes the idle socket
+and resets it when the peer stops answering, which `is_open()` sees on the next checkout:
+
+```text
+host=db.example dbname=app user=app keepalives=1 keepalives_idle=60 keepalives_interval=10 keepalives_count=3
+```
+
+(here a dead peer is noticed after about 60 + 3 × 10 = 90 seconds of silence).
+
 See also [Statement Caching](../../internals/architecture/STATEMENT_CACHING.md) for the
 `statement_cache_capacity` knob that shares the same `Config`.

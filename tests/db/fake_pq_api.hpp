@@ -23,6 +23,14 @@ namespace fake_pq {
         bool                       connectdb_null = false;
         std::optional<int>         status;        // PQstatus override
         std::optional<std::string> error_message; // PQerrorMessage override
+        // Issue #887: is_open()'s socket check. Each override replaces the real
+        // result; status_after_consume arms `status` when PQconsumeInput runs, the way
+        // libpq flips a connection to CONNECTION_BAD on reading the peer's EOF.
+        std::optional<int>  socket;
+        std::optional<bool> readable;
+        std::optional<int>  consume_input_result;
+        std::optional<int>  status_after_consume;
+        int                 consume_input_calls = 0;
 
         // PQprepare: null result, failed status, or null on the Nth call (1-based).
         bool               prepare_null = false;
@@ -71,6 +79,21 @@ namespace fake_pq {
         static auto error_message(const PGconn* conn) noexcept -> const char* {
             const char* real = Real::error_message(conn);
             return plan.error_message ? plan.error_message->c_str() : real;
+        }
+        static auto socket(const PGconn* conn) noexcept -> int {
+            const int real = Real::socket(conn);
+            return plan.socket ? *plan.socket : real;
+        }
+        static auto poll_readable(int fd) noexcept -> bool {
+            return plan.readable ? *plan.readable : Real::poll_readable(fd);
+        }
+        static auto consume_input(PGconn* conn) noexcept -> int {
+            ++plan.consume_input_calls;
+            const int real = Real::consume_input(conn);
+            if (plan.status_after_consume) {
+                plan.status = plan.status_after_consume;
+            }
+            return plan.consume_input_result ? *plan.consume_input_result : real;
         }
         static auto prepare(PGconn* conn, const char* stmt_name, const char* query) noexcept -> PGresult* {
             ++plan.prepare_calls;

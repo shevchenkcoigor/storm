@@ -1,6 +1,7 @@
 module;
 
 #include <libpq-fe.h>
+#include <poll.h> // Issue #887: POSIX poll() for is_open()'s zero-timeout socket check
 
 export module storm_db_postgresql_connection;
 
@@ -39,6 +40,18 @@ export namespace storm::db::postgresql {
         static auto error_message(const PGconn* conn) noexcept -> const char* {
             return PQerrorMessage(conn);
         }
+        // Issue #887: is_open()'s dead-peer check (socket readable -> consume -> status).
+        static auto socket(const PGconn* conn) noexcept -> int {
+            return PQsocket(conn);
+        }
+        static auto consume_input(PGconn* conn) noexcept -> int {
+            return PQconsumeInput(conn);
+        }
+        // Zero-timeout poll: true when the socket has data, EOF or an error pending.
+        static auto poll_readable(int fd) noexcept -> bool {
+            pollfd pfd{.fd = fd, .events = POLLIN, .revents = 0};
+            return ::poll(&pfd, 1, 0) > 0;
+        }
         [[nodiscard]] static auto prepare(PGconn* conn, const char* stmt_name, const char* query) noexcept
                 -> PGresult* {
             return PQprepare(conn, stmt_name, query, 0, nullptr);
@@ -67,6 +80,8 @@ export namespace storm::db::postgresql {
 
         // Cache size constants
         static constexpr std::size_t STMT_CACHE_RESERVE = 32;
+        // Issue #887: upper bound on is_open()'s poll/PQconsumeInput rounds.
+        static constexpr int MAX_INPUT_DRAINS = 4;
 
       public:
         using Error     = postgresql::Error;
@@ -118,9 +133,37 @@ export namespace storm::db::postgresql {
         BasicConnection(const BasicConnection&)                    = delete;
         auto operator=(const BasicConnection&) -> BasicConnection& = delete;
 
-        // Connection state
-        [[nodiscard]] constexpr auto is_open() const noexcept -> bool {
-            return static_cast<bool>(conn_);
+        // Connection state. Issue #887: a PGconn the server dropped keeps its non-null
+        // handle and keeps reporting CONNECTION_OK until libpq reads the peer's EOF, so
+        // neither the pointer nor PQstatus alone can tell. A zero-timeout poll() asks
+        // the kernel whether the idle socket has anything pending (a server close leaves
+        // the FATAL message, then EOF); if so PQconsumeInput reads it, and on EOF libpq
+        // sets CONNECTION_BAD. No query is sent, so this is not a round trip. The drain
+        // is bounded: a terminated backend needs two reads (message, then EOF), and a
+        // stream of NOTIFYs must not hold the caller. A silent network loss (no FIN/RST)
+        // stays undetected here — that needs TCP keepalives in the conninfo.
+        // POSIX-only (<poll.h>), like the rest of this backend's build. A poll() error,
+        // EINTR included, counts as "nothing pending": a failed probe must never report
+        // a healthy connection dead — the next query surfaces a real fault anyway.
+        // Logically const: the only state it changes is libpq's input buffer and status.
+        // The pool's validate_on_checkout relies on this. The internal guards below test
+        // only the handle: they sit on the prepare_cached hot path, and on a dead handle
+        // libpq's own exec/prepare error is more precise than "Connection not open".
+        [[nodiscard]] auto is_open() const noexcept -> bool {
+            if (!conn_) {
+                return false;
+            }
+            PGconn*   raw = conn_.get();
+            const int fd  = Api::socket(raw);
+            if (fd < 0) {
+                return false;
+            }
+            for (int i = 0; i < MAX_INPUT_DRAINS && Api::status(raw) == CONNECTION_OK && Api::poll_readable(fd); ++i) {
+                if (Api::consume_input(raw) == 0) {
+                    break;
+                }
+            }
+            return Api::status(raw) == CONNECTION_OK;
         }
 
         // Prepare a statement - translates ? placeholders to $1, $2, ...
@@ -141,7 +184,7 @@ export namespace storm::db::postgresql {
         // next prepare_cached() on this Connection — at capacity that call may evict
         // the entry it points to (#728). Finish with it before preparing another.
         [[nodiscard]] auto prepare_cached(std::string_view sql) -> std::expected<Statement*, Error> {
-            if (!is_open()) {
+            if (!conn_) {
                 return std::unexpected(Error{-1, "Connection not open"});
             }
 
@@ -183,7 +226,7 @@ export namespace storm::db::postgresql {
 
         // Execute SQL directly (simple queries without parameters)
         [[nodiscard]] auto execute(std::string_view sql) -> std::expected<void, Error> {
-            if (!is_open()) {
+            if (!conn_) {
                 return std::unexpected(Error{-1, "Connection not open"});
             }
 
@@ -371,7 +414,7 @@ export namespace storm::db::postgresql {
         // Shared body of prepare() and prepare_cached(): translates placeholders,
         // calls PQprepare, returns the generated statement name on success.
         [[nodiscard]] auto prepare_pg_statement(std::string_view sql) -> std::expected<std::string, Error> {
-            if (!is_open()) {
+            if (!conn_) {
                 return std::unexpected(Error{-1, "Connection not open"});
             }
             const std::string pg_sql    = translate_placeholders(sql);
