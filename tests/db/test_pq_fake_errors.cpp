@@ -1491,6 +1491,11 @@ namespace {
             return &cached_stmt_;
         }
 
+        // The precomputed-hash lookup (#964) the single-row insert uses.
+        [[nodiscard]] auto prepare_cached(const storm::db::HashedSql& sql) -> std::expected<Statement*, Error> {
+            return prepare_cached(sql.text());
+        }
+
         auto clear_statement_cache() noexcept -> void {
             // Intentionally empty.
         }

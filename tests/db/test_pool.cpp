@@ -146,6 +146,9 @@ struct MockPoolConnection {
     auto prepare_cached(std::string_view /*unused*/) -> std::expected<Statement*, Error> {
         return &cached_stmt_;
     }
+    auto prepare_cached(const storm::db::HashedSql& /*unused*/) -> std::expected<Statement*, Error> { // #964
+        return &cached_stmt_;
+    }
     auto                      clear_statement_cache() -> void {}
     auto                      clear_statement_cache(std::string_view /*unused*/) -> void {}
     [[nodiscard]] static auto cached_statement_count() -> std::size_t {

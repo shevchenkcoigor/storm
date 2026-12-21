@@ -208,6 +208,13 @@ export namespace storm::orm::statements {
             }
         }
 
+        // #964: the single-row INSERT text never changes, so its statement-cache hash
+        // is computed once, on first use, instead of on every execute().
+        template <ReturnId R> static auto single_insert_key() -> const storm::db::HashedSql& {
+            static const storm::db::HashedSql key{single_insert_sql<R>()};
+            return key;
+        }
+
       public:
         explicit BasicInsertStatement(
                 std::shared_ptr<ConnType> conn = storm::db::BasicDefaultConnection<ConnType>::get()
@@ -346,7 +353,7 @@ export namespace storm::orm::statements {
             requires ReturnIdSupported<T, R>
         [[nodiscard]] __attribute__((hot)) auto execute_single(const T& obj) noexcept -> std::
                 conditional_t<R == ReturnId::Yes, std::expected<std::int64_t, Error>, std::expected<void, Error>> {
-            auto prepared = prepare_and_bind(single_insert_sql<R>(), obj);
+            auto prepared = prepare_and_bind(single_insert_key<R>(), obj);
             if (!prepared) [[unlikely]] {
                 return std::unexpected(prepared.error());
             }
@@ -637,9 +644,12 @@ export namespace storm::orm::statements {
 
         // Prepare (L3-cached) the given INSERT SQL and bind the object's non-PK
         // fields. Both single-row execute paths and the DO NOTHING upsert share this
-        // so the prepare + bind + error-check sequence lives in one place.
-        [[nodiscard]] __attribute__((always_inline)) auto
-        prepare_and_bind(const std::string& sql, const T& obj) noexcept -> std::expected<Statement*, Error> {
+        // so the prepare + bind + error-check sequence lives in one place. `sql` is
+        // the text, or a storm::db::HashedSql for the static single-row INSERT (#964).
+        template <typename Sql>
+            requires requires(ConnType& conn, const Sql& sql) { conn.prepare_cached(sql); }
+        [[nodiscard]] __attribute__((always_inline)) auto prepare_and_bind(const Sql& sql, const T& obj) noexcept
+                -> std::expected<Statement*, Error> {
             auto stmt_result = conn_->prepare_cached(sql);
             if (!stmt_result) [[unlikely]] {
                 return std::unexpected(stmt_result.error());

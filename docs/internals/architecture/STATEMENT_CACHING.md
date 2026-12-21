@@ -38,6 +38,38 @@ The cache type is `unordered_map<string, unique_ptr<Statement>>`.
 - `reset()` instead of `finalize()` on reuse
 - Bounded by a configurable capacity with CLOCK/second-chance eviction (#273)
 
+## Precomputed hash for static SQL (#964)
+
+A lookup by text hashes the whole SQL string on every call, even when the
+string is a compile-time constant. For such SQL a caller can build a
+`storm::db::HashedSql` once and pass it to the second overload:
+
+```cpp
+auto prepare_cached(std::string_view sql)            -> std::expected<Statement*, Error>;
+auto prepare_cached(const storm::db::HashedSql& sql) -> std::expected<Statement*, Error>; // #964
+```
+
+`HashedSql` holds a `std::string_view` and `std::hash<std::string_view>` of
+it, computed in its constructor (the only way to set it, so the hash always
+matches the text). The map's transparent `string_hash` returns that stored
+hash, and `string_equal` still compares the text, so:
+
+- it is the **same map**: a hashed lookup finds an entry a text lookup inserted
+  and vice versa; eviction, `clear_statement_cache()` (both overloads), the
+  hit/miss counters, the lock and the `reset()` on a hit are unchanged;
+- no custom hash function and no second statement store;
+- the key does not own the text, so it must outlive every lookup (keep it in a
+  `static` next to the static SQL it views).
+
+Wired today for the single-row INSERT only: `BasicInsertStatement::single_insert_key<R>()`
+(a function-local `static` built from `InsertGrammar::insert_sql_string` /
+`insert_returning_sql_string`), used by `execute_single`. `to_sql()` and every
+other statement still look up by text. Both backends share the overload's body
+via `cache_find_hit`, which takes either key type (`StatementCacheKey`).
+Measured motivation (tight-loop lookup, CI runners, #958): ~15 ns to hash the
+text vs ~4 ns with the hash known, at one cached statement. Whether it pays on
+`insert_no_return/N:1` is decided by `bench-ratio`, not locally.
+
 ## Bounded growth: CLOCK eviction + statistics (#273)
 
 Before #273 the cache had no eviction — it grew by one entry per distinct SQL

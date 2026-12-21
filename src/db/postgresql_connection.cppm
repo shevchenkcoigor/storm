@@ -184,21 +184,13 @@ export namespace storm::db::postgresql {
         // next prepare_cached() on this Connection — at capacity that call may evict
         // the entry it points to (#728). Finish with it before preparing another.
         [[nodiscard]] auto prepare_cached(std::string_view sql) -> std::expected<Statement*, Error> {
-            if (!conn_) {
-                return std::unexpected(Error{-1, "Connection not open"});
-            }
+            return prepare_cached_by(sql);
+        }
 
-            if (auto* hit = storm::db::cache_find_hit(cache_, sql)) [[likely]] {
-                return hit;
-            }
-
-            auto stmt_name = prepare_pg_statement(sql);
-            if (!stmt_name) {
-                return std::unexpected(stmt_name.error());
-            }
-            auto new_stmt = std::make_unique<Statement>(conn_.get(), std::move(*stmt_name));
-            new_stmt->set_original_sql(std::string(sql)); // Store original SQL for expanded_sql()
-            return storm::db::cache_try_insert(cache_, sql, std::move(new_stmt));
+        // Same, for static SQL whose hash was computed once (#964): the lookup skips
+        // hashing the text. Shares the map, eviction and counters with the overload above.
+        [[nodiscard]] auto prepare_cached(const storm::db::HashedSql& sql) -> std::expected<Statement*, Error> {
+            return prepare_cached_by(sql);
         }
 
         // Clear the entire statement cache (useful for memory management or after
@@ -429,6 +421,28 @@ export namespace storm::db::postgresql {
             }
             PQclear(res);
             return stmt_name;
+        }
+
+        // Shared body of both prepare_cached() overloads; `key` is the SQL text or a
+        // HashedSql (#964), only the cache lookup sees the difference.
+        template <storm::db::StatementCacheKey Key>
+        [[nodiscard]] auto prepare_cached_by(const Key& key) -> std::expected<Statement*, Error> {
+            if (!conn_) {
+                return std::unexpected(Error{-1, "Connection not open"});
+            }
+
+            if (auto* hit = storm::db::cache_find_hit(cache_, key)) [[likely]] {
+                return hit;
+            }
+
+            const std::string_view sql       = storm::db::cache_key_text(key);
+            auto                   stmt_name = prepare_pg_statement(sql);
+            if (!stmt_name) {
+                return std::unexpected(stmt_name.error());
+            }
+            auto new_stmt = std::make_unique<Statement>(conn_.get(), std::move(*stmt_name));
+            new_stmt->set_original_sql(std::string(sql)); // Store original SQL for expanded_sql()
+            return storm::db::cache_try_insert(cache_, sql, std::move(new_stmt));
         }
 
         PGconnPtr conn_;

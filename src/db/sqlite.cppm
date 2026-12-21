@@ -126,19 +126,13 @@ export namespace storm::db::sqlite {
         // execute("BEGIN TRANSACTION" | "COMMIT" | "ROLLBACK") below also goes through
         // here, so storm::begin(), commit() and a guard's rollback count as well.
         [[nodiscard]] auto prepare_cached(std::string_view sql) -> std::expected<Statement*, Error> {
-            if (!is_open()) {
-                return std::unexpected(Error{SQLITE_MISUSE, "Connection not open"});
-            }
+            return prepare_cached_by(sql);
+        }
 
-            if (auto* hit = storm::db::cache_find_hit(cache_, sql)) [[likely]] {
-                return hit;
-            }
-
-            auto prepared = prepare_raw(sql);
-            if (!prepared.has_value()) {
-                return std::unexpected(prepared.error());
-            }
-            return storm::db::cache_try_insert(cache_, sql, std::make_unique<Statement>(std::move(*prepared)));
+        // Same, for static SQL whose hash was computed once (#964): the lookup skips
+        // hashing the text. Shares the map, eviction and counters with the overload above.
+        [[nodiscard]] auto prepare_cached(const storm::db::HashedSql& sql) -> std::expected<Statement*, Error> {
+            return prepare_cached_by(sql);
         }
 
         // Clear the entire statement cache (useful for memory management or after
@@ -285,6 +279,26 @@ export namespace storm::db::sqlite {
                 return std::unexpected(Error{rc, sqlite3_errmsg(db.get())});
             }
             return Statement{stmt};
+        }
+
+        // Shared body of both prepare_cached() overloads; `key` is the SQL text or a
+        // HashedSql (#964), only the cache lookup sees the difference.
+        template <storm::db::StatementCacheKey Key>
+        [[nodiscard]] auto prepare_cached_by(const Key& key) -> std::expected<Statement*, Error> {
+            if (!is_open()) {
+                return std::unexpected(Error{SQLITE_MISUSE, "Connection not open"});
+            }
+
+            if (auto* hit = storm::db::cache_find_hit(cache_, key)) [[likely]] {
+                return hit;
+            }
+
+            const std::string_view sql      = storm::db::cache_key_text(key);
+            auto                   prepared = prepare_raw(sql);
+            if (!prepared.has_value()) {
+                return std::unexpected(prepared.error());
+            }
+            return storm::db::cache_try_insert(cache_, sql, std::make_unique<Statement>(std::move(*prepared)));
         }
 
         SqlitePtr db;

@@ -80,20 +80,66 @@ export namespace storm::db {
         std::size_t   current_size = 0;
     };
 
+    // Issue #964: a statement-cache key whose hash is computed once, when it is
+    // built, instead of on every prepare_cached(). For SQL whose text never
+    // changes (a statement's compile-time INSERT, say), keep one HashedSql in a
+    // static and look it up through prepare_cached(const HashedSql&): it goes
+    // into the SAME map as plain std::string_view lookups, so either kind finds
+    // an entry the other inserted. The hash is always std::hash of the text
+    // (the constructor is the only way to set it), so it cannot disagree with
+    // what the map computes for the stored std::string; equality still compares
+    // the text. The key does not own the text: it must outlive every lookup.
+    //
+    // The one hash of SQL text: HashedSql and string_hash both name it, so the
+    // precomputed hash and the map's own cannot diverge.
+    using sql_text_hash = std::hash<std::string_view>;
+
+    class HashedSql {
+      public:
+        explicit HashedSql(std::string_view text) noexcept : text_(text), hash_(sql_text_hash{}(text)) {}
+
+        [[nodiscard]] auto text() const noexcept -> std::string_view {
+            return text_;
+        }
+        [[nodiscard]] auto hash() const noexcept -> std::size_t {
+            return hash_;
+        }
+
+      private:
+        std::string_view text_;
+        std::size_t      hash_;
+    };
+
+    // What a statement-cache lookup accepts: the SQL text, or a HashedSql (#964).
+    template <typename K>
+    concept StatementCacheKey = std::same_as<K, std::string_view> || std::same_as<K, HashedSql>;
+
+    // The text of a statement-cache key.
+    [[nodiscard]] inline auto cache_key_text(std::string_view sql) noexcept -> std::string_view {
+        return sql;
+    }
+    [[nodiscard]] inline auto cache_key_text(const HashedSql& key) noexcept -> std::string_view {
+        return key.text();
+    }
+
     // Extended database connection concept with caching support
     template <typename T>
-    concept CachedDatabaseConnection = DatabaseConnection<T> && requires(T& conn, std::string_view sql) {
-        // Cached statement preparation
-        { conn.prepare_cached(sql) } -> std::same_as<std::expected<typename T::Statement*, typename T::Error>>;
+    concept CachedDatabaseConnection =
+            DatabaseConnection<T> && requires(T& conn, std::string_view sql, const HashedSql& hashed) {
+                // Cached statement preparation, by text or by a precomputed-hash key (#964)
+                { conn.prepare_cached(sql) } -> std::same_as<std::expected<typename T::Statement*, typename T::Error>>;
+                {
+                    conn.prepare_cached(hashed)
+                } -> std::same_as<std::expected<typename T::Statement*, typename T::Error>>;
 
-        // Cache management — clear-all and per-table (Issue #215)
-        { conn.clear_statement_cache() } -> std::same_as<void>;
-        { conn.clear_statement_cache(sql) } -> std::same_as<void>;
-        { conn.cached_statement_count() } -> std::same_as<std::size_t>;
+                // Cache management — clear-all and per-table (Issue #215)
+                { conn.clear_statement_cache() } -> std::same_as<void>;
+                { conn.clear_statement_cache(sql) } -> std::same_as<void>;
+                { conn.cached_statement_count() } -> std::same_as<std::size_t>;
 
-        // Cache statistics snapshot (Issue #273)
-        { conn.cache_stats() } -> std::same_as<CacheStats>;
-    };
+                // Cache statistics snapshot (Issue #273)
+                { conn.cache_stats() } -> std::same_as<CacheStats>;
+            };
 
     // ── Dialect-support concepts (Issue #477) ────────────────────────────────
     // Named gates for backend-dialect capability checks that were previously
@@ -207,15 +253,19 @@ export namespace storm::db {
 
     // Transparent hash + equal for heterogeneous string_view lookup in caches.
     // Shared by every backend's StatementCache (sqlite.cppm, postgresql.cppm).
+    // A HashedSql hands over the hash it already holds (#964).
     struct string_hash {
         using is_transparent = void;
-        using hash_type      = std::hash<std::string_view>;
+        using hash_type      = sql_text_hash;
 
         [[nodiscard]] auto operator()(std::string_view str) const noexcept -> std::size_t {
             return hash_type{}(str);
         }
         [[nodiscard]] auto operator()(const std::string& str) const noexcept -> std::size_t {
             return hash_type{}(str);
+        }
+        [[nodiscard]] auto operator()(const HashedSql& key) const noexcept -> std::size_t {
+            return key.hash();
         }
     };
 
@@ -224,6 +274,12 @@ export namespace storm::db {
 
         [[nodiscard]] auto operator()(std::string_view lhs, std::string_view rhs) const noexcept -> bool {
             return lhs == rhs;
+        }
+        [[nodiscard]] auto operator()(const HashedSql& lhs, std::string_view rhs) const noexcept -> bool {
+            return lhs.text() == rhs;
+        }
+        [[nodiscard]] auto operator()(std::string_view lhs, const HashedSql& rhs) const noexcept -> bool {
+            return lhs == rhs.text();
         }
     };
 
@@ -362,10 +418,13 @@ export namespace storm::db {
     // which destroys the entry's unique_ptr<Stmt> and dangles the pointer. (The
     // per-thread-connection model trivially satisfies this; the bound is the
     // dereference window, not the number of threads.)
-    template <typename Stmt>
-    [[nodiscard]] auto cache_find_hit(StatementCacheState<Stmt>& state, std::string_view sql) -> Stmt* {
+    //
+    // `key` is the SQL text or a HashedSql (#964); the latter skips hashing the
+    // text, the lookup is otherwise identical.
+    template <typename Stmt, StatementCacheKey Key>
+    [[nodiscard]] auto cache_find_hit(StatementCacheState<Stmt>& state, const Key& key) -> Stmt* {
         std::shared_lock read_lock(state.mutex);
-        auto             it = state.map.find(sql);
+        auto             it = state.map.find(key);
         if (it != state.map.end()) [[likely]] {
             it->second.referenced.store(true, std::memory_order_relaxed);
             state.hits.fetch_add(1, std::memory_order_relaxed);
