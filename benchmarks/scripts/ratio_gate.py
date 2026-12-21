@@ -17,7 +17,7 @@ Ratios cancel runner noise only because both binaries ran in the same job, inter
 (raw, storm, raw, storm, ...), so this script does not and cannot compare across runs.
 
     ratio_gate.py --raw raw_1.json raw_2.json --storm storm_1.json storm_2.json \\
-        --threshold 95 --override Storm/INSERT/insert/N:10=95 --override Storm/INSERT/insert/N:1=90 > section.md
+        --threshold 95 --override Storm/INSERT/insert/N:10=95 --override Storm/INSERT/insert/N:1=84 > section.md
 
 stdout is a markdown section (heading, rounds note, table), so a caller can append it to a
 job summary with plain shell redirection. The script never opens an output path itself, and
