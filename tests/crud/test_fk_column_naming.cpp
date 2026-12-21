@@ -256,3 +256,53 @@ TYPED_TEST(FkColumnNamingTest, LeftJoinOntoCompositeKeyWithFkPart) {
         }
     }
 }
+
+// A plain select reads the composite FK back through BaseStatement's extractor
+// (extract_fk_parts -> extract_one_fk_part), whose FK-part branch rebuilds
+// entry.warehouse from the "entry_warehouse" column. The join tests above read the
+// base row through the join extractor instead, so they never reach it.
+TYPED_TEST(FkColumnNamingTest, SelectRoundTripsCompositeFkWithFkPart) {
+    auto created = TestFixture::template create<StockMovement>();
+    ASSERT_TRUE(created.has_value()) << created.error().message();
+    ASSERT_NO_FATAL_FAILURE(this->seed_stock_entries());
+
+    QuerySet<StockMovement, TypeParam> qs;
+    ASSERT_TRUE(qs.insert(StockMovement{.entry = StockEntry{.warehouse = Person{.id = 2}, .sku = 10}, .delta = 6})
+                        .execute()
+                        .has_value());
+
+    auto results = qs.select().execute();
+    ASSERT_TRUE(results.has_value()) << results.error().message();
+    ASSERT_EQ(results->size(), 1U);
+    const auto& movement = *results->begin();
+    EXPECT_EQ(movement.entry.warehouse.id, 2);
+    EXPECT_EQ(movement.entry.sku, 10);
+    EXPECT_EQ(movement.delta, 6);
+}
+
+TYPED_TEST(FkColumnNamingTest, SelectRoundTripsOptionalCompositeFkWithFkPart) {
+    auto created = TestFixture::template create<OptionalStockMovement>();
+    ASSERT_TRUE(created.has_value()) << created.error().message();
+    ASSERT_NO_FATAL_FAILURE(this->seed_stock_entries());
+
+    QuerySet<OptionalStockMovement, TypeParam> qs;
+    ASSERT_TRUE(
+            qs.insert(OptionalStockMovement{.entry = StockEntry{.warehouse = Person{.id = 1}, .sku = 10}, .delta = 1})
+                    .execute()
+                    .has_value()
+    );
+    ASSERT_TRUE(qs.insert(OptionalStockMovement{.entry = std::nullopt, .delta = 2}).execute().has_value());
+
+    auto results = qs.select().execute();
+    ASSERT_TRUE(results.has_value()) << results.error().message();
+    ASSERT_EQ(results->size(), 2U);
+    for (const auto& movement : *results) {
+        if (movement.delta == 1) {
+            ASSERT_TRUE(movement.entry.has_value());
+            EXPECT_EQ(movement.entry->warehouse.id, 1);
+            EXPECT_EQ(movement.entry->sku, 10);
+        } else {
+            EXPECT_FALSE(movement.entry.has_value());
+        }
+    }
+}
