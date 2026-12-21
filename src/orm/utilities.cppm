@@ -68,8 +68,8 @@ export namespace storm::orm::utilities {
         // buffer is a compile error, never truncated SQL. Some older sites are still sized by
         // hand or with slack: update_grammar.cppm's full UPDATE text, the join.cppm sites
         // padded with sql_len::SMALL_BUFFER, distinct.cppm and field_names.cppm (+10),
-        // schema.cppm's INDEX_SQL_BUFFER, and the sites that run a LengthCounter by hand and
-        // then declare their own ConstexprString. Use write_exact for a new or touched buffer.
+        // and the sites that run a LengthCounter by hand and then declare their own
+        // ConstexprString. Use write_exact for a new or touched buffer.
         constexpr std::size_t CACHE_DEFAULT = 8;  // Default SQL cache size
         constexpr std::size_t STMT_CACHE    = 32; // Statement cache reserve size
     } // namespace buffer_size

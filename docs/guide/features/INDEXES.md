@@ -30,6 +30,13 @@ struct Message {
 };
 ```
 
+An FK to a composite-PK target gets one index over all of its key-part columns
+(`ON "shipment"("line_order_id", "line_product_id")`). A `unique` FK keeps the FK
+column naming: its `CREATE UNIQUE INDEX` covers `"<member>_id"` (or every
+`"<member>_<part>"` of a composite target), and the column itself is declared
+`UNIQUE` (a table-level `UNIQUE (...)` for a composite target), so the constraint
+does not depend on the index step (#898).
+
 The primary key is never separately indexed (SQLite's `INTEGER PRIMARY KEY` already is one).
 `unique` and `indexed` are mutually exclusive with each other in the sense that `unique`
 already implies indexing — combining both on the same field is redundant, not an error, but
@@ -59,7 +66,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS "idx_enrollment_student_id_course_id"
 
 `storm::Index<^^A::x, ^^A::y>` (non-unique) and `uniqueIndex<^^A::x, ^^A::y>` both
 accept any number of member selectors. FK members in the list resolve to their `_id` column
-name automatically (#422), same as everywhere else in Storm.
+name automatically (#422), same as everywhere else in Storm; an FK to a composite-PK target
+contributes all of its `<member>_<part>` columns, in key order (#934).
 
 ### Declaring composite indexes: the nested-typedef form
 

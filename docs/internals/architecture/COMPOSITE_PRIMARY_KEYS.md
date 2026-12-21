@@ -476,3 +476,32 @@ explicit-pack bind (`bind_field_at_index` → `bind_fk_field_at_index`) already 
 Single-column members, a single-column FK included, emit byte-identical text: the per-part writer
 collapses to `append_column_name` at N == 1. The auto_update tail keeps the single-column writer,
 because `ValidTimestampField` bars an FK from it.
+
+## #898, #934, #831 — the remaining writers that spelled an FK column by hand
+
+Three more writers named an FK column without the FK rule. Each failed only on a model shape
+nothing in the tree executed, so the SQL-text tests that existed passed.
+
+- **#898, `unique` + `fk<>`**: `build_create_index_sql` checked `is_unique_field` before the FK
+  branches and indexed the bare `"owner"`; `CREATE TABLE` failed at its index step on both
+  backends (`no such column` / `column does not exist`). `unique` now only picks the keyword, and
+  the column(s) come from the FK branches (`"owner_id"`, or every `"<member>_<part>"` of a
+  composite target). The index is named like any FK index, `idx_<table>_<member>_id`. The FK
+  column also carries `UNIQUE` (a table-level `UNIQUE (...)` for a composite target), as a plain
+  `unique` column always did, so `ON CONFLICT` does not depend on the index step.
+- **#934, composite FK in a conflict target / `Index<>` / `UniqueIndex<>`**:
+  `UpsertGrammar::write_conflict_target` and `build_composite_index_sql` used
+  `append_column_name`, which writes `"<member>_id"`. Both now go through
+  `FieldNameGrammar::append_column_names_of`, which expands a composite FK to its N columns and
+  is `append_column_name` for every other member. The index builders are sized by `write_exact`;
+  `INDEX_SQL_BUFFER` and its composite-FK extra term are gone.
+- **#831, FK JOIN onto a composite key with an FK part**: the ON clause wrote the target side as
+  the part's bare identifier (`t2."warehouse"`); it now uses `append_column_name` /
+  `column_name_size` (`t2."warehouse_id"`), like the reverse-FK ON clause and the composite
+  `FOREIGN KEY ... REFERENCES` list. The local side was already right: the DDL creates
+  `"entry_warehouse"`, `"entry_sku"` (`FOREIGN KEY ("entry_warehouse", "entry_sku") REFERENCES
+  "stockentry"("warehouse_id", "sku")`), and `append_fk_column_name_for_part` spells the same.
+
+Tests: `tests/crud/test_fk_column_naming.cpp` and the `UniqueFk*` cases in
+`tests/crud/test_upsert.cpp` run the DDL, a duplicate insert, the upsert and the joins on both
+backends.

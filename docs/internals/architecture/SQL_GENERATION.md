@@ -55,7 +55,7 @@ runs it against a `LengthCounter` directly, as `junction_sql_size` does.
 
 Some older sites are still sized by hand or with slack: `update_grammar.cppm`'s full
 UPDATE text, the `join.cppm` sites padded with `sql_len::SMALL_BUFFER`, `distinct.cppm`
-and `field_names.cppm` (`+ 10`), `schema.cppm`'s `INDEX_SQL_BUFFER`, and the sites that
+and `field_names.cppm` (`+ 10`), and the sites that
 run a `LengthCounter` by hand and then declare their own `ConstexprString`. They cannot
 ship truncated SQL (overflow is a compile error), but they are not `write_exact` yet.
 

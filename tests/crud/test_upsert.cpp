@@ -74,6 +74,19 @@ struct UniqueOwnerRecord {
     std::string                                 label;
 };
 
+// #898 — the nullable twin: UNIQUE allows any number of NULLs on both backends.
+struct NullableUniqueOwnerRecord {
+    [[= primary]] int                                          id{};
+    [[= storm::unique]][[= storm::fk<>]] std::optional<Person> owner;
+    std::string                                                label;
+};
+
+// fields:: selector proxies (#518).
+namespace fields {
+    inline constexpr auto UniqueOwnerRecord         = storm::fields_of<::UniqueOwnerRecord>;
+    inline constexpr auto NullableUniqueOwnerRecord = storm::fields_of<::NullableUniqueOwnerRecord>;
+} // namespace fields
+
 namespace {
     using storm::orm::statements::UpsertGrammar;
 }
@@ -344,4 +357,93 @@ TYPED_TEST(UuidUpsertTimestampTest, DoUpdateRefreshesAutoUpdateTimestampWithUuid
     ASSERT_TRUE(after.has_value()) << after.error().message();
     ASSERT_EQ(after.value().size(), 1U);
     EXPECT_GT(after.value().begin()->updated_at, first_stamp); // updated_at advanced, not NULLed
+}
+
+// ── #898: a field that is both `unique` and `fk<>` ──────────────────────────────────
+// Its column is "owner_id". The unique index named the bare "owner" (no such column, so
+// CREATE TABLE's index step failed), and the column carried no UNIQUE of its own.
+
+TEST(UpsertGrammarTest, UniqueFkIndexNamesIdColumn) {
+    const auto& indexes = SchemaStatement<UniqueOwnerRecord>::create_index_sql();
+    ASSERT_EQ(indexes.size(), 1U);
+    EXPECT_EQ(
+            indexes[0],
+            R"(CREATE UNIQUE INDEX IF NOT EXISTS "idx_uniqueownerrecord_owner_id" ON "uniqueownerrecord"("owner_id"))"
+    );
+}
+
+TEST(UpsertGrammarTest, UniqueFkColumnIsUnique) {
+    const std::string& ddl = storm::create_table_sql<UniqueOwnerRecord>();
+    EXPECT_TRUE(ddl.contains(R"("owner_id" INTEGER NOT NULL UNIQUE REFERENCES "person"("id"))")) << ddl;
+    const std::string& pg_ddl = storm::create_table_sql<UniqueOwnerRecord, storm::orm::schema::Dialect::PostgreSQL>();
+    EXPECT_TRUE(pg_ddl.contains(R"("owner_id" BIGINT NOT NULL UNIQUE REFERENCES "person"("id"))")) << pg_ddl;
+}
+
+template <typename ConnType> class UniqueFkUpsertTest : public StormTestFixture<Person, ConnType> {};
+TYPED_TEST_SUITE(UniqueFkUpsertTest, DatabaseTypes);
+
+TYPED_TEST(UniqueFkUpsertTest, UniqueFkRejectsDuplicateAndUpserts) {
+    QuerySet<Person, TypeParam> people;
+    auto                        alice = people.insert(Person{.name = "Alice", .age = 1}).execute();
+    auto                        bob   = people.insert(Person{.name = "Bob", .age = 2}).execute();
+    ASSERT_TRUE(alice.has_value() && bob.has_value());
+
+    auto created = SchemaStatement<UniqueOwnerRecord>::create_table_if_not_exists(
+            storm::db::DefaultConnection<TypeParam>::get()
+    );
+    ASSERT_TRUE(created.has_value()) << created.error().message();
+
+    const Person                           owner{.id = static_cast<int>(alice.value())};
+    QuerySet<UniqueOwnerRecord, TypeParam> qs;
+    auto                                   first = qs.insert(UniqueOwnerRecord{.owner = owner, .label = "a"}).execute();
+    ASSERT_TRUE(first.has_value()) << first.error().message();
+    const Person other{.id = static_cast<int>(bob.value())};
+    ASSERT_TRUE(qs.insert(UniqueOwnerRecord{.owner = other, .label = "o"}).execute().has_value());
+
+    EXPECT_FALSE(qs.insert(UniqueOwnerRecord{.owner = owner, .label = "dup"}).execute().has_value())
+            << "the database accepted a duplicate value of a unique FK";
+
+    auto upserted = qs.insert(UniqueOwnerRecord{.owner = owner, .label = "b"})
+                            .template on_conflict<fields::UniqueOwnerRecord.owner>()
+                            .template update<fields::UniqueOwnerRecord.label>()
+                            .execute();
+    ASSERT_TRUE(upserted.has_value()) << upserted.error().message();
+    EXPECT_EQ(upserted.value(), first.value());
+
+    auto rows = qs.where(fields::UniqueOwnerRecord.label == "b").select().execute();
+    ASSERT_TRUE(rows.has_value()) << rows.error().message();
+    ASSERT_EQ(rows->size(), 1U);
+    EXPECT_EQ(rows->begin()->owner.id, owner.id);
+}
+
+// A nullable unique FK: NULL is never equal to NULL, so several ownerless rows coexist and
+// an upsert whose key is NULL never conflicts (it inserts); a repeated non-NULL is rejected.
+TYPED_TEST(UniqueFkUpsertTest, NullableUniqueFkAllowsManyNulls) {
+    QuerySet<Person, TypeParam> people;
+    auto                        alice = people.insert(Person{.name = "Alice", .age = 1}).execute();
+    ASSERT_TRUE(alice.has_value());
+
+    auto created = SchemaStatement<NullableUniqueOwnerRecord>::create_table_if_not_exists(
+            storm::db::DefaultConnection<TypeParam>::get()
+    );
+    ASSERT_TRUE(created.has_value()) << created.error().message();
+
+    QuerySet<NullableUniqueOwnerRecord, TypeParam> qs;
+    ASSERT_TRUE(qs.insert(NullableUniqueOwnerRecord{.owner = std::nullopt, .label = "n1"}).execute().has_value());
+    ASSERT_TRUE(qs.insert(NullableUniqueOwnerRecord{.owner = std::nullopt, .label = "n2"}).execute().has_value());
+
+    const Person owner{.id = static_cast<int>(alice.value())};
+    ASSERT_TRUE(qs.insert(NullableUniqueOwnerRecord{.owner = owner, .label = "a"}).execute().has_value());
+    EXPECT_FALSE(qs.insert(NullableUniqueOwnerRecord{.owner = owner, .label = "dup"}).execute().has_value())
+            << "the database accepted a duplicate non-NULL value of a unique FK";
+
+    auto upserted = qs.insert(NullableUniqueOwnerRecord{.owner = std::nullopt, .label = "n3"})
+                            .template on_conflict<fields::NullableUniqueOwnerRecord.owner>()
+                            .template update<fields::NullableUniqueOwnerRecord.label>()
+                            .execute();
+    ASSERT_TRUE(upserted.has_value()) << upserted.error().message();
+
+    auto nulls = qs.select().execute();
+    ASSERT_TRUE(nulls.has_value()) << nulls.error().message();
+    EXPECT_EQ(nulls->size(), 4U); // n1, n2, a, n3 — the NULL-keyed upsert inserted
 }

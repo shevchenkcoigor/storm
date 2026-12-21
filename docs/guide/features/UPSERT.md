@@ -34,7 +34,10 @@ RETURNING "id"
 
 Only the `update<...>()` members are overwritten. An `auto_update` timestamp is
 also refreshed automatically. Foreign-key members use their database column
-name (`owner_id`) in both the conflict target and update clause. Each SET column
+name (`owner_id`) in both the conflict target and update clause; an FK to a
+composite-PK target expands to every `<member>_<part>` column in both (#899, #934). A
+nullable `unique` FK allows any number of NULL rows, and an upsert whose key is
+NULL never conflicts — it inserts a new row (SQLite and PostgreSQL alike). Each SET column
 is checked at compile time: it must be a non-static data member that is not the
 primary key and not a relation container (m2m / reverse-FK members are not
 columns, so they are rejected at the call site — #486).
