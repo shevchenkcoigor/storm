@@ -79,7 +79,11 @@ still read back correctly, but no longer match `==`/`IN`. Repair each affected c
 > 2⁵³). **`sum<>()` on a `full_unsigned` field is a compile-time error** (`AllSummable`):
 > `SUM` returns `int64_t`, and a single stored value above `INT64_MAX` already overflows
 > it — both backends returned `INT64_MAX` with no error. A `signed_storage` field keeps
-> `sum<>()`, because its values are bounded by `INT64_MAX`.
+> `sum<>()`, because its values are bounded by `INT64_MAX`; a *total* that does not fit
+> is a run-time error, as for any integer column (see
+> [SUM overflow](#sum-overflow-1011)). Storm does not check the bound on write: a
+> `signed_storage` value above `INT64_MAX` is stored negative with no error, and `SUM`
+> then adds that negative number.
 >
 > Signed 64-bit types (`int64_t` / `long` / `long long`) and all smaller integer
 > types are unaffected — no annotation needed.
@@ -1027,6 +1031,29 @@ aggregates sum/min/max several columns, e.g. `SUM(a + b)`) and is the `requires`
 A string/BLOB/enum/UUID/temporal/`bool` field is a **compile error** at the aggregate call
 site, not a silent coercion. `count()` / `count_distinct()` are unconstrained
 — `COUNT` is type-agnostic and accepts any column.
+
+### SUM overflow (#1011)
+
+`sum()` over integer columns returns `std::int64_t`. A total outside that range is an **error** on
+both backends, for the scalar form and for any group of a `group_by()` (one overflowed group fails
+the whole query). `error().message()` starts with `integer overflow`, except for the errors
+the PostgreSQL server raises itself (the `a + b` rows below):
+
+| Case | SQLite | PostgreSQL |
+|---|---|---|
+| Total outside `int64_t` | error, raised by SQLite | error, raised by Storm (the server returns an exact `numeric`) |
+| One row's `a + b` is outside `int64_t` in `sum<a, b>()` | error, raised by Storm (SQLite continues in floating point) | error, raised by the server (`bigint out of range`) |
+| One row's `a + b` over `int` columns is outside `int32`, but fits `int64_t` | exact total | error, raised by the server (`integer out of range`): PostgreSQL adds at the column width (#1045) |
+| An overflowed group is left out of the result by `HAVING` / `LIMIT` / `OFFSET` | may still be an error: SQLite computes the group's `SUM` first (a group skipped by `OFFSET` fails) | not an error: the row is never sent |
+| Total fits, but a partial sum does not | error (depends on row order) | exact total |
+
+Before #1011 the PostgreSQL total was silently clamped to `INT64_MAX` / `INT64_MIN`, and the SQLite
+row expression returned a rounded or clamped number. The check runs once per `SUM` result, never
+on ordinary row reads.
+
+A floating-point column sums to `double` and has no such check. **BREAKING** (#1011): this now
+includes `std::optional<double>` / `std::optional<float>`, whose `sum()` used to return a truncated
+`std::int64_t` (1.5 + 2.25 gave 3).
 
 ## Primary Key Type Validation (`PrimaryKeyType`) (#505)
 

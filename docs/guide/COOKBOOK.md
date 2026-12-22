@@ -162,7 +162,7 @@ qs.erase_all().execute();
 // COUNT/SUM are never NULL; MIN/MAX/AVG over an empty set are NULL -> nullopt (#416).
 auto count     = qs.count().execute();               // expected<int64_t>
 auto total     = qs.sum<fields::Person.salary>().execute(); // expected<double>  (SUM over double/float, #420; 0.0 on empty)
-auto age_total = qs.sum<fields::Person.age>().execute();    // expected<int64_t> (SUM over integer; 0 on empty)
+auto age_total = qs.sum<fields::Person.age>().execute();    // expected<int64_t> (SUM over integer; 0 on empty; a total outside int64_t is an error, #1011)
 auto avg       = qs.avg<fields::Person.salary>().execute(); // expected<std::optional<double>>
 auto lo        = qs.min<fields::Person.age>().execute();    // expected<std::optional<double>>
 auto hi        = qs.max<fields::Person.age>().execute();    // expected<std::optional<double>>

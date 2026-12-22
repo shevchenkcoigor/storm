@@ -444,6 +444,17 @@ export namespace storm::db::postgresql {
             return PQgetisnull(result_, current_row_, col_index) != 0;
         }
 
+        // Can extract_int64() return this integer SUM exactly (#1011)? sum(bigint) is NUMERIC on
+        // PostgreSQL, so the server never overflows, and strtoll() would clamp the text silently.
+        // Text results only: aggregates never ask for the binary format (#600).
+        template <typename = void>
+        [[nodiscard]] __attribute__((always_inline)) auto fits_int64(int col_index) const noexcept -> bool {
+            const std::string_view text   = extract_text_view(col_index);
+            std::int64_t           parsed = 0;
+            const auto [end, ec]          = std::from_chars(text.data(), text.data() + text.size(), parsed);
+            return is_null(col_index) || (ec == std::errc{} && end == text.data() + text.size());
+        }
+
         template <typename = void>
         [[nodiscard]] __attribute__((always_inline)) auto get_error_message() const noexcept -> const char* {
             return Api::error_message(conn_);

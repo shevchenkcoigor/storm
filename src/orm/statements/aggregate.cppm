@@ -243,6 +243,22 @@ export namespace storm::orm::statements {
         static inline const std::string select_clause_{select_clause_arr_.data.data(), select_clause_arr_.len};
         static inline const std::string group_clause_{group_fields_arr_.data.data(), group_fields_arr_.len};
 
+        // False when an integer SUM in the current row is outside int64_t (#1011). Only those
+        // columns are looked at: the check folds away for COUNT, AVG/MIN/MAX and floating SUMs.
+        template <std::size_t... AIs>
+        [[nodiscard]] static auto integer_sums_fit(Statement* stmt, std::index_sequence<AIs...> /*unused*/) noexcept
+                -> bool {
+            return ((!is_integer_sum_v<std::tuple_element_t<AIs, std::tuple<Ops...>>> ||
+                     stmt->fits_int64(static_cast<int>(NumGroupFields + AIs))) &&
+                    ...);
+        }
+
+        // Starts with the text of SQLite's own error for an overflowed integer SUM.
+        [[nodiscard]] static auto sum_overflow(Statement* stmt) -> std::unexpected<Error> {
+            stmt->reset();
+            return std::unexpected(Error{-1, "integer overflow: SUM does not fit in int64_t"});
+        }
+
         // Simple aggregate extraction (single row)
         template <std::size_t... Is>
         [[nodiscard]] auto extract_simple_result(Statement* stmt, std::index_sequence<Is...> /*unused*/)
@@ -265,6 +281,10 @@ export namespace storm::orm::statements {
                 return std::unexpected(Error{step_result, stmt->get_error_message()});
             }
             // LCOV_EXCL_STOP
+
+            if (!integer_sums_fit(stmt, std::index_sequence<Is...>{})) [[unlikely]] {
+                return sum_overflow(stmt);
+            }
 
             ResultType result;
             // LCOV_EXCL_START — if constexpr: only one branch instantiated per NumOps
@@ -299,6 +319,9 @@ export namespace storm::orm::statements {
             int        step_result = Statement::NO_MORE_ROWS;
 
             while ((step_result = stmt->step_raw()) == Statement::ROW_AVAILABLE) {
+                if (!integer_sums_fit(stmt, std::make_index_sequence<NumOps>{})) [[unlikely]] {
+                    return sum_overflow(stmt);
+                }
                 results.insert(extract_grouped_row(
                         stmt, std::make_index_sequence<NumGroupFields>{}, std::make_index_sequence<NumOps>{}
                 ));

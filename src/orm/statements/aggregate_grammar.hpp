@@ -198,11 +198,12 @@ export namespace storm::orm::statements {
     // LCOV_EXCL_STOP
 
     // True when any of the operation's summed fields is stored as a floating-point
-    // type (double/float). SUM(a + b) promotes to double if ANY operand is floating.
+    // type (double/float, or a std::optional of one). SUM(a + b) promotes to double if
+    // ANY operand is floating.
     // LCOV_EXCL_START - compile-time only
     template <typename Op> consteval auto op_has_floating_field() -> bool {
         for (std::size_t i = 0; i < Op::field_count; ++i) {
-            const auto field_type = std::meta::dealias(std::meta::type_of(Op::field_infos[i]));
+            const auto field_type = meta::unwrap_optional_type(std::meta::type_of(Op::field_infos[i]));
             if (field_type == ^^double || field_type == ^^float) {
                 return true;
             }
@@ -211,9 +212,15 @@ export namespace storm::orm::statements {
     }
     // LCOV_EXCL_STOP
 
+    // A SUM read back as int64_t. Its total can be outside that range, unlike a COUNT, so
+    // AggregateStatement checks Statement::fits_int64 before reading it (#1011).
+    template <typename Op>
+    constexpr bool is_integer_sum_v = Op::agg_type == AggregateType::SUM && !op_has_floating_field<Op>();
+
     // Result type:
     //   COUNT / COUNT(DISTINCT) -> int64_t (never NULL)
-    //   SUM (integer)           -> int64_t (#420; 0 over an empty set)
+    //   SUM (integer)           -> int64_t (#420; 0 over an empty set; a total that does
+    //                              not fit is an error, #1011)
     //   SUM (floating)          -> double  (#420, no truncation; 0.0 over an empty set)
     //   AVG/MIN/MAX             -> std::optional<double> (#416)
     // MIN/MAX/AVG over an empty (or fully-filtered-out) set, or over an all-NULL
@@ -223,7 +230,7 @@ export namespace storm::orm::statements {
     template <typename Op>
     using OpResult = std::conditional_t<
             Op::agg_type == AggregateType::COUNT || Op::agg_type == AggregateType::COUNT_DISTINCT ||
-                    (Op::agg_type == AggregateType::SUM && !op_has_floating_field<Op>()),
+                    is_integer_sum_v<Op>,
             std::int64_t,
             std::conditional_t<Op::agg_type == AggregateType::SUM, double, std::optional<double>>>;
 

@@ -86,6 +86,14 @@ TEST(AggregateGrammar, OpResultFollowsAggregateAndOperandType) {
     EXPECT_TRUE((std::is_same_v<OpResult<AvgPrice>, std::optional<double>>));
 }
 
+// Only a SUM read as int64_t needs the range check (#1011); COUNT is int64_t too but cannot overflow.
+TEST(AggregateGrammar, OnlyIntegerSumIsRangeChecked) {
+    EXPECT_TRUE(is_integer_sum_v<SumQty>);
+    EXPECT_FALSE(is_integer_sum_v<SumQtyPrice>);
+    EXPECT_FALSE(is_integer_sum_v<CountAll>);
+    EXPECT_FALSE(is_integer_sum_v<AvgPrice>);
+}
+
 TEST(AggregateGrammar, NumericAggregateableUnwrapsOptionalAndRejectsBool) {
     EXPECT_TRUE(NumericAggregateable<int>);
     EXPECT_TRUE(NumericAggregateable<std::optional<double>>);

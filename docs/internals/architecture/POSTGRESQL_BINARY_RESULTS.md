@@ -113,6 +113,8 @@ For **projection queries** (only some columns selected):
 | `MIN(int_col)` | `bigint` | `std::optional<double>` | Type mismatch |
 | `MAX(int_col)` | `bigint` | `std::optional<double>` | Type mismatch |
 
+The integer `SUM` overflow check (`fits_int64()` in `src/db/postgresql_statement.cppm`, #1011) also depends on text results: it parses the `numeric` text to see whether the total fits in `int64_t`. Switching aggregates to binary has to replace that check too.
+
 Wiring this naively would silently corrupt results — needs per-operator, PG-OID-aware decoding. Deferred as separate future work (#601 or later).
 
 **RETURNING-id paths** (`insert()`/`update()`/`erase()` returning the inserted/updated ID):
