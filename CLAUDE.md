@@ -896,6 +896,10 @@ STORM_PG_CONNSTR="host=/var/run/postgresql dbname=storm_db user=storm_db" \
 # (-DSTORM_TEST_SHARDS=0 restores them). CI uses ctest via `--test-dir` with its
 # own connstr and GTEST_SHUFFLE=1. The preset pins the Linux socket; on macOS use
 # `STORM_PG_CONNSTR="host=/tmp ..." ctest --test-dir build/debug -j 8`.
+# Test TUs compile in groups only in CI (#1031): STORM_TEST_GROUP_SIZE defaults to 0 (one TU per file,
+# which scripts/compile_time/*.py need); CI configures 8 on the jobs that build and run
+# storm_tests, except the PG 14 leg (the only one that builds and runs the ungrouped suite). Reproduce a
+# CI grouping failure with `cmake --preset ninja-debug -DSTORM_TEST_GROUP_SIZE=8`.
 ctest --preset ninja-debug
 
 # SQLite only
@@ -910,6 +914,10 @@ See [docs/internals/testing/TESTING.md](docs/internals/testing/TESTING.md) for P
 ### Thorough Testing Checklist
 
 Every new feature or modification MUST include thorough tests covering these categories:
+
+**Where a test goes**: add it to an existing file of the same topic (`tests/<category>/test_<topic>.cpp`).
+A new file is for a different model or import set, a `_pg`/`_sqlite` half, per-file compile flags, or a
+file already near ~10 s compile. YAML versus C++ is a matter of convenience, not compile time.
 
 #### Expression/Filter Features (WHERE, HAVING, future clauses)
 - **All 6 comparison operators**: `==`, `!=`, `>`, `>=`, `<`, `<=`

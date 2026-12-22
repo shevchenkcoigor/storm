@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from compile_replay import REPO_ROOT, command_for, load_compile_db, time_compile  # noqa: E402
+from compile_replay import MISSING_ENTRY_HINT, REPO_ROOT, command_for, load_compile_db, time_compile  # noqa: E402
 
 BODIES = {
     # Matches the table in COMPILE_TIME.md. An empty body understates costs that
@@ -133,7 +133,7 @@ def base_command(build_dir, reference: str):
     try:
         entry = next(e for e in db if e["file"].endswith(reference))
     except StopIteration:
-        sys.exit(f"no compile_commands.json entry ends with {reference!r}")
+        sys.exit(f"no compile_commands.json entry ends with {reference!r}; {MISSING_ENTRY_HINT}")
     return command_for(entry)
 
 

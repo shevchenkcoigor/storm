@@ -15,6 +15,7 @@ import storm_orm_statements_base;
 
 #include "../../shared/models/person.h" // NOSONAR cpp:S954
 #include "test_fixture.h"
+#include "test_base_statement_probe.h" // NOSONAR cpp:S954 — needs the imports above
 using storm::create_index_sql;
 using storm::create_table_sql;
 using storm::many_to_many;
@@ -67,7 +68,7 @@ namespace {
 
     // Single-PK control for the SQLite AUTOINCREMENT branch — the one path the
     // composite change must route around rather than through.
-    struct AutoincrementModel {
+    struct SingleAutoincrementPk {
         [[= primary_autoincrement]] int id{};
         std::string                     name;
     };
@@ -232,12 +233,8 @@ namespace {
 
 // The gate is load-bearing at the statement layer: ModelPrimaryKeyValid<T> is ANDed
 // into the BaseStatement<T> constraint list, so an invalid PK declaration fails at a
-// named constraint rather than deep inside reflection. Wrapped in a variable template
-// so the failed-constraint case is a dependent SFINAE soft-fail (naming the
-// constrained specialization directly in a namespace-scope `requires` is eagerly
-// instantiated by clang-p2996 and hard-errors) — same pattern as #472/#492.
-template <class T> constexpr bool base_statement_instantiable = requires { typename BaseStatement<T>; };
-
+// named constraint rather than deep inside reflection. The probe is in
+// test_base_statement_probe.h.
 static_assert(base_statement_instantiable<OrderItem>, "a composite-PK model must back a statement");
 static_assert(base_statement_instantiable<SinglePk>, "a single-PK model must still back a statement");
 static_assert(
@@ -389,7 +386,7 @@ TEST(CompositePrimaryKeyDDL, SinglePkAutoincrementDdlUnchanged) {
     // The column-level AUTOINCREMENT branch is untouched by the composite path. The
     // trailing "PRIMARY KEY (" check pins that a single-PK model never grows a
     // table-level clause.
-    const std::string& sql = create_table_sql<AutoincrementModel>();
+    const std::string& sql = create_table_sql<SingleAutoincrementPk>();
     EXPECT_TRUE(sql.contains(R"("id" INTEGER PRIMARY KEY AUTOINCREMENT)")) << sql;
     EXPECT_FALSE(sql.contains("PRIMARY KEY (")) << sql;
 }

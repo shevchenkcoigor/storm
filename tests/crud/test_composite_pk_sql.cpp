@@ -25,7 +25,7 @@ import storm_orm_queryset;
 
 // Must follow person.h: StockEntry's FK part names Person.
 #include "test_composite_pk_models.h" // NOSONAR cpp:S954
-using storm::orm::statements::InsertStatement;
+#include "test_insert_sql.h"          // NOSONAR cpp:S954 — shared insert-text helper, needs the imports above
 using storm::orm::statements::ReturnId;
 
 using storm::orm::statements::default_return_id;
@@ -272,17 +272,6 @@ TEST(CompositePkChunking, RowCapacityShrinksWithKeyWidth) {
 // GENERATED ... AS IDENTITY are single-integer-column features), so every part
 // is caller data: all key columns join the column list and placeholder list in
 // DECLARATION order, and no RETURNING clause is emitted.
-
-namespace {
-
-    // SingleInsertQuery<R>::sql() is static: the text derives purely
-    // from reflection, so no live connection is involved (same rationale as the
-    // EraseGrammar asserts above).
-    template <typename T, ReturnId R = default_return_id<T>()> auto insert_sql() -> std::string {
-        return InsertStatement<T, storm::db::sqlite::Connection>::template SingleInsertQuery<R>::sql();
-    }
-
-} // namespace
 
 TEST(CompositePkInsertSql, EveryKeyPartJoinsTheColumnList) {
     EXPECT_EQ(

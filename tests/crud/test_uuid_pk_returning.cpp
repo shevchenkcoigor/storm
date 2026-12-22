@@ -10,12 +10,12 @@ import std;
 
 #include "../../shared/models/person.h" // NOSONAR cpp:S954 — Person, the single-PK regression anchor
 #include "test_fixture.h"
+#include "test_insert_sql.h" // NOSONAR cpp:S954 — shared insert-text helper, needs the imports above
 using storm::field_specs_for;
 using storm::primary;
 using storm::primary_autoincrement;
 using storm::QuerySet;
 using storm::UUID;
-using storm::orm::statements::InsertStatement;
 using storm::orm::statements::ReturnId;
 
 // ── #572: a UUID primary key is never DB-generated, so nothing is RETURNed ────
@@ -77,12 +77,6 @@ namespace {
     constexpr std::string_view kNoteUuid2  = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     constexpr std::string_view kTicketUuid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 
-    // SingleInsertQuery<R>::sql() is static — the text derives purely
-    // from the model, so no connection is needed (same helper as #502's TU).
-    template <typename T, ReturnId R = default_return_id<T>()> auto insert_sql() -> std::string {
-        return InsertStatement<T, storm::db::sqlite::Connection>::template SingleInsertQuery<R>::sql();
-    }
-
 } // namespace
 
 // fields:: selector proxies (#518). At global scope, NOT inside the anonymous
@@ -141,30 +135,30 @@ namespace {
     // it asserts about. Available here (unlike #502's is_settable_member) only
     // because insert() is genuinely constrained by ReturnIdSupported.
     template <typename Model, typename ConnType>
-    concept SingleInsertYesCallable =
+    concept UuidSingleInsertYesCallable =
             requires(QuerySet<Model, ConnType>& qs, const Model& obj) { qs.template insert<ReturnId::Yes>(obj); };
     template <typename Model, typename ConnType>
-    concept BulkInsertYesCallable = requires(QuerySet<Model, ConnType>& qs, std::span<const Model> objs) {
+    concept UuidBulkInsertYesCallable = requires(QuerySet<Model, ConnType>& qs, std::span<const Model> objs) {
         qs.template insert<ReturnId::Yes>(objs);
     };
 
     using Sqlite = storm::db::sqlite::Connection;
 
     static_assert(
-            !SingleInsertYesCallable<UuidNoteRec, Sqlite>,
+            !UuidSingleInsertYesCallable<UuidNoteRec, Sqlite>,
             "qs.insert<ReturnId::Yes>(uuid_model) must fail at the CALL SITE, not deep in the statement"
     );
     static_assert(
-            !BulkInsertYesCallable<UuidNoteRec, Sqlite>,
+            !UuidBulkInsertYesCallable<UuidNoteRec, Sqlite>,
             "the bulk overload routes to BulkInsertQuery<ReturnId::Yes> — it must be gated too"
     );
     static_assert(
-            SingleInsertYesCallable<IntNoteRec, Sqlite>, "a single-integer-PK model's insert<Yes> still compiles"
+            UuidSingleInsertYesCallable<IntNoteRec, Sqlite>, "a single-integer-PK model's insert<Yes> still compiles"
     );
     static_assert(
-            BulkInsertYesCallable<IntNoteRec, Sqlite>, "a single-integer-PK model's bulk insert<Yes> still compiles"
+            UuidBulkInsertYesCallable<IntNoteRec, Sqlite>, "a single-integer-PK model's bulk insert<Yes> still compiles"
     );
-    static_assert(SingleInsertYesCallable<Person, Sqlite>, "the in-tree default model is untouched");
+    static_assert(UuidSingleInsertYesCallable<Person, Sqlite>, "the in-tree default model is untouched");
 
     // ── #585: a key INSERT EMITS can be an ON CONFLICT target ────────────────
     //

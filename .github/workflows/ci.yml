@@ -321,27 +321,37 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # cmake_args: grouped (-DSTORM_TEST_GROUP_SIZE=8, #1031) on every leg except PG 14.
           # Core presets — latest PG
           - preset: ninja-debug
             build_dir: debug
             postgres: 17
+            cmake_args: "-DSTORM_TEST_GROUP_SIZE=8"
           - preset: ninja-asan-ubsan
             build_dir: asan-ubsan
             postgres: 17
+            cmake_args: "-DSTORM_TEST_GROUP_SIZE=8"
           - preset: ninja-tsan
             build_dir: tsan
             postgres: 17
+            cmake_args: "-DSTORM_TEST_GROUP_SIZE=8"
 
           # PG compat — same build, different PG service
           - preset: ninja-debug
             build_dir: debug
             postgres: 14
+            # The one UNGROUPED leg (#1031): no cmake_args, so it configures the default,
+            # one TU per test file, which is what every local configure gets. It is the
+            # only job that builds AND RUNS the ungrouped suite (clang-tidy and its sweep
+            # build ungrouped but run no tests). The other legs pass -DSTORM_TEST_GROUP_SIZE=8.
           - preset: ninja-debug
             build_dir: debug
             postgres: 15
+            cmake_args: "-DSTORM_TEST_GROUP_SIZE=8"
           - preset: ninja-debug
             build_dir: debug
             postgres: 16
+            cmake_args: "-DSTORM_TEST_GROUP_SIZE=8"
 
           # Release build — the only preset with ENABLE_BENCH=ON, so this is
           # the sole job that compiles benchmarks/ (storm_bench, storm_anchors)
@@ -352,6 +362,7 @@ jobs:
           - preset: ninja-release
             build_dir: release
             postgres: 17
+            cmake_args: "-DSTORM_TEST_GROUP_SIZE=8"
 
     steps:
       - name: Checkout
@@ -402,7 +413,7 @@ jobs:
 
       - name: Configure
         if: env.RUN_HEAVY != 'false'
-        run: cmake --preset ${{ matrix.preset }}
+        run: cmake --preset ${{ matrix.preset }} ${{ matrix.cmake_args }}
 
       - name: Build
         if: env.RUN_HEAVY != 'false'
@@ -501,7 +512,9 @@ jobs:
             cpm-
 
       - name: Configure (release)
-        run: cmake --preset ninja-release
+        # Explicitly ungrouped (#1031): tidy replays compile_commands.json per test file,
+        # and a grouped member has no entry of its own in that database.
+        run: cmake --preset ninja-release -DSTORM_TEST_GROUP_SIZE=0
 
       - name: Build (release)
         # Tidy replays build/release/compile_commands.json and parses against the module
@@ -622,7 +635,9 @@ jobs:
 
       - name: Configure
         if: env.RUN_HEAVY != 'false'
-        run: cmake --preset ninja-debug
+        # Grouped like the test job (#1031). The coverage gate reads src/ line counts,
+        # which the grouping does not change; the 100% gate verifies that.
+        run: cmake --preset ninja-debug -DSTORM_TEST_GROUP_SIZE=8
 
       - name: Build
         if: env.RUN_HEAVY != 'false'

@@ -32,7 +32,9 @@ jobs:
         run: ln -sfn /opt/clang-p2996 "$(dirname "$GITHUB_WORKSPACE")/clang-p2996"
 
       - name: Configure (release)
-        run: cmake --preset ninja-release
+        # Explicitly ungrouped (#1031): the sweep reads compile_commands.json per test file,
+        # and a grouped member has no entry of its own in that database.
+        run: cmake --preset ninja-release -DSTORM_TEST_GROUP_SIZE=0
 
       - name: Build (release)
         # Sweep needs compile_commands.json from the release build. We build

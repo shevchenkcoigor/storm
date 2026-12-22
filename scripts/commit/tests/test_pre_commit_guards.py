@@ -9,6 +9,7 @@ neither needs a toolchain. Stdlib unittest only, no syntax newer than Python 3.7
     python3 scripts/commit/tests/test_pre_commit_guards.py
 """
 import io
+import os
 import pathlib
 import subprocess
 import sys
@@ -101,7 +102,7 @@ class TriggerTest(unittest.TestCase):
         self.assertEqual(set(names(pcg.triggered_guards(["scripts/lib/testing.py"]))),
                          {"atlas migration check", "bench ratio gate", "clang-tidy runner", "cmake-format target", "coverage batch parallelism", "coverage gate",
                           "ninjalog stats", "self-heal configure", "SessionStart hook wiring",
-                          "shared test helpers", "time-trace capture"})
+                          "shared test helpers", "test TU grouping", "time-trace capture"})
 
     def test_fake_repo_helper_triggers_every_checker_self_test_that_imports_it(self):
         # scripts/ci/tests/fake_repo.py is imported by these checker self-tests; editing it must
@@ -335,6 +336,23 @@ class OpenLogFdTest(unittest.TestCase):
     def test_negative_descriptor_is_none_not_a_crash(self):
         with mock.patch.object(pcg, "LOG_FD", -1):
             self.assertIsNone(pcg.open_log_fd())
+
+
+class GuardScriptsExecutableTest(unittest.TestCase):
+    """A guard step runs its script directly (`command = [script]`), so the file needs the executable bit.
+
+    A mode-644 script passes every run from a Python import and then fails at commit time with
+    PermissionError (#1031): the guard prints COMMIT BLOCKED although the code is fine.
+    """
+
+    def test_every_guard_script_is_executable(self):
+        missing = []
+        for guard in pcg.GUARDS:
+            for step in guard.steps:
+                program = step.command[0]
+                if program.endswith(".py") and not os.access(program, os.X_OK):
+                    missing.append(pathlib.Path(program).relative_to(REPO_ROOT).as_posix())
+        self.assertEqual(missing, [], "guard scripts without the executable bit (chmod +x, then git add)")
 
 
 if __name__ == "__main__":
