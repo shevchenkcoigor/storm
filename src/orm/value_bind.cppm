@@ -36,6 +36,15 @@ export namespace storm::orm::utilities {
     struct is_chrono_duration<std::chrono::duration<Rep, Period>> : std::true_type {};
     template <typename T> constexpr bool is_chrono_duration_v = is_chrono_duration<T>::value;
 
+    // The engine behind UUID::generate(), seeded with as many device words as the engine holds (#921):
+    // one 32-bit word allows only 2^32 distinct UUID sequences. `device` is a parameter only so a test can pass a fake.
+    template <std::uniform_random_bit_generator Device> auto seeded_mt19937(Device device) -> std::mt19937 {
+        std::array<std::seed_seq::result_type, std::mt19937::state_size> words{};
+        std::ranges::generate(words, std::ref(device));
+        std::seed_seq seed(words.begin(), words.end());
+        return std::mt19937{seed};
+    }
+
     // UUID type — thin wrapper for RFC 4122 UUID strings stored as TEXT in SQLite
     struct UUID {
         std::string value;
@@ -59,7 +68,7 @@ export namespace storm::orm::utilities {
 
         // Generate a random RFC 4122 v4 UUID using stduuid
         static auto generate() -> UUID {
-            static thread_local std::mt19937 gen{std::random_device{}()};
+            static thread_local std::mt19937 gen{seeded_mt19937(std::random_device{})};
             uuids::uuid_random_generator     gen_uuid{gen};
             return UUID{uuids::to_string(gen_uuid())};
         }

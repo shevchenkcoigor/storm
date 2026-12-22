@@ -13,6 +13,24 @@ namespace {
         int payload{};
     };
 
+    // A random device with a fixed output: word i is i, except `changed_word`, which is inverted.
+    struct FakeRandomDevice {
+        using result_type = std::uint32_t;
+        static constexpr auto min() -> result_type {
+            return std::numeric_limits<result_type>::min();
+        }
+        static constexpr auto max() -> result_type {
+            return std::numeric_limits<result_type>::max();
+        }
+        auto operator()() -> result_type {
+            const result_type word = next_word++;
+            return word == changed_word ? ~word : word;
+        }
+
+        result_type changed_word{max()}; // default: no word is changed
+        result_type next_word{0};
+    };
+
     // ── storm_orm_value_bind ─────────────────────────────────────────────────────
     static_assert(is_optional_v<std::optional<float>>);
     static_assert(!is_optional_v<float>);
@@ -133,6 +151,16 @@ TEST(UtilitiesModules, ValueBindExposesUuidAndItsHash) {
     std::unordered_map<UUID, int> by_uuid;
     by_uuid.try_emplace(generated, 7);
     EXPECT_EQ(by_uuid.at(UUID{generated.value}), 7);
+}
+
+// #921: with one 32-bit seed word there were only 2^32 UUID sequences. Every word up to the
+// engine's full state must reach the seed, so changing any one of them changes the engine.
+TEST(UtilitiesModules, UuidEngineSeedDependsOnAFullStateOfDeviceWords) {
+    const auto baseline = seeded_mt19937(FakeRandomDevice{});
+    EXPECT_TRUE(baseline == seeded_mt19937(FakeRandomDevice{}));
+    for (std::uint32_t word = 0; word < std::mt19937::state_size; ++word) {
+        EXPECT_FALSE(baseline == seeded_mt19937(FakeRandomDevice{.changed_word = word})) << "seed word " << word;
+    }
 }
 
 TEST(UtilitiesModules, StitchKeyModuleExposesEqualityHashAndFirstWord) {
