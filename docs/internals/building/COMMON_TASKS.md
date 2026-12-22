@@ -287,7 +287,8 @@ auto values = qs.values<fields::Person.name, fields::Person.age>().execute();
 ```cpp
 // Standalone aggregates - return scalar values via execute().
 // MIN/MAX/AVG -> std::optional<double> (nullopt over an empty set, #416);
-// COUNT -> int64_t; SUM -> int64_t (0 over an empty set).
+// COUNT -> int64_t; SUM -> int64_t for integer columns, double for floating ones (0 over an
+// empty set). An integer total that does not fit in int64_t is an error (#1011).
 auto min_age = qs.min<fields::Person.age>().execute();   // expected<std::optional<double>>
 auto max_age = qs.max<fields::Person.age>().execute();   // expected<std::optional<double>>
 auto count = qs.count().execute();                  // expected<int64_t>

@@ -322,6 +322,14 @@ export namespace storm::db::sqlite {
             return sqlite3_column_type(raw_, col_index) == SQLITE_NULL;
         }
 
+        // Can extract_int64() return this integer SUM exactly (#1011)? sum() over INTEGERs is an
+        // INTEGER or raises "integer overflow"; a REAL means one row of SUM(a + b) overflowed and
+        // SQLite went on in floating point, which sqlite3_column_int64 would round or clamp.
+        template <typename = void>
+        [[nodiscard]] __attribute__((always_inline)) auto fits_int64(int col_index) const noexcept -> bool {
+            return sqlite3_column_type(raw_, col_index) != SQLITE_FLOAT;
+        }
+
         // Error message extraction
         template <typename = void>
         [[nodiscard]] __attribute__((always_inline)) auto get_error_message() const noexcept -> const char* {
