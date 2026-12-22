@@ -522,14 +522,15 @@ export namespace storm::orm::where {
     // in make_comparison_expr instead of failing cleanly at the call site. A UUID column also
     // rejects any operand that can't become a storm::UUID (#622) — e.g. `uuid_col == 5` used to
     // silently bind an int against a UUID/TEXT column instead of failing at the constraint. A
-    // full_unsigned column takes an unsigned integer only (#924, FullUnsignedOperandFor).
+    // full_unsigned column takes an unsigned integer only (#924, FullUnsignedOperandFor),
+    // a bool column a bool only (#658, BoolOperandFor).
     template <std::meta::info MemberInfo, typename V>
     concept ComparableOperand =
             storm::meta::SingleColumnMember<MemberInfo> && utilities::BindableType<std::decay_t<V>> &&
             !utilities::is_optional_v<std::decay_t<V>> &&
             (!ColumnIsUuid<MemberInfo> || std::is_same_v<std::decay_t<V>, utilities::UUID> ||
              std::is_constructible_v<utilities::UUID, V>) &&
-            FullUnsignedOperandFor<MemberInfo, V>;
+            BoolOperandFor<MemberInfo, V> && FullUnsignedOperandFor<MemberInfo, V>;
     // Narrows ComparableOperand: storm::UUID is equality/IN only, no ordering (#609/#407). A
     // UUID-typed COLUMN rejects every operand, even one ComparableOperand accepts (#622): before
     // this, a string-spelled `.between("a", "b")` against a UUID column silently worked as a

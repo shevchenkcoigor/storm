@@ -77,6 +77,8 @@ namespace {
     static_assert(BuildableOn<Person, kBoolOne>);
     static_assert(!BuildableOn<Person, kBoolSeven>, "an integer other than 0 / 1 is not a bool");
     static_assert(!BuildableOn<Person, kBoolMinus>);
+    constexpr auto kBoolText = where_case("is_active", "==", R"("yes")");
+    static_assert(!BuildableOn<Person, kBoolText>, "text is not a bool, so the YAML path cannot reach #658");
 
     // float: an integer literal must be exact in a float, as an int64 literal already must be.
     constexpr auto kFloatExact   = where_case("approx", "==", "16777216");
