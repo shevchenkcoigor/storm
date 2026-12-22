@@ -241,7 +241,8 @@ export namespace storm::db::sqlite {
         }
 
         template <typename = void> __attribute__((always_inline)) auto finalize() noexcept -> void {
-            stmt_.reset(); // Calls sqlite3_finalize via deleter
+            stmt_.reset();  // Calls sqlite3_finalize via deleter
+            raw_ = nullptr; // Never keep the freed pointer (#731)
         }
 
         // Access raw handle for advanced operations

@@ -78,4 +78,28 @@ namespace {
         EXPECT_EQ(moved_src, nullptr);
     }
 
+    // finalize() must also null the cached raw_ (issue #731): SQLite documents a NULL
+    // statement as SQLITE_MISUSE for bind/step and as a no-op for reset, whereas the
+    // stale pointer would be a use-after-free. ASSERT on the handle first, so a
+    // regression fails there instead of calling SQLite with a freed statement.
+    TEST_F(StatementMoveTest, FinalizeNullsHandle) {
+        Statement stmt{prepare("SELECT ?")};
+
+        stmt.finalize();
+        ASSERT_EQ(as_void(stmt.handle()), nullptr);
+
+        const auto bound = stmt.bind_int(1, 42);
+        ASSERT_FALSE(bound.has_value());
+        EXPECT_EQ(bound.error().code(), SQLITE_MISUSE);
+
+        const auto stepped = stmt.step();
+        ASSERT_FALSE(stepped.has_value());
+        EXPECT_EQ(stepped.error().code(), SQLITE_MISUSE);
+
+        EXPECT_EQ(stmt.reset_raw(), SQLITE_OK);
+
+        stmt.finalize(); // a second finalize() is a no-op
+        EXPECT_EQ(as_void(stmt.handle()), nullptr);
+    }
+
 } // namespace
