@@ -895,7 +895,8 @@ What this means for a model:
   like work as model and member names on both backends. No list of keywords is involved:
   every name is quoted, reserved or not.
 - **Names are case-insensitive.** `Person` is the table `person`. Two members that differ only
-  in case (`Name` and `name`) are the same column and collide — on PostgreSQL and SQLite alike.
+  in case (`Name` and `name`) are the same column, so the model is rejected at compile time
+  (see [below](#duplicate-column-names-918)).
 - **Composed names are quoted as one identifier.** An FK column is `"<member>_id"`, an
   auto-junction table `"<owner>_<field>"` (#738), an index `"idx_<table>_<field>"`.
 - **Raw SQL can use either spelling for ordinary names.** `SELECT * FROM Person` and
@@ -907,6 +908,24 @@ What this means for a model:
   spelling (`person`), which only shows in `sqlite_master`.
 
 Only ASCII letters are lowercased, the same range PostgreSQL folds.
+
+### Duplicate column names (#918)
+
+Two members that map to one column are a compile-time error — `ModelColumnNamesUnique<T>`, a
+`BaseStatement<T>` constraint. The usual case is an FK next to a member spelled like its column:
+
+```cpp
+struct Task {
+    [[= storm::primary]] int id{};
+    [[= storm::fk<>]] Person owner;     // column "owner_id"
+    int                      owner_id{}; // ❌ compile error — also "owner_id"
+};
+```
+
+An FK to a composite key is checked per column (`"<member>_<part>"`), and names are compared
+after lowercasing and after PostgreSQL's 63-byte truncation, on SQLite too. Rename one of the
+members to fix it. The check sees one model at a time: it cannot tell that an auto-junction table
+(`"article_tags"`) has the name of some other model (`struct Article_tags`).
 
 ## Table Creation Guidelines
 

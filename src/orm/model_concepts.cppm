@@ -682,38 +682,30 @@ export namespace storm::orm::statements {
         return true;
     }();
 
+    // True when the quoted identifiers in `names` stay pairwise distinct as PostgreSQL stores
+    // them: cut to max_identifier_bytes. Shared by the index and column name checks below.
+    consteval auto stored_names_distinct(std::vector<std::string> names) -> bool {
+        for (std::string& name : names) {
+            name.resize(std::min(name.size(), storm::meta::identifier_quote.size() + max_identifier_bytes));
+        }
+        std::ranges::sort(names);
+        return std::ranges::adjacent_find(names) == names.end();
+    }
+
     // True when every index the schema creates for T has its own name — see
-    // ModelIndexNamesValid. Names are compared as PostgreSQL stores them: cut to
-    // max_identifier_bytes.
+    // ModelIndexNamesValid.
     template <typename T> consteval auto index_names_distinct() -> bool {
         std::vector<std::string> names;
-        const auto               add = [&names](std::string name) {
-            name.resize(std::min(name.size(), storm::meta::identifier_quote.size() + max_identifier_bytes));
-            if (std::ranges::find(names, name) != names.end()) {
-                return false;
-            }
-            names.emplace_back(std::move(name));
-            return true;
-        };
         for (const std::meta::info m : storm::meta::data_members_of_v<T>) {
             // A relation container is not a column, so the DDL never indexes it.
-            if (storm::meta::is_relation_field(m) || !storm::meta::needs_auto_index(m)) {
-                continue;
-            }
-            std::string name;
-            storm::meta::append_auto_index_name<T>(name, m);
-            if (!add(std::move(name))) {
-                return false;
+            if (!storm::meta::is_relation_field(m) && storm::meta::needs_auto_index(m)) {
+                storm::meta::append_auto_index_name<T>(names.emplace_back(), m);
             }
         }
-        const auto add_declared = [&add]<typename IdxType>() {
-            std::string name;
-            storm::meta::append_declared_index_name<T>(name, IdxType::fields);
-            return add(std::move(name));
-        };
-        return [&add_declared]<typename... Idxs>(std::type_identity<std::tuple<Idxs...>> /*unused*/) {
-            return (add_declared.template operator()<Idxs>() && ...);
+        [&names]<typename... Idxs>(std::type_identity<std::tuple<Idxs...>> /*unused*/) {
+            (storm::meta::append_declared_index_name<T>(names.emplace_back(), Idxs::fields), ...);
         }(std::type_identity<storm::indexes_t<T>>{});
+        return stored_names_distinct(std::move(names));
     }
 
     // Evaluated once per T (#686): clang does not memoise consteval calls.
@@ -747,6 +739,57 @@ export namespace storm::orm::statements {
             std::ranges::any_of(storm::meta::data_members_of_v<T>, [](std::meta::info m) consteval {
                 return !meta::is_primary_member(m) && !meta::is_relation_field(m);
             });
+
+    // Appends the column name(s) of the FK `member` to `Target`: "<member>_<part>" per part of a
+    // composite key, else "<member>_id" — through the leaf writers the DDL uses.
+    //
+    // The parts are read from data_members_of_v<Target>, not nonstatic_data_members_of(type_of(member)),
+    // which can crash clang-p2996 — see storm::meta::column_span_of.
+    template <typename Target>
+    consteval void append_fk_member_column_names(std::vector<std::string>& names, std::meta::info member) {
+        const std::size_t size_before = names.size();
+        for (const std::meta::info part : storm::meta::data_members_of_v<Target>) {
+            if (meta::is_primary_part_member(part)) {
+                storm::meta::append_composite_fk_column_name(names.emplace_back(), member, part);
+            }
+        }
+        if (names.size() == size_before) {
+            storm::meta::append_column_name(names.emplace_back(), member);
+        }
+    }
+
+    // Appends the column name(s) of member I of T; none for a relation container.
+    template <typename T, std::size_t I> consteval void append_member_column_names(std::vector<std::string>& names) {
+        constexpr std::meta::info member = storm::meta::data_members_of_v<T>[I];
+        if constexpr (meta::is_fk_field(member)) {
+            using FieldType = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
+            append_fk_member_column_names<utilities::optional_inner_type_t<FieldType>>(names, member);
+        } else if constexpr (!meta::is_relation_field(member)) {
+            storm::meta::append_column_name(names.emplace_back(), member);
+        }
+    }
+
+    // True when every column T persists has its own name — see ModelColumnNamesUnique.
+    template <typename T> consteval auto column_names_distinct() -> bool {
+        std::vector<std::string> names;
+        [&names]<std::size_t... Is>(std::index_sequence<Is...> /*unused*/) {
+            (append_member_column_names<T, Is>(names), ...);
+        }(std::make_index_sequence<storm::meta::data_members_of_v<T>.size()>{});
+        return stored_names_distinct(std::move(names));
+    }
+
+    // Evaluated once per T (#686): clang does not memoise consteval calls.
+    template <typename T> inline constexpr bool column_names_distinct_v = column_names_distinct<T>();
+
+    // Concept: the persisted members of T map to pairwise distinct SQL columns (#918).
+    //
+    // Distinct C++ members can share a column: an FK `Person owner` is "owner_id" (or
+    // "owner_<part>" per part of a composite target) and may sit next to `int owner_id`, and
+    // identifiers are lowercased (#828), so `Id` and `id` are both "id". CREATE TABLE then
+    // fails at runtime with a duplicate column name; reject the model instead. The 63-byte cut
+    // applies on SQLite too, so a model is valid or invalid the same way on both backends.
+    template <typename T>
+    concept ModelColumnNamesUnique = column_names_distinct_v<T>;
 
     // A field carrying auto_create/auto_update must be a system_clock::time_point (#209).
     // Referenced by a static_assert in bind_field_at_index so a wrong-typed timestamp field

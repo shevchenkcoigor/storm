@@ -32,10 +32,10 @@ namespace {
     };
 
     template <typename T>
-    concept AllModelConcepts =
-            ModelWithPrimaryKey<T> && PrimaryKeyType<T> && ModelStorageAnnotated<T> && ModelFkPoliciesValid<T> &&
-            ModelAnnotationsValid<T> && ModelMaxLengthValid<T> && ModelPrimaryKeyValid<T> && ModelTimestampPkValid<T> &&
-            ModelPrimaryKeyPartLimit<T> && ModelM2MJunctionNamesValid<T> && ModelIndexNamesValid<T>;
+    concept AllModelConcepts = ModelWithPrimaryKey<T> && PrimaryKeyType<T> && ModelStorageAnnotated<T> &&
+                               ModelFkPoliciesValid<T> && ModelAnnotationsValid<T> && ModelMaxLengthValid<T> &&
+                               ModelPrimaryKeyValid<T> && ModelTimestampPkValid<T> && ModelPrimaryKeyPartLimit<T> &&
+                               ModelM2MJunctionNamesValid<T> && ModelIndexNamesValid<T> && ModelColumnNamesUnique<T>;
 
     static_assert(AllModelConcepts<SinglePk>, "single integer PK must satisfy every model concept");
     static_assert(AllModelConcepts<CompositePk>, "composite PK must satisfy every model concept");
@@ -114,6 +114,13 @@ namespace {
         using storm_indexes = std::tuple<storm::UniqueIndex<^^IndexNameTwice::code>>;
     };
     static_assert(!ModelIndexNamesValid<IndexNameTwice>);
+
+    struct FkColumnCollision {
+        [[= storm::meta::primary]] int   id{};
+        [[= storm::meta::fk<>]] FkTarget owner;
+        int                              owner_id{};
+    };
+    static_assert(!ModelColumnNamesUnique<FkColumnCollision>);
 } // namespace
 
 TEST(ModelConceptsModule, LeafModuleExposesModelConcepts) {

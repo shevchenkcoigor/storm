@@ -647,6 +647,12 @@ export namespace storm::meta {
         buf.append(identifier_quote);
     }
 
+    // One column of an FK to a composite-PK target: "<member>_<part>" (#504). The appenders
+    // below, the schema DDL and ModelColumnNamesUnique (#918) all call it.
+    consteval void append_composite_fk_column_name(auto& buf, std::meta::info fk_member, std::meta::info target_part) {
+        append_identifier(buf, std::meta::identifier_of(fk_member), "_", std::meta::identifier_of(target_part));
+    }
+
     // Composite-aware sibling of append_column_name/column_name_size (#422, widened
     // #504). A single-column FK target degenerates to EXACTLY append_column_name's
     // output ("<member>_id") — kept as a hardcoded special case (not derived from
@@ -685,12 +691,11 @@ export namespace storm::meta {
         if constexpr (N == 1) {
             append_column_name(buf, fk_member); // "<member>_id" — exactly append_column_name
         } else {
-            const auto member_name = std::meta::identifier_of(fk_member);
             for (std::size_t i = 0; i < N; ++i) {
                 if (i > 0) {
                     buf.append(separator);
                 }
-                append_identifier(buf, member_name, "_", std::meta::identifier_of(target_pk_members[i]));
+                append_composite_fk_column_name(buf, fk_member, target_pk_members[i]);
             }
         }
     }
@@ -725,12 +730,7 @@ export namespace storm::meta {
         if constexpr (N == 1) {
             append_column_name(buf, fk_member); // "<member>_id" — exactly append_column_name
         } else {
-            append_identifier(
-                    buf,
-                    std::meta::identifier_of(fk_member),
-                    "_",
-                    std::meta::identifier_of(target_pk_members[part_index])
-            );
+            append_composite_fk_column_name(buf, fk_member, target_pk_members[part_index]);
         }
     }
 
