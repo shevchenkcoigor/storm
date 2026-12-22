@@ -348,7 +348,7 @@ is **not byte-identical across SQLite and PostgreSQL**:
 |---|---|---|---|
 | int / int64 | `30` (bare) | `'30'` (quoted) | value yes, quoting no |
 | bool | `1` / `0` (bare) | `'1'` / `'0'` (quoted) | value yes, quoting no |
-| double | engine float→text (bare) | `'%.17g'` (quoted) | value yes, formatting/quoting no |
+| double | engine float→text (bare) | 17 significant digits, `.` in every locale (quoted) | value yes, formatting/quoting no |
 | NULL (empty `std::optional`) | `NULL` | `NULL` | ✅ identical |
 | embedded quote `O'Brien` | `'O''Brien'` | `'O''Brien'` | ✅ identical |
 | literal `?` inside text | preserved | preserved | ✅ identical |

@@ -196,6 +196,7 @@ export namespace storm::db {
         { stmt.extract_bytes(int_val) } -> std::convertible_to<int>;
         { stmt.extract_blob_ptr(int_val) } -> std::convertible_to<const void*>;
         { stmt.is_null(int_val) } -> std::convertible_to<bool>;
+        { stmt.fits_int64(int_val) } -> std::convertible_to<bool>;
 
         // Error reporting
         { stmt.get_error_message() } -> std::convertible_to<const char*>;

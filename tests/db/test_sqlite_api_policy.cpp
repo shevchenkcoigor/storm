@@ -16,14 +16,14 @@ import storm_db_sqlite;
 
 namespace {
 
-    namespace sq = storm::db::sqlite;
-    using fake_sqlite::FakeConn;
+    namespace sq         = storm::db::sqlite;
+    using SqliteFakeConn = fake_sqlite::FakeConn;
     using fake_sqlite::FakeSqliteApi;
 
     // The fake is a distinct backend type, not the production one.
-    static_assert(!std::same_as<FakeConn, sq::Connection>);
+    static_assert(!std::same_as<SqliteFakeConn, sq::Connection>);
     static_assert(std::derived_from<sq::Connection, sq::BasicConnection<sq::RealApi>>);
-    static_assert(storm::db::CachedDatabaseConnection<FakeConn>);
+    static_assert(storm::db::CachedDatabaseConnection<SqliteFakeConn>);
     static_assert(storm::db::DatabaseStatement<sq::BasicStatement<FakeSqliteApi>>);
 
     TEST(SqliteApiPolicyTest, ProductionConnectionIgnoresAnArmedFakePlan) {
@@ -40,7 +40,7 @@ namespace {
     TEST(SqliteApiPolicyTest, FakeForwardsToRealSqliteWhenNothingIsArmed) {
         FakeSqliteApi::reset();
 
-        auto conn = FakeConn::open(":memory:");
+        auto conn = SqliteFakeConn::open(":memory:");
 
         ASSERT_TRUE(conn.has_value());
         EXPECT_TRUE(conn->execute("CREATE TABLE t (id INTEGER)").has_value());

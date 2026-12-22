@@ -20,6 +20,11 @@ import storm_orm_field_attr; // is_fk_field/is_primary_member — FK-target PK r
 
 export namespace storm::orm::where {
 
+    // A type that holds plain text, as a column or as an operand (a decayed string literal is a
+    // const char*). storm::UUID converts to std::string_view too, but has its own rules.
+    template <typename T>
+    concept PlainText = std::convertible_to<T, std::string_view> && !std::same_as<T, utilities::UUID>;
+
     // Normalize a comparison operand to the type stored in ExpressionVariant. The node can
     // outlive the operand source buffer (#352), so string_view/const char*/char[] operands are
     // copied into an owning std::string. UUID is excluded from that fold (#609) so it keeps
@@ -43,8 +48,7 @@ export namespace storm::orm::where {
             return static_cast<std::int64_t>(value);
         } else if constexpr (!std::is_same_v<D, bool> && utilities::is_int_source_v<D>) {
             return static_cast<int>(value);
-        } else if constexpr (std::is_convertible_v<D, std::string_view> && !std::is_same_v<D, std::string> &&
-                             !std::is_same_v<D, utilities::UUID>) {
+        } else if constexpr (PlainText<D> && !std::is_same_v<D, std::string>) {
             return std::string(std::string_view(std::forward<V>(value)));
         } else {
             return D{std::forward<V>(value)};
@@ -69,6 +73,11 @@ export namespace storm::orm::where {
         }
     }
 
+    // An integer operand. Not plain char, though char is stored as one: '5' is 53. bool and enums
+    // are not integers here either (is_integer_source_v has neither).
+    template <typename T>
+    concept IntegerOperand = utilities::is_integer_source_v<T> && !std::same_as<T, char>;
+
     // A storm::full_unsigned column (#436) stores zero-padded 20-digit TEXT (SQLite) /
     // NUMERIC(20,0) (PG), so a WHERE/HAVING operand against it must bind that same text (#924):
     // folded to int64_t like any other uint64 operand, it compared INTEGER 5 with
@@ -83,9 +92,7 @@ export namespace storm::orm::where {
     // value would wrap to a huge one — as are bool and the character types (is_integer_source_v
     // has neither, except plain char, whose signedness is per platform), floating and text.
     template <typename V>
-    concept FullUnsignedOperand =
-            utilities::is_integer_source_v<std::remove_cvref_t<V>> && std::is_unsigned_v<std::remove_cvref_t<V>> &&
-            !std::same_as<std::remove_cvref_t<V>, char>;
+    concept FullUnsignedOperand = IntegerOperand<std::remove_cvref_t<V>> && std::is_unsigned_v<std::remove_cvref_t<V>>;
 
     // An operand is acceptable for MemberInfo's column as far as full_unsigned is concerned:
     // any operand for an ordinary column, an unsigned integer for a full_unsigned one.
@@ -141,7 +148,7 @@ export namespace storm::orm::where {
     //
     // Since #625 the non-FK branch unwraps std::optional, so this now always yields an unwrapped
     // type. That is a no-op for every consumer — normalize_column_operand's `Unwrapped` alias,
-    // ColumnIsUuid and ColumnIsBool each apply optional_inner_type_t themselves, which is
+    // ColumnIsUuid and OrderedColumnType each apply optional_inner_type_t themselves, which is
     // idempotent — so the comparison path is unchanged. Note the FALLBACK branch below still
     // returns the declared type verbatim; it is reached only when HasInTargetType is false — an FK
     // to a composite or PK-less target, whose declared type may still be std::optional<Model>.
@@ -164,22 +171,42 @@ export namespace storm::orm::where {
     template <std::meta::info MemberInfo>
     concept ColumnIsUuid = std::is_same_v<ColumnValueType<MemberInfo>, utilities::UUID>;
 
-    // True when the column's own type (FK-target-aware) is a (nullable) bool.
-    template <std::meta::info MemberInfo>
-    concept ColumnIsBool = std::same_as<ColumnValueType<MemberInfo>, bool>;
+    // A column type (nullable or not) that >, >=, <, <= and between() apply to. storm::UUID is
+    // equality/IN only (#609/#407), and so is bool (#997). Shared by OrderableOperand and the YAML
+    // query builder's ValidOperator, which has only the field's type.
+    template <typename Column>
+    concept OrderedColumnType =
+            !std::same_as<utilities::optional_inner_type_t<std::remove_cvref_t<Column>>, utilities::UUID> &&
+            !std::same_as<utilities::optional_inner_type_t<std::remove_cvref_t<Column>>, bool>;
 
-    // A bool column takes an operand spelled bool, any other column is unaffected. Shared by in()
-    // (#625) and the comparison operators (#658): bool is constructible from essentially every scalar
-    // and pointer, so `.in("yes", nullptr, 3.7)` would bind 1, 0, 1, and `== "yes"` would bind TEXT.
-    template <std::meta::info MemberInfo, typename V>
-    concept BoolOperandFor = !ColumnIsBool<MemberInfo> || std::same_as<std::remove_cvref_t<V>, bool>;
+    // Which operand types a column of type Column takes (#997). The operand is bound as its own
+    // type, so a mismatch used to reach the database: `int_col == "old"` matched nothing on SQLite
+    // and failed on PostgreSQL. storm::UUID has its own gate in ComparableOperand. Date/time,
+    // duration, path and BLOB columns are not checked here: hence the final `true`.
+    template <typename Column, typename Operand> consteval auto operand_fits_column() -> bool {
+        if constexpr (std::same_as<Column, bool> || std::is_enum_v<Column>) {
+            return std::same_as<Operand, Column>;
+        } else if constexpr (utilities::is_integer_source_v<Column>) {
+            return IntegerOperand<Operand> || std::same_as<Operand, Column>; // the latter: char against char
+        } else if constexpr (utilities::is_floating_source_v<Column>) {
+            return IntegerOperand<Operand> || utilities::is_floating_source_v<Operand>;
+        } else if constexpr (PlainText<Column>) {
+            return PlainText<Operand>;
+        } else {
+            return true;
+        }
+    }
 
-    // Per-operand gate for in(): the value converts to the column's type. Narrowing between
-    // NUMERIC types stays allowed, matching make_in_expr's documented truncate-on-overflow
-    // tradeoff (#610) — except on a full_unsigned column, which takes an unsigned integer only
-    // (#924), and on a bool column, which takes a bool only (BoolOperandFor).
+    // The operand's type fits MemberInfo's column — for an FK member, the related model's key.
+    // Shared by in() and the comparison operators, so both take the same operands.
     template <std::meta::info MemberInfo, typename V>
-    concept InOperandFor = std::constructible_from<InTargetType<MemberInfo>, V> && BoolOperandFor<MemberInfo, V> &&
+    concept OperandFitsColumn = operand_fits_column<ColumnValueType<MemberInfo>, std::decay_t<V>>();
+
+    // Per-operand gate for in(): the value fits the column and converts to its type. Narrowing
+    // between INTEGER widths stays allowed, matching make_in_expr's documented truncate-on-overflow
+    // tradeoff (#610) — except on a full_unsigned column, which takes an unsigned integer only (#924).
+    template <std::meta::info MemberInfo, typename V>
+    concept InOperandFor = std::constructible_from<InTargetType<MemberInfo>, V> && OperandFitsColumn<MemberInfo, V> &&
                            FullUnsignedOperandFor<MemberInfo, V>;
 
     // The value a WHERE/HAVING comparison against MemberInfo's column stores and binds: the

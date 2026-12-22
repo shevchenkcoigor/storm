@@ -1461,6 +1461,10 @@ namespace {
             return true;
         }
 
+        template <typename = void> [[nodiscard]] auto fits_int64(int /*col_index*/) const noexcept -> bool {
+            return true;
+        }
+
         template <typename = void> [[nodiscard]] auto get_error_message() const noexcept -> const char* {
             return "mock error";
         }

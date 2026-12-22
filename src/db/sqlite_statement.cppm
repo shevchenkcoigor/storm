@@ -241,7 +241,8 @@ export namespace storm::db::sqlite {
         }
 
         template <typename = void> __attribute__((always_inline)) auto finalize() noexcept -> void {
-            stmt_.reset(); // Calls sqlite3_finalize via deleter
+            stmt_.reset();  // Calls sqlite3_finalize via deleter
+            raw_ = nullptr; // Never keep the freed pointer (#731)
         }
 
         // Access raw handle for advanced operations
@@ -320,6 +321,14 @@ export namespace storm::db::sqlite {
         template <typename = void>
         [[nodiscard]] __attribute__((always_inline)) auto is_null(int col_index) const noexcept -> bool {
             return sqlite3_column_type(raw_, col_index) == SQLITE_NULL;
+        }
+
+        // Can extract_int64() return this integer SUM exactly (#1011)? sum() over INTEGERs is an
+        // INTEGER or raises "integer overflow"; a REAL means one row of SUM(a + b) overflowed and
+        // SQLite went on in floating point, which sqlite3_column_int64 would round or clamp.
+        template <typename = void>
+        [[nodiscard]] __attribute__((always_inline)) auto fits_int64(int col_index) const noexcept -> bool {
+            return sqlite3_column_type(raw_, col_index) != SQLITE_FLOAT;
         }
 
         // Error message extraction

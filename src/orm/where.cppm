@@ -537,25 +537,26 @@ export namespace storm::orm::where {
     // so one used to pass this constraint and then hard-error deep inside the variant construction
     // in make_comparison_expr instead of failing cleanly at the call site. A UUID column also
     // rejects any operand that can't become a storm::UUID (#622) — e.g. `uuid_col == 5` used to
-    // silently bind an int against a UUID/TEXT column instead of failing at the constraint. A
-    // full_unsigned column takes an unsigned integer only (#924, FullUnsignedOperandFor),
-    // a bool column a bool only (#658, BoolOperandFor).
+    // silently bind an int against a UUID/TEXT column instead of failing at the constraint. For
+    // the other column types see OperandFitsColumn (#997); a full_unsigned column narrows that to
+    // an unsigned integer (#924, FullUnsignedOperandFor).
     template <std::meta::info MemberInfo, typename V>
     concept ComparableOperand =
             storm::meta::SingleColumnMember<MemberInfo> && utilities::BindableType<std::decay_t<V>> &&
             !utilities::is_optional_v<std::decay_t<V>> &&
             (!ColumnIsUuid<MemberInfo> || std::is_same_v<std::decay_t<V>, utilities::UUID> ||
              std::is_constructible_v<utilities::UUID, V>) &&
-            BoolOperandFor<MemberInfo, V> && FullUnsignedOperandFor<MemberInfo, V>;
+            OperandFitsColumn<MemberInfo, V> && FullUnsignedOperandFor<MemberInfo, V>;
     // Narrows ComparableOperand: storm::UUID is equality/IN only, no ordering (#609/#407). A
     // UUID-typed COLUMN rejects every operand, even one ComparableOperand accepts (#622): before
     // this, a string-spelled `.between("a", "b")` against a UUID column silently worked as a
     // plain lexicographic TEXT compare (BetweenExpr<std::string> exists) — inconsistent with the
     // documented equality/IN-only contract. Deliberate, breaking tightening for consistency, not
-    // a crash fix.
+    // a crash fix. A bool column has no order either (#997): between() on one used to hard-error
+    // inside the variant construction, which has no BetweenExpr<bool> arm.
     template <std::meta::info MemberInfo, typename V>
     concept OrderableOperand = ComparableOperand<MemberInfo, V> && !std::is_same_v<std::decay_t<V>, utilities::UUID> &&
-                               !ColumnIsUuid<MemberInfo>;
+                               OrderedColumnType<ComparisonColumnType<MemberInfo>>;
 
     // Gate of startswith()/endswith()/contains() (#950): a std::string/std::string_view column,
     // nullable or not. A text column is never an FK, so it is also a single column.

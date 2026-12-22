@@ -513,6 +513,15 @@ FK whose target lacks a PK fails at the call site (single-level — never recurs
 target's own FKs). `ON UPDATE` is not emitted (identity PKs never change). See
 [docs/guide/features/REFERENTIAL_INTEGRITY.md](docs/guide/features/REFERENTIAL_INTEGRITY.md).
 
+**Index names are distinct per model (#1026)**: a model with two equal index names is a compile error (**BREAKING**)
+(`ModelIndexNamesValid<T>`, on `SchemaStatement<T>` — the only place that emits them — not `BaseStatement`).
+`IF NOT EXISTS` silently skipped the second one, so a `UniqueIndex<x>` over an `indexed`/`unique` field or a
+composite-key FK never existed. Also covers `Index<x>` + `UniqueIndex<x>`, `UniqueIndex<a, b>` vs an indexed
+`a_b`, and PostgreSQL's 63-byte cut. A single-column FK is fine (`idx_t_owner_id` vs `idx_t_owner`). Names are
+written only by `storm::meta::append_auto_index_name<Owner>` / `append_declared_index_name<Owner>`
+(`field_attr.cppm`); existing names did not change. See
+[docs/guide/features/INDEXES.md](docs/guide/features/INDEXES.md#index-names-must-be-distinct).
+
 **Many-to-many (#203)**: `[[= many_to_many<>]]` (auto junction `<Owner>_<field>` — named per m2m member, #738 —
 one junction table per field, even for two fields to the same related type; **BREAKING** (#738): it was
 `<Owner>_<Related>`, so an existing database renames each junction; colliding or >63-byte junction names
@@ -661,6 +670,17 @@ so a mis-typed connection fails at the `begin()` call site. NOT added: `Supports
 method-shape probe (a `noexcept` `last_insert_rowid() -> int64_t`), not a static trait — true for
 SQLite, false for PG — and picks plain single-row INSERT + rowid read over `RETURNING`.
 Each backend static-asserts these next to its `Connection` definition.
+
+**Operand types in `where()`/`having()` (#997, BREAKING)**: a comparison, `in()` or `between()` operand
+must fit the column's type, checked by `OperandFitsColumn` (`where_operand.cppm`, shared by
+`ComparableOperand` and `InOperandFor`): integer column — any integer (no floating, `bool`, enum or
+`char`; a `char` column also takes `char`); floating column — floating or integer; text column — text;
+`bool` column — `bool` only, and no ordering/`between()`; enum column — the same enum; an FK member
+follows the related model's key, `std::optional<T>` follows `T`. Date/time, `duration`, `path` and BLOB
+columns are not checked: comparisons there still take an integer, floating, `bool` or text operand;
+`between()` takes the same except `bool` (does not compile), `in()` takes none of them. `OrderedColumnType` (same file) is the one rule for "has no ordering" (UUID, bool).
+`like()`/`ilike()` are not covered (any single column). See
+[WHERE_CLAUSES.md](docs/guide/features/WHERE_CLAUSES.md#operand-types).
 
 **ValidFieldInfo concept (#478)**: `storm::meta::ValidFieldInfo<MemberInfo>` is the compile-time gate
 that a `std::meta::info` NTTP names a real field — `std::meta::is_nonstatic_data_member(MemberInfo) &&

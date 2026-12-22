@@ -113,6 +113,8 @@ For **projection queries** (only some columns selected):
 | `MIN(int_col)` | `bigint` | `std::optional<double>` | Type mismatch |
 | `MAX(int_col)` | `bigint` | `std::optional<double>` | Type mismatch |
 
+The integer `SUM` overflow check (`fits_int64()` in `src/db/postgresql_statement.cppm`, #1011) also depends on text results: it parses the `numeric` text to see whether the total fits in `int64_t`. Switching aggregates to binary has to replace that check too.
+
 Wiring this naively would silently corrupt results — needs per-operator, PG-OID-aware decoding. Deferred as separate future work (#601 or later).
 
 **RETURNING-id paths** (`insert()`/`update()`/`erase()` returning the inserted/updated ID):
@@ -172,7 +174,7 @@ class Statement {
 
 ### Column Extraction Dispatch
 
-Text extraction is unchanged — it's the same `strtoll`/`strtod`/`val[0]=='t'` parsing it always was. Binary extraction branches in the hot path, and for integers/floats dispatches on the **server-reported byte width**, not the caller's C++ type width:
+Text extraction parses with `strtoll`/`std::from_chars`/`val[0]=='t'`. Floating point uses `from_chars`, not `strtod`, because `strtod` takes the decimal point from `LC_NUMERIC` (#739). Binary extraction branches in the hot path, and for integers/floats dispatches on the **server-reported byte width**, not the caller's C++ type width:
 
 ```cpp
 // src/db/postgresql_statement.cppm (simplified — see the real decode_binary_int/
@@ -194,7 +196,7 @@ All extraction methods branch this way — bool, int, int64, float, double, and 
 
 Original issue #600 measured ~34% faster extraction on 50,000 rows × 3 numeric columns (two `int64_t`, one `double`), isolating the conversion cost from network round-trip.
 
-- Text format: `strtoll` + `strtod` parsing
+- Text format: `strtoll` + `from_chars` parsing
 - Binary format: `memcpy` + `std::byteswap`
 
 **Exact speedup inside Storm's Release-build extraction path**: pending #601 (benchmark harness doesn't yet support PG).
@@ -205,7 +207,7 @@ Verified via A/B benchmark: SQLite performance is unchanged (max delta 0.38%, we
 
 ## Cross-Backend Binary Float Decode Precision
 
-**Interesting side effect on PostgreSQL < 12** (#600 design notes): Pre-PG-12, the server-side `extra_float_digits` defaults to 0, so text-format `float8` output is truncated to 15 significant digits. Text-format extraction via `strtod` cannot always recover the exact original bit pattern.
+**Interesting side effect on PostgreSQL < 12** (#600 design notes): Pre-PG-12, the server-side `extra_float_digits` defaults to 0, so text-format `float8` output is truncated to 15 significant digits. Text-format extraction cannot always recover the exact original bit pattern.
 
 The binary path `bit_cast`s the wire bytes directly, so it's **always exact** — this is more precise than text on old servers. This actually narrows the gap with SQLite (whose `sqlite3_column_double` was already exact) rather than widening divergence.
 

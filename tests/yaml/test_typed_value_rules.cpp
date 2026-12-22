@@ -80,6 +80,13 @@ namespace {
     constexpr auto kBoolText = where_case("is_active", "==", R"("yes")");
     static_assert(!BuildableOn<Person, kBoolText>, "text is not a bool, so the YAML path cannot reach #658");
 
+    // bool has no order, so the ordering operators and BETWEEN are not valid on such a field (#997).
+    using OpName = storm::orm::utilities::ConstexprString<16>;
+    static_assert(storm::orm::query_builder::ValidOperator<OpName{"=="}, bool>);
+    static_assert(storm::orm::query_builder::ValidOperator<OpName{"IN"}, bool>);
+    static_assert(!storm::orm::query_builder::ValidOperator<OpName{">"}, bool>);
+    static_assert(!storm::orm::query_builder::ValidOperator<OpName{"BETWEEN"}, std::optional<bool>>);
+
     // float: an integer literal must be exact in a float, as an int64 literal already must be.
     constexpr auto kFloatExact   = where_case("approx", "==", "16777216");
     constexpr auto kFloatInexact = where_case("approx", "==", "16777217");
