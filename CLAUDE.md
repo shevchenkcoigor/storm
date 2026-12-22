@@ -911,6 +911,10 @@ See [docs/internals/testing/TESTING.md](docs/internals/testing/TESTING.md) for P
 
 Every new feature or modification MUST include thorough tests covering these categories:
 
+**Where a test goes**: add it to an existing file of the same topic (`tests/<category>/test_<topic>.cpp`).
+A new file is for a different model or import set, a `_pg`/`_sqlite` half, per-file compile flags, or a
+file already near ~10 s compile. YAML versus C++ is a matter of convenience, not compile time.
+
 #### Expression/Filter Features (WHERE, HAVING, future clauses)
 - **All 6 comparison operators**: `==`, `!=`, `>`, `>=`, `<`, `<=`
 - **Special expressions**: `IN` (multiple values), `BETWEEN` (range), `LIKE` (pattern), `IS NULL` / `IS NOT NULL` (null checks)

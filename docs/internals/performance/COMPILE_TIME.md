@@ -660,6 +660,30 @@ gtest's own share of the floor, but it also took most of `import storm;` with it
 reconciliation it removes is between storm's BMI and gtest's *textual* libc++
 declarations. See [After the PCH](#after-the-pch-issue-633).
 
+### Test TUs compiled in groups (#1031) — measured, not adopted
+
+A hand-written test TU pays a fixed ~2.2-2.8 s (PCH load, `import storm;`, fixtures, the first model
+instantiation) however few tests it holds. A generator that `#include`d up to 8 test `.cpp` files of
+`tests/{crud,query,schema,db,errors}` into one TU was built and measured, then closed unmerged
+([PR #1037](https://github.com/shevchenkcoigor/storm/pull/1037) keeps the code).
+
+WSL2 (32 cores, 14 GB), debug preset, clean `storm_tests`, median of 3 runs per arm, one TU per file against groups of 8:
+
+| | one per file | groups of 8 |
+|---|---:|---:|
+| wall | 74.9 s | 60.6 s |
+| user CPU | 1089 s | 714 s |
+| peak RSS of the largest process | 2.9 GB | 2.2 GB |
+| rebuild after touching one file, small group | ~15.7 s | ~21 s |
+| rebuild after touching one file, heaviest group | ~14.7 s | ~27.6 s |
+
+In CI (two attempts, Build step against the median of 10 earlier runs) the grouped jobs together took 17% and
+19% less, about 7-8 runner-minutes per run. The longest jobs, release and `clang-tidy` at about 9-10 minutes,
+did not get reliably shorter, and `clang-tidy` has to stay ungrouped because a grouped file has no compile
+database entry of its own. So the wait for a PR was practically unchanged, against about 950 changed lines and
+a new CI-only failure: two files with the same name in an anonymous namespace landing in one group. Worth
+revisiting only if `clang-tidy` stops being the longest job.
+
 ### Splitting `shared/models.h` per model (#634) — rejected on probes, adopted on measurement
 
 Issue #634's proposal: every test TU parses 12 models and generates 49

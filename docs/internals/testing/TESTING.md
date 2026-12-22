@@ -654,7 +654,11 @@ dropped the extra entries and the case passed while checking less than it said.
 
 ## Writing New Tests
 
-1. **Create test file**: `tests/<category>/test_<feature>.cpp`
+1. **Pick the file first**: add the test to an existing `tests/<category>/test_<topic>.cpp` of the same topic.
+   Create `tests/<category>/test_<feature>.cpp` only for a different model or import set, a `_pg`/`_sqlite`
+   half, per-file compile flags, or a file already near ~10 s compile: every test file costs a fixed ~2.5 s
+   ([COMPILE_TIME.md](../performance/COMPILE_TIME.md#test-tus-compiled-in-groups-1031--measured-not-adopted)).
+   YAML versus C++ is a matter of convenience, not compile time.
 2. **Include dependencies**:
    ```cpp
    #include <gtest/gtest.h>

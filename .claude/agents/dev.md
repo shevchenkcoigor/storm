@@ -27,6 +27,8 @@ When implementing features:
 7. Cache SQL strings using static methods like `get_insert_sql()`
 8. Handle `SQLITE_MAX_VARIABLE_NUMBER` (999) in all batch operations
 
+9. **Where a new test goes**: add it to an existing `tests/<category>/test_<topic>.cpp` of the same topic. A new file is for a different model or import set, a `_pg`/`_sqlite` half, per-file compile flags, or a file already near ~10 s compile. YAML versus C++ is a matter of convenience, not compile time.
+
 ## Architectural Principles
 
 **Module Hierarchy** (derive current state from `src/**/*.cppm`):
