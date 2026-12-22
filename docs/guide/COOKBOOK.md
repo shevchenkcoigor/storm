@@ -264,8 +264,12 @@ FK is null, while `join` excludes rows without a matching related row. A many-to
 reverse-FK operand yields each base entity once, however many related rows it has (#1008):
 it runs as `SELECT DISTINCT <base columns>` over the join, so `union_all` counts an entity
 once per operand and `intersect_`/`except_` compare entities. Its relation container is not
-filled. Operands of every kind (plain, FK, many-to-many over any relations, reverse-FK)
-combine with each other. A reverse-FK operand over several relations joins only the first one.
+filled. Operands of every kind (plain, FK, many-to-many, reverse-FK) combine with each other.
+A many-to-many or reverse-FK operand over several relations joins all of them (#1019): `join`
+keeps the base entities that have a related row in every relation, `left_join` keeps all of
+them, and `where()` may name a column of any joined model. Related columns are written
+unqualified, so a name that two joined tables share is an "ambiguous column" error; with two
+foreign keys of one owner its table is joined twice, so none of its columns can be filtered on.
 
 ```cpp
 // Students taking at least one course, plus Carol: each student once.
