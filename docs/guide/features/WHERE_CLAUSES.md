@@ -85,9 +85,9 @@ of hard-erroring inside the variant construction, and adding an arm needs no cha
 | `short`, `unsigned` (`short`/`int`/`long`/…), `char`, `signed`/`unsigned char` | ✅ | all 6, `BETWEEN`, `IN` | Fold to `int` / `int64_t` (like enums) |
 | `std::uint64_t` with `[[= storm::full_unsigned]]` | ✅ | all 6, `BETWEEN`, `IN` | The operand is bound as the column's stored text — 20 digits, zero-padded — so it compares as the stored number on both backends across the full `0 .. 2⁶⁴−1` range (#924; before, it was folded to `int64_t` and bound as an INTEGER, which never matched SQLite's TEXT and wrapped above `INT64_MAX`). **The operand must be an unsigned integer** (`5U`, `std::uint64_t{5}`, …): a signed one (`5`), floating, text or `bool` operand is rejected at compile time, because a negative value has no stored form. Applies to `HAVING` too |
 | `double`, `float` | ✅ | all 6, `BETWEEN`, `IN` | |
-| `bool` | ✅ | `==`, `!=`, `IN` | **The operand must be spelled `bool`** for `==`/`!=` and `IN` (also in `HAVING`, on `std::optional<bool>` and after `.collate()`), because `bool` is constructible from almost any scalar or pointer. **BREAKING** (#658): `is_active == "yes"` and `is_active == 1` used to compile, and `== "yes"` returned no rows on SQLite but `true` rows on PostgreSQL. Write `== true` / `== false`; `== std::nullopt` on a nullable column is still `IS NULL`. `IN` (#625) binds from a `std::vector<bool>`, so `InExpression::bind_impl` iterates by `const ValueType&` |
+| `bool` | ✅ | `==`, `!=`, `IN` | **The operand must be spelled `bool`** for `==`/`!=` and `IN` (also in `HAVING`, on `std::optional<bool>` and after `.collate()`), because `bool` is constructible from almost any scalar or pointer. Ordering and `BETWEEN` are rejected at compile time (#997). **BREAKING** (#658): `is_active == "yes"` and `is_active == 1` used to compile, and `== "yes"` returned no rows on SQLite but `true` rows on PostgreSQL. Write `== true` / `== false`; `== std::nullopt` on a nullable column is still `IS NULL`. `IN` (#625) binds from a `std::vector<bool>`, so `InExpression::bind_impl` iterates by `const ValueType&` |
 | `std::string`, `std::string_view` | ✅ | all 6, `BETWEEN`, `IN`, `LIKE`, `ILIKE` (#814), `startswith`/`endswith`/`contains` (#950), `COLLATE` | `like()` and the literal matchers have backend-defined case sensitivity; `ilike()` does not |
-| enum | ✅ | all 6, `IN` | Folds to `int`, or `int64_t` when the underlying type's range does not fit `int` (wider than `int`, or 32-bit unsigned) — the width INSERT binds it with (#923, #973) |
+| enum | ✅ | all 6, `BETWEEN`, `IN` | Folds to `int`, or `int64_t` when the underlying type's range does not fit `int` (wider than `int`, or 32-bit unsigned) — the width INSERT binds it with (#923, #973) |
 | `std::chrono::year_month_day` | ✅ | all 6, `BETWEEN`, `IN` | Compared as `"YYYY-MM-DD"` TEXT (lexicographic == chronological) |
 | `std::chrono::system_clock::time_point` | ✅ | all 6, `BETWEEN`, `IN` | Compared as `"YYYY-MM-DD HH:MM:SS"` TEXT |
 | `storm::UUID` | ✅ | `==`, `!=`, `IN` | Equality/IN only — ordering/`BETWEEN` rejected at compile time (#609/#407), including a string-spelled operand against a UUID column (#622, **BREAKING**: this used to compile as a plain TEXT compare). Applies to a direct column or a single-column FK to a UUID-PK model alike. An unset (empty) `==`/`!=`/`IN` comparison value is rejected at bind time rather than silently matching nothing, and a non-empty value is validated as RFC-4122 text. For `==`/`!=` (not yet `IN`/`BETWEEN` via the YAML/JSON query builder), a plain string/string_view operand is accepted and converted to `storm::UUID` before that same validation (#622); a non-UUID-constructible operand (e.g. `== 5`) is rejected at compile time |
@@ -119,6 +119,59 @@ auto byId = QuerySet<Event>()
     .where(fields::Event.id == storm::UUID{"…"})
     .select().execute();
 ```
+
+### Operand types
+
+The operand must fit the type of the column (#997). A mismatch is a compile error at the call site,
+for the comparison operators, `in()` and `between()`, in `where()` and `having()`, and after
+`.collate()`:
+
+| Column | Accepted operand |
+|---|---|
+| integer (any width, `char` included) | any integer; a `char` operand only against a `char` column |
+| `double`, `float` | floating or integer |
+| `std::string`, `std::string_view` | string literal, `std::string`, `std::string_view` |
+| `bool` | `bool`, with `==`, `!=` and `IN` only |
+| enum | the same enum |
+| `std::optional<T>` | what `T` accepts |
+| foreign key | what the related model's key accepts |
+| `[[= storm::full_unsigned]]`, `storm::UUID` | see the table above |
+| date/time, `duration`, `path`, BLOB | not checked by the comparison operators and `between()`, see below |
+
+```cpp
+qs.where(fields::Person.name > 30);       // ❌ compile error: text column, integer operand
+qs.where(fields::Person.age == "old");    // ❌ compile error: integer column, text operand
+qs.where(fields::Person.age > 24.5);      // ❌ compile error: integer column, floating operand
+qs.where(fields::Person.salary > 50000);  // ✅ floating column, integer operand
+```
+
+**BREAKING** (#997): these mixes used to compile, and the operand was bound as its own type.
+`age == "old"` matched nothing on SQLite and failed on PostgreSQL, `age > 24.5` worked on SQLite
+only, and `age.in(25.9)` silently compared with 25. Also rejected now: a `bool`, `char` or enum
+operand against an integer or floating column (`age == true`), an integer against an enum column, and
+ordering a `bool` column (`is_active > false`). Convert the operand explicitly where the mix was
+intended: `age == static_cast<int>(Level::High)`.
+
+**Unchecked columns.** On a date/time, `std::chrono::duration`, `std::filesystem::path` or BLOB column
+the comparison operators still accept an integer, a floating value, a `bool` or text. `between()` takes
+the same except `bool`, which does not compile there.
+`in()` takes none of them: a date/time column takes its own type there, the other three have no `in()`.
+
+- date/time: text in the stored format works (`on_date == "2024-04-01"`). Anything else fails on
+  PostgreSQL (`invalid input syntax for type date: "5"`), while SQLite compares it as text.
+- `duration`: an integer is compared with the stored count (`elapsed == 5`).
+- `path`: text is compared with the stored path (`file == "/a/b"`).
+- BLOB: do not rely on it. `blob == "A"` matches the byte `0x41` on PostgreSQL and nothing on SQLite.
+
+Comparing a `duration`, `path` or BLOB column with a value of its own type does not compile yet; the
+error comes from inside the expression variant, not from a constraint.
+
+Only the type is checked, not the value. An integer too large for the column still compiles:
+PostgreSQL fails the query (`value "5000000000" is out of range for type integer`), SQLite compares
+the numbers, and `in()` truncates the value to the column's type first (#610).
+
+`like()` and `ilike()` take a text pattern on a column of any type. PostgreSQL has no `LIKE` for
+non-text columns, so there the query fails when it is prepared; SQLite compares the number's text.
 
 ### Operand lifetime
 

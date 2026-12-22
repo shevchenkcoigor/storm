@@ -9,6 +9,7 @@
 #include <meta>
 import storm_orm_utilities;
 import storm_orm_fields;
+import storm_orm_where_operand;
 
 namespace storm::orm::query_builder {
 
@@ -166,15 +167,14 @@ namespace storm::orm::query_builder {
     template <auto op_str, typename FieldType>
     concept ValidOperator = []() consteval {
         constexpr std::string_view op = op_str.view();
-        // Ordering/BETWEEN on a UUID column is rejected here too (#622), matching
-        // where.cppm's OrderableOperand — otherwise rejection lands deep inside
-        // resolve_operator's reflection lookup instead of at this named gate.
-        constexpr bool is_uuid = std::is_same_v<orm::utilities::optional_inner_type_t<FieldType>, orm::utilities::UUID>;
+        // The rule where.cppm's OrderableOperand applies (#622, #997), checked here too —
+        // otherwise rejection lands deep inside resolve_operator's reflection lookup instead
+        // of at this named gate.
         if (op == "==" || op == "!=" || op == "LIKE" || op == "ILIKE" || op == "IN") {
             return true;
         }
         if (op == ">" || op == ">=" || op == "<" || op == "<=" || op == "BETWEEN") {
-            return !is_uuid;
+            return orm::where::OrderedColumnType<FieldType>;
         }
         if (op == "IS NULL" || op == "IS NOT NULL") {
             return orm::where::NullableField<FieldType>;
