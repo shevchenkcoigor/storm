@@ -262,6 +262,10 @@ if(NOT STORM_TEST_SHARDS MATCHES "^[0-9]+$")
   message(FATAL_ERROR "STORM_TEST_SHARDS must be a non-negative integer")
 endif()
 if(STORM_TEST_SHARDS GREATER 0)
+  # PGOPTIONS (#1033): the suite commits constantly (per-test DDL), and waiting
+  # for each WAL flush was about half of the sharded run on WSL. Test data needs
+  # no durability; visibility is unchanged and the server setting is not
+  # touched.
   math(EXPR _storm_last_shard "${STORM_TEST_SHARDS} - 1")
   foreach(_storm_shard RANGE ${_storm_last_shard})
     add_test(NAME storm_tests_shard_${_storm_shard}
@@ -270,7 +274,7 @@ if(STORM_TEST_SHARDS GREATER 0)
       storm_tests_shard_${_storm_shard}
       PROPERTIES
         ENVIRONMENT
-        "GTEST_TOTAL_SHARDS=${STORM_TEST_SHARDS};GTEST_SHARD_INDEX=${_storm_shard}"
+        "GTEST_TOTAL_SHARDS=${STORM_TEST_SHARDS};GTEST_SHARD_INDEX=${_storm_shard};PGOPTIONS=-c synchronous_commit=off"
     )
   endforeach()
 else()
