@@ -87,6 +87,12 @@ presets use `jobs: 8` too. Per-test DDL is still ~94% of PostgreSQL server time 
 `DROP SCHEMA`); a prototype that kept tables for the whole process was not adopted: with 8 shards it was within noise
 of plain sharding, and the cheap row reset (`DELETE`) breaks tests that read rows without `ORDER BY`.
 
+**Asynchronous commit in the shards (#1033)**: each CTest shard runs with
+`PGOPTIONS="-c synchronous_commit=off"`, so most commits no longer wait for the WAL flush. Measured 2026-12-22 on WSL
+(32 cores, `ctest -j 8`, 5 interleaved runs each): median 14.0 s → 6.9 s, spread 11–20 s → 6.2–7.9 s. It is a
+session setting for test data only; running `storm_tests` directly does not get it unless `PGOPTIONS` is exported, and under `ctest` it replaces an
+exported `PGOPTIONS`.
+
 **Takeaway**: run the suite through `ctest --test-dir build/debug -j 8` (with `STORM_PG_CONNSTR` exported:
 the `ninja-debug` preset pins the Linux socket). `commit.sh`'s test step and CI do this. Run the binary directly
 (one process) only to select tests with `--gtest_filter`.

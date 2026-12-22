@@ -113,16 +113,26 @@ TYPED_TEST(AutoTimestampTest, InsertBatchSharesOneTimestampPerBatch) {
 // ===== UPDATE =====
 
 TYPED_TEST(AutoTimestampTest, UpdateStampsUpdatedAtPreservesCreatedAt) {
-    auto inserted                = insert_and_read_one<TypeParam>(TimestampedRecord{.id = 0, .name = "before"});
-    auto created_at_after_insert = inserted.created_at;
+    auto before   = system_clock::now();
+    auto inserted = insert_and_read_one<TypeParam>(TimestampedRecord{.id = 0, .name = "before"});
 
-    // Wait so the UPDATE's now() is observably later than the INSERT's.
-    std::this_thread::sleep_for(std::chrono::seconds{1});
+    // Backdate the row so the UPDATE's now() is observably later than the stored stamps.
+    ASSERT_TRUE(
+            DefaultConnection<TypeParam>::get()
+                    ->execute(
+                            R"(UPDATE "timestampedrecord" SET "created_at" = '2000-01-01 00:00:00', "updated_at" = '2000-01-01 00:00:00')"
+                    )
+                    .has_value()
+    );
+    auto backdated = SelectStatement<TimestampedRecord, TypeParam>{}.all().execute();
+    ASSERT_TRUE(backdated.has_value());
+    ASSERT_EQ(backdated.value().size(), 1);
+    auto stored_created_at = backdated.value().begin()->created_at;
 
     // The caller carries the original created_at in the object (no write-back needed):
     // auto_create on UPDATE binds the object's stored value, not now().
     TimestampedRecord const updated{
-            .id = inserted.id, .name = "after", .created_at = created_at_after_insert, .updated_at = {}
+            .id = inserted.id, .name = "after", .created_at = stored_created_at, .updated_at = {}
     };
     auto update_result = UpdateStatement<TimestampedRecord, TypeParam>{}.query(updated).execute();
     ASSERT_TRUE(update_result.has_value());
@@ -132,9 +142,9 @@ TYPED_TEST(AutoTimestampTest, UpdateStampsUpdatedAtPreservesCreatedAt) {
     auto const& row = *selected.value().begin();
 
     EXPECT_EQ(row.name, "after");
-    EXPECT_EQ(to_seconds(row.created_at), to_seconds(created_at_after_insert))
-            << "created_at must be preserved on UPDATE";
-    EXPECT_GT(to_seconds(row.updated_at), to_seconds(created_at_after_insert)) << "updated_at must advance on UPDATE";
+    EXPECT_EQ(to_seconds(row.created_at), to_seconds(stored_created_at)) << "created_at must be preserved on UPDATE";
+    EXPECT_GT(to_seconds(row.updated_at), to_seconds(stored_created_at)) << "updated_at must advance on UPDATE";
+    EXPECT_TRUE(is_recent(row.updated_at, before)) << "updated_at not stamped with now() on UPDATE";
 }
 
 // NOLINTEND(misc-const-correctness,readability-implicit-bool-conversion)

@@ -269,6 +269,7 @@ TYPED_TEST_SUITE(UpsertTimestampTest, DatabaseTypes);
 
 TYPED_TEST(UpsertTimestampTest, DoUpdateRefreshesAutoUpdateTimestamp) {
     QuerySet<TimestampedUpsertRecord, TypeParam> qs;
+    const auto started = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
 
     TimestampedUpsertRecord const seed{.name = "record"};
     auto                          inserted = qs.insert(seed)
@@ -277,14 +278,18 @@ TYPED_TEST(UpsertTimestampTest, DoUpdateRefreshesAutoUpdateTimestamp) {
                             .execute();
     ASSERT_TRUE(inserted.has_value());
 
+    // Backdate the row: the stored format has 1s resolution (tp_to_string), so two
+    // stamps taken back to back would be equal and falsely fail the advance check.
+    ASSERT_TRUE(
+            DefaultConnection<TypeParam>::get()
+                    ->execute(R"(UPDATE "timestampedupsertrecord" SET "updated_at" = '2000-01-01 00:00:00')")
+                    .has_value()
+    );
+
     auto before = qs.where(fields::TimestampedUpsertRecord.name == "record").select().execute();
     ASSERT_TRUE(before.has_value());
     ASSERT_EQ(before.value().size(), 1U);
     const auto first_stamp = before.value().begin()->updated_at;
-
-    // Sleep one second: the stored format has 1s resolution (tp_to_string), so a
-    // sub-second gap would round to the same string and falsely fail the advance check.
-    std::this_thread::sleep_for(std::chrono::seconds(1));
 
     TimestampedUpsertRecord const conflicting{.name = "record"};
     auto                          updated = qs.insert(conflicting)
@@ -297,6 +302,7 @@ TYPED_TEST(UpsertTimestampTest, DoUpdateRefreshesAutoUpdateTimestamp) {
     ASSERT_TRUE(after.has_value());
     ASSERT_EQ(after.value().size(), 1U);
     EXPECT_GT(after.value().begin()->updated_at, first_stamp); // updated_at advanced
+    EXPECT_GE(after.value().begin()->updated_at, started);     // ... to now(), not just past the backdated value
 }
 
 // .sql() golden — the auto_update tail inside the FULL assembled statement (#542).
@@ -328,12 +334,21 @@ TYPED_TEST(UuidUpsertTimestampTest, DoUpdateRefreshesAutoUpdateTimestampWithUuid
     // test's subject (the auto_update bind offset) independent of that default.
     using storm::orm::statements::ReturnId;
     const UUID key{"44444444-4444-4444-8444-444444444444"};
+    const auto started = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
 
     auto inserted = qs.template insert<ReturnId::No>(UuidTimestampedUpsertRecord{.id = key, .label = "rec"})
                             .template on_conflict<fields::UuidTimestampedUpsertRecord.label>()
                             .template update<fields::UuidTimestampedUpsertRecord.label>()
                             .execute();
     ASSERT_TRUE(inserted.has_value()) << inserted.error().message();
+
+    // Backdate the row: 1s resolution in the stored format (tp_to_string), so two stamps
+    // taken back to back would be equal and falsely fail the advance check.
+    ASSERT_TRUE(
+            DefaultConnection<TypeParam>::get()
+                    ->execute(R"(UPDATE "uuidtimestampedupsertrecord" SET "updated_at" = '2000-01-01 00:00:00')")
+                    .has_value()
+    );
 
     auto before = qs.where(fields::UuidTimestampedUpsertRecord.label == "rec").select().execute();
     ASSERT_TRUE(before.has_value()) << before.error().message();
@@ -342,10 +357,6 @@ TYPED_TEST(UuidUpsertTimestampTest, DoUpdateRefreshesAutoUpdateTimestampWithUuid
     // The key itself must have survived the INSERT — a stale placeholder count also
     // shifts which column each VALUES parameter lands in.
     EXPECT_EQ(before.value().begin()->id.value, key.value);
-
-    // 1s resolution in the stored format (tp_to_string): a sub-second gap would round
-    // to the same string and falsely fail the advance check.
-    std::this_thread::sleep_for(std::chrono::seconds(1));
 
     auto updated = qs.template insert<ReturnId::No>(UuidTimestampedUpsertRecord{.id = key, .label = "rec"})
                            .template on_conflict<fields::UuidTimestampedUpsertRecord.label>()
@@ -357,6 +368,7 @@ TYPED_TEST(UuidUpsertTimestampTest, DoUpdateRefreshesAutoUpdateTimestampWithUuid
     ASSERT_TRUE(after.has_value()) << after.error().message();
     ASSERT_EQ(after.value().size(), 1U);
     EXPECT_GT(after.value().begin()->updated_at, first_stamp); // updated_at advanced, not NULLed
+    EXPECT_GE(after.value().begin()->updated_at, started);     // ... to now(), not just past the backdated value
 }
 
 // ── #898: a field that is both `unique` and `fk<>` ──────────────────────────────────
