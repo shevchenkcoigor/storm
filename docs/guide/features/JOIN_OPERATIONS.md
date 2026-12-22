@@ -413,6 +413,29 @@ QuerySet<Reporter>().join<fields::Bug.author>().count().execute();    // ON t2.a
 QuerySet<Reporter>().join<fields::Bug.reviewer>().count().execute();  // ON t2.reviewer_id = t1.id
 ```
 
+`select()`, `first()`, `get()` and `rows()` do return base entities, so they need a
+`reverse_fk` container on the base model for **every** selector of the join. If one is
+missing they are a compile error (#1047). Aggregates, `distinct()`, `values()`,
+`group_by()` and set operations need none:
+
+```cpp
+// Reporter has no reverse_fk container.
+auto joined = QuerySet<Reporter>().join<fields::Bug.author>();
+joined.count().execute();  // works
+joined.select();           // error: select() needs a reverse_fk container on the base model ...
+```
+
+Such a join returns a different `QuerySet` type, and `where()`, `order_by()`, `limit()` and
+`offset()` keep it. So store the result in a new `auto` variable: `qs = qs.join<fields::Bug.author>()`
+does not compile. `reset()` clears the join but cannot change the type. All other joins return
+the same type as before.
+
+A join added to a `Query` is not checked at compile time. That is a query built on
+`SelectStatement`, or the result of `select()`, `first()` or `get()`, as in
+`QuerySet<Reporter>().select().join<fields::Bug.author>()`. There `execute()` and `to_sql()`
+return an error at run time, and `rows()` yields it as its only item. `sql()` returns a plain
+string, so it cannot report the error: it gives the join text the aggregates use.
+
 ### Execution & semantics
 
 Identical to m2m (#391): `select()` runs **two queries in one transaction** stitched

@@ -47,6 +47,13 @@ struct RfTask {
     [[= storm::fk<>]] RfPerson assignee;
 };
 
+// A second owner of RfPerson, with no reverse_fk container there (#1047).
+struct RfMemo {
+    [[= primary]] int id{};
+    std::string body;
+    [[= storm::fk<>]] RfPerson author;
+};
+
 // shared_ptr container shape: RfBoard collects the notes pinned to it. Compile-time only
 // (static_asserts in test_reverse_fk_body.h) — there is no runtime eager-load test for it.
 struct RfNote;
@@ -99,6 +106,8 @@ namespace fields {
 inline constexpr auto RfPerson = storm::fields_of<::RfPerson>;
 
 inline constexpr auto RfTask = storm::fields_of<::RfTask>;
+
+inline constexpr auto RfMemo = storm::fields_of<::RfMemo>;
 
 inline constexpr auto RfBug = storm::fields_of<::RfBug>;
 } // namespace fields

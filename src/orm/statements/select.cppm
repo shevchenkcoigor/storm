@@ -128,6 +128,9 @@ export namespace storm::orm::statements {
                const std::optional<int>&                      offset           = std::nullopt,
                const std::optional<OrderByWrapper>&           order_by_wrapper = std::nullopt)
                 -> std::expected<std::string, Error> {
+            if (auto loadable = check_loadable(join_wrapper); !loadable) {
+                return std::unexpected(loadable.error());
+            }
             std::string sql = build_sql<PkKeyType>(join_wrapper, where_expr, limit, offset, order_by_wrapper);
 
             auto stmt_result = conn_->prepare_cached(sql);
@@ -282,6 +285,9 @@ export namespace storm::orm::statements {
                 }
             }
 
+            if (auto loadable = check_loadable(join_wrapper); !loadable) {
+                return yield_error(loadable.error());
+            }
             std::string sql = build_sql(join_wrapper, where_expr, limit, offset, order_by_wrapper);
 
             auto stmt_result = conn->prepare(sql);
@@ -308,6 +314,22 @@ export namespace storm::orm::statements {
         }
 
       private:
+        // Error for a reverse-FK join that has no container for some relation (#1047). QuerySet::join
+        // rejects it at compile time; this covers a join added to a Query, which has no type flag: one built
+        // on SelectStatement, or the result of select() / first() / get().
+        [[nodiscard]] __attribute__((always_inline)) static auto
+        check_loadable(const std::optional<JoinStatementWrapper<PkKeyType>>& join_wrapper)
+                -> std::expected<void, Error> {
+            if (join_wrapper && !join_wrapper->can_load_entities()) [[unlikely]] {
+                return std::unexpected(
+                        Error{-1,
+                              "select(), first(), get() and rows() need a reverse_fk container on the base model "
+                              "for every reverse-FK join selector"}
+                );
+            }
+            return {};
+        }
+
         // Single-error generator for prepare/bind failures in rows_generator.
         static auto yield_error(Error error) -> storm::generator<std::expected<T, Error>&&> {
             co_yield std::unexpected(std::move(error));
@@ -489,6 +511,9 @@ export namespace storm::orm::statements {
         [[nodiscard]] __attribute__((always_inline)) auto
         prepare_and_dispatch(const QueryClauses& clauses, const LoopFn& loop_fn)
                 -> decltype(loop_fn(std::declval<Statement*>(), std::declval<void (*)(Statement*, T&)>())) {
+            if (auto loadable = check_loadable(clauses.join_wrapper); !loadable) [[unlikely]] {
+                return std::unexpected(loadable.error());
+            }
             auto prepare_result = prepare_statement(
                     clauses.join_wrapper, clauses.where_expr, clauses.limit, clauses.offset, clauses.order_by_wrapper
             );

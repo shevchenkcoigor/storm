@@ -83,8 +83,8 @@ export namespace storm::orm::statements {
 
     template <typename PkKeyType> struct JoinStatementWrapper {
         auto (*get_complete_sql_fn)() -> const std::string&;
-        // Per-row extractor for FK joins. nullptr for m2m wrappers (the two-query
-        // m2m path extracts base rows via Base::extract_all_columns, never this).
+        // Per-row extractor for FK joins. nullptr for m2m and reverse-FK wrappers (the
+        // two-query path extracts base rows via Base::extract_all_columns, never this).
         auto (*extract_row_fn)(ErasedStatementPtr, ErasedObjectPtr) -> void = nullptr;
         // A set-operation operand: the base model's columns only, one row per base
         // entity (#970, #1008). Set by every factory below.
@@ -107,6 +107,12 @@ export namespace storm::orm::statements {
 
         [[nodiscard]] auto is_m2m() const -> bool {
             return !m2m_relations.empty();
+        }
+
+        // False for a reverse-FK join with a selector that has no reverse_fk container on
+        // the base model (#1047): it serves aggregates, projections and set operations only.
+        [[nodiscard]] auto can_load_entities() const -> bool {
+            return is_m2m() || extract_row_fn != nullptr;
         }
 
         // Get complete pre-computed SELECT...JOIN SQL
@@ -1764,6 +1770,19 @@ export namespace storm::orm::statements {
             ((FKFieldOf<T, Fields> && ...) || ((M2MFieldOf<T, Fields> && ...) && m2m_fields_distinct<Fields...>()) ||
              ((ReverseFKJoinable<T, Fields> && ...) && reverse_fk_fields_distinct<T, Fields...>()));
 
+    // False for a reverse-FK join where some selector has no reverse_fk container on T: the
+    // related rows have no destination, so select() cannot run (#1047). True for any other join.
+    template <typename T, storm::db::DatabaseConnection ConnType, JoinType Type, std::meta::info... Fields>
+    consteval auto join_loads_entities() -> bool {
+        if constexpr ((ReverseFKJoinable<T, Fields> && ...)) {
+            return (ReverseFKJoinStatement<T, ConnType, Type, resolve_reverse_fk_selector<T, Fields>()>::
+                            has_destination_ &&
+                    ...);
+        } else {
+            return true;
+        }
+    }
+
     // One M2MRelation descriptor (#392) — Q2 builder + stitch fns for one field.
     template <typename T, storm::db::DatabaseConnection ConnType, JoinType Type, std::meta::info M2MField>
         requires M2MFieldOf<T, M2MField>
@@ -1871,8 +1890,8 @@ export namespace storm::orm::statements {
     //     EVERY relation (#1041) — used by aggregates / DISTINCT / values().
     //   - get_operand_sql_fn: the set-operation operand, the same join under DISTINCT (#1019).
     //   - build_q1_sql_fn + m2m_relations: the two-query eager-load (select), one Q2 per
-    //     relation, reusing the m2m stitch. Relations are added only when a reverse_fk
-    //     destination exists; a pure cross-model selector (aggregate chain) has none.
+    //     relation, reusing the m2m stitch. Relations are added only when EVERY selector
+    //     has a reverse_fk destination; otherwise can_load_entities() is false (#1047).
     template <typename T, storm::db::DatabaseConnection ConnType, JoinType Type, std::meta::info... Selectors>
         requires(sizeof...(Selectors) >= 1 && (ReverseFKJoinable<T, Selectors> && ...))
     [[nodiscard]] auto make_reverse_fk_join_wrapper() -> JoinStatementWrapper<detail::pk_key_type_t<T>> {
@@ -1901,23 +1920,15 @@ export namespace storm::orm::statements {
                 },
                 .build_q1_sql_fn = make_q1_sql_fn<First>()
         };
-        // One relation per selector that has a destination container (the select path).
-        // Cross-model selectors used only for aggregates/filters have none — the
-        // wrapper then stays relation-free and routes through get_complete_sql().
-        (add_reverse_fk_relation_if_destination<T, ConnType, Type, resolve_reverse_fk_selector<T, Selectors>()>(
-                 wrapper
-         ),
-         ...);
-        return wrapper;
-    }
-
-    // Push a reverse-FK M2MRelation onto the wrapper iff a destination container exists
-    // for FkField on T (select path). Compile-time gate via has_destination_.
-    template <typename T, storm::db::DatabaseConnection ConnType, JoinType Type, std::meta::info FkField>
-    auto add_reverse_fk_relation_if_destination(JoinStatementWrapper<detail::pk_key_type_t<T>>& wrapper) -> void {
-        if constexpr (ReverseFKJoinStatement<T, ConnType, Type, FkField>::has_destination_) {
-            wrapper.m2m_relations.push_back(make_reverse_fk_relation<T, ConnType, Type, FkField>());
+        // All or nothing: a relation without a destination must not be dropped silently.
+        if constexpr (join_loads_entities<T, ConnType, Type, Selectors...>()) {
+            wrapper.m2m_relations.reserve(sizeof...(Selectors));
+            (wrapper.m2m_relations.push_back(
+                     make_reverse_fk_relation<T, ConnType, Type, resolve_reverse_fk_selector<T, Selectors>()>()
+             ),
+             ...);
         }
+        return wrapper;
     }
 
 } // namespace storm::orm::statements

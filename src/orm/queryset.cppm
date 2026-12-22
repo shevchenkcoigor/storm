@@ -25,10 +25,13 @@ import storm_orm_utilities;
 
 export namespace storm {
 
+    // Loadable_ is false after a reverse-FK join with a selector that has no reverse_fk container
+    // on T: select() / first() / get() / rows() are then deleted, everything else works (#1047).
     template <
             class T,
             storm::db::DatabaseConnection ConnType,
-            bool                          Finalized_ = false>
+            bool                          Finalized_ = false,
+            bool                          Loadable_  = true>
         requires storm::meta::Entity<T>
     class BasicQuerySet { // NOSONAR(cpp:S1448) — ORM facade class; method count grows with supported operations
         using Error     = typename ConnType::Error;
@@ -36,7 +39,15 @@ export namespace storm {
         using Select    = orm::statements::BasicSelectStatement<T, ConnType>;
         using Query     = typename Select::Query;
 
-        template <class U, storm::db::DatabaseConnection C, bool F>
+        // The type after a join: it replaces any earlier join, so only its own selectors count.
+        template <orm::statements::JoinType Type, auto... S>
+        using Joined = BasicQuerySet<
+                T,
+                ConnType,
+                Finalized_,
+                orm::statements::join_loads_entities<T, ConnType, Type, storm::meta::selector_info<S>()...>()>;
+
+        template <class U, storm::db::DatabaseConnection C, bool F, bool L>
             requires storm::meta::Entity<U>
         friend class BasicQuerySet;
 
@@ -126,7 +137,7 @@ export namespace storm {
         // LIMIT clause support - returns finalized QuerySet (prevents use as set-op operand)
         // Usage: queryset.limit(10).select()
         //        queryset.where(age > 25).limit(10).select()
-        [[nodiscard]] constexpr auto limit(int n) -> BasicQuerySet<T, ConnType, true> {
+        [[nodiscard]] constexpr auto limit(int n) -> BasicQuerySet<T, ConnType, true, Loadable_> {
             // Precondition: LIMIT must be non-negative (issue #362, item C).
             // Tracked by #225: becomes a P2900 `pre(n >= 0)` contract once clang-p2996 supports it.
             assert(n >= 0 && "limit() requires a non-negative value");
@@ -138,7 +149,7 @@ export namespace storm {
         // OFFSET clause support - returns finalized QuerySet (prevents use as set-op operand)
         // Usage: queryset.offset(5).select()
         //        queryset.limit(10).offset(5).select()
-        [[nodiscard]] constexpr auto offset(int n) -> BasicQuerySet<T, ConnType, true> {
+        [[nodiscard]] constexpr auto offset(int n) -> BasicQuerySet<T, ConnType, true, Loadable_> {
             // Precondition: OFFSET must be non-negative (issue #362, item C).
             // Tracked by #225: becomes a P2900 `pre(n >= 0)` contract once clang-p2996 supports it.
             assert(n >= 0 && "offset() requires a non-negative value");
@@ -155,7 +166,7 @@ export namespace storm {
         // also covers SetOpBuilder::order_by.
         template <auto... Args>
             requires orm::statements::OrderBySelectorsAreSingleColumn<Args...>
-        [[nodiscard]] constexpr auto order_by() -> BasicQuerySet<T, ConnType, true> {
+        [[nodiscard]] constexpr auto order_by() -> BasicQuerySet<T, ConnType, true, Loadable_> {
             auto result = to_finalized();
             result.q_   = std::move(result.q_).template order_by<Args...>();
             return result;
@@ -164,33 +175,48 @@ export namespace storm {
         // Select - returns proxy with .execute() and .to_sql()
         // NOTE: WHERE and JOIN state is preserved after select() for query reusability.
         // Call reset() to clear state when needed.
-        [[nodiscard]] __attribute__((hot)) auto select() {
+        [[nodiscard]] __attribute__((hot)) auto select()
+            requires Loadable_
+        {
             return q_;
         }
+        auto select() =
+                delete ("select() needs a reverse_fk container on the base model for every reverse-FK join selector");
 
         // Lazy row-by-row iteration via std::generator — no full materialization
         // Each iteration yields std::expected<T, Error> — one row at a time from DB
         // Uses a dedicated (non-cached) prepared statement per generator instance
         // Usage: for (auto&& result : qs.where(age > 30).rows()) { ... }
-        [[nodiscard]] auto rows() {
+        [[nodiscard]] auto rows()
+            requires Loadable_
+        {
             return q_.rows();
         }
+        auto
+        rows() = delete ("rows() needs a reverse_fk container on the base model for every reverse-FK join selector");
 
         // First - returns proxy with .execute() and .to_sql()
         // Automatically applies LIMIT 1 to the query for optimal performance
         // Usage: auto result = queryset.where(age > 30).first().execute();
-        [[nodiscard]] __attribute__((hot)) auto first() {
+        [[nodiscard]] __attribute__((hot)) auto first()
+            requires Loadable_
+        {
             return q_.first();
         }
+        auto
+        first() = delete ("first() needs a reverse_fk container on the base model for every reverse-FK join selector");
 
         // Get - returns proxy with .execute() and .to_sql()
         // Returns exactly one matching row, or an error if 0 or >1 rows match
         // Does NOT apply LIMIT — validates uniqueness of the result (like Django's get())
         // Uses LIMIT 2 internally for efficient duplicate detection without plf::hive allocation
         // Usage: auto result = queryset.where(id == 42).get().execute();
-        [[nodiscard]] __attribute__((hot)) auto get() {
+        [[nodiscard]] __attribute__((hot)) auto get()
+            requires Loadable_
+        {
             return q_.get();
         }
+        auto get() = delete ("get() needs a reverse_fk container on the base model for every reverse-FK join selector");
 
         // Field-specific DISTINCT support using reflection
         // Usage:
@@ -232,8 +258,8 @@ export namespace storm {
         // Mixed FK + m2m in one call is rejected (out of scope, #392).
         template <auto... S>
             requires orm::statements::JoinableFields<T, storm::meta::selector_info<S>()...>
-        [[nodiscard]] auto join() const -> BasicQuerySet {
-            return BasicQuerySet{q_.template join<S...>()};
+        [[nodiscard]] auto join() const -> Joined<orm::statements::JoinType::Inner, S...> {
+            return Joined<orm::statements::JoinType::Inner, S...>{q_.template join<S...>()};
         }
 
         // LEFT JOIN support for FK fields or many-to-many fields (#203, #392).
@@ -247,8 +273,8 @@ export namespace storm {
         //   Multi M2M: member_qs.left_join<fields::Member.courses, fields::Member.clubs>().select()
         template <auto... S>
             requires orm::statements::JoinableFields<T, storm::meta::selector_info<S>()...>
-        [[nodiscard]] auto left_join() const -> BasicQuerySet {
-            return BasicQuerySet{q_.template left_join<S...>()};
+        [[nodiscard]] auto left_join() const -> Joined<orm::statements::JoinType::Left, S...> {
+            return Joined<orm::statements::JoinType::Left, S...>{q_.template left_join<S...>()};
         }
 
         // Update single object - returns proxy with .execute() and .to_sql()
@@ -313,29 +339,29 @@ export namespace storm {
         // SET OPERATIONS: UNION, UNION ALL, EXCEPT, INTERSECT
         // =====================================================================
 
-        template <bool F_ = Finalized_>
-        [[nodiscard]] auto union_(const BasicQuerySet<T, ConnType, false>& other)
+        template <bool L_, bool F_ = Finalized_>
+        [[nodiscard]] auto union_(const BasicQuerySet<T, ConnType, false, L_>& other)
             requires(!F_)
         {
             return make_setop_builder(other, orm::statements::SetOpType::Union);
         }
 
-        template <bool F_ = Finalized_>
-        [[nodiscard]] auto union_all(const BasicQuerySet<T, ConnType, false>& other)
+        template <bool L_, bool F_ = Finalized_>
+        [[nodiscard]] auto union_all(const BasicQuerySet<T, ConnType, false, L_>& other)
             requires(!F_)
         {
             return make_setop_builder(other, orm::statements::SetOpType::UnionAll);
         }
 
-        template <bool F_ = Finalized_>
-        [[nodiscard]] auto except_(const BasicQuerySet<T, ConnType, false>& other)
+        template <bool L_, bool F_ = Finalized_>
+        [[nodiscard]] auto except_(const BasicQuerySet<T, ConnType, false, L_>& other)
             requires(!F_)
         {
             return make_setop_builder(other, orm::statements::SetOpType::Except);
         }
 
-        template <bool F_ = Finalized_>
-        [[nodiscard]] auto intersect_(const BasicQuerySet<T, ConnType, false>& other)
+        template <bool L_, bool F_ = Finalized_>
+        [[nodiscard]] auto intersect_(const BasicQuerySet<T, ConnType, false, L_>& other)
             requires(!F_)
         {
             return make_setop_builder(other, orm::statements::SetOpType::Intersect);
@@ -428,8 +454,8 @@ export namespace storm {
             return q_.template count_distinct<S>();
         }
 
-        [[nodiscard]] auto to_finalized() const -> BasicQuerySet<T, ConnType, true> {
-            return BasicQuerySet<T, ConnType, true>{q_};
+        [[nodiscard]] auto to_finalized() const -> BasicQuerySet<T, ConnType, true, Loadable_> {
+            return BasicQuerySet<T, ConnType, true, Loadable_>{q_};
         }
 
       private:
@@ -439,7 +465,8 @@ export namespace storm {
             return q_.stmt.connection();
         }
 
-        auto make_setop_builder(const BasicQuerySet<T, ConnType, false>& other, orm::statements::SetOpType op)
+        template <bool L_>
+        auto make_setop_builder(const BasicQuerySet<T, ConnType, false, L_>& other, orm::statements::SetOpType op)
                 -> orm::statements::SetOpBuilder<T, ConnType> {
             auto                                          left  = capture_operand();
             auto                                          right = other.capture_operand();
