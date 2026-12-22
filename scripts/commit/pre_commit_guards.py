@@ -393,10 +393,10 @@ SPLIT_UNIFIED_CASES = Guard(
 # --- test TU grouping (#1031) ---
 # group_test_sources.py writes the group TUs tests/CMakeLists.txt compiles. Its hoisting rule decides
 # which textual includes move above the first `import` (a wrong hoist is a compile error or a dropped
-# half), so its self-test runs whenever the script, the test or the CMake wiring changes.
+# half), so its self-test runs whenever the script, the test, its shared helpers or the CMake wiring changes.
 GROUP_TEST_SOURCES = Guard(
     "test TU grouping",
-    r"^(scripts/group_test_sources\.py|scripts/ci/tests/test_group_test_sources\.py|tests/CMakeLists\.txt)$",
+    r"^(scripts/group_test_sources\.py|scripts/ci/tests/test_group_test_sources\.py|scripts/lib/testing\.py|tests/CMakeLists\.txt)$",
     (Step(None, script("scripts/ci/tests/test_group_test_sources.py"), "test TU grouping self-test failed"),),
     "test TU grouping self-test passed",
 )

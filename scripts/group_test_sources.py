@@ -23,6 +23,11 @@ A quoted include that resolves beside its member is hoisted as an absolute path,
 file lives in the build directory; one that does not is hoisted as written and resolves through the
 target's include directories, exactly as it does for the member.
 
+Paths come from the command line, so each is confined (see confined_path): a member must lie in the
+repository this script belongs to, and the output in the current working directory. CMake runs the
+script in its binary directory, which may be outside the repository. Anything else is an error
+(exit 1) and nothing is written.
+
 The group file is rewritten only when its bytes change, so ninja (restat) does not rebuild an
 unchanged group. Stdlib only, Python 3.9+ (macOS system python3 runs it).
 """
@@ -33,6 +38,9 @@ import os
 import re
 import sys
 from typing import Callable, List, Optional, Sequence, Tuple
+
+# The repository this copy of the script belongs to: scripts/group_test_sources.py.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 # Any import spelling: `import x;`, `export import x;`, `import <header>;`. The keyword is what
 # matters, not the module-name grammar, so a spelling this does not model still stops hoisting.
@@ -140,10 +148,27 @@ def group_text(members: Sequence[Tuple[str, str]], is_file: Callable[[str], bool
     return "\n".join(lines) + "\n"
 
 
+def confined_path(path: os.PathLike[str] | str, root: str) -> str:
+    """Resolve an argv-supplied path, confined to `root` (S8707). Raises ValueError outside it.
+
+    realpath collapses symlinks and `..` in both. `root` must not come from argv, or the caller
+    would choose its own limit. Called inside the filesystem access it guards, not assigned first:
+    that is the shape the taint analysis behind S8707 recognises as sanitizing the sink
+    (scripts/compile_time/compile_replay.py).
+    """
+    resolved = os.path.realpath(path)
+    resolved_root = os.path.realpath(root)
+    if resolved != resolved_root and not resolved.startswith(resolved_root + os.sep):
+        raise ValueError("%s: outside %s (members must lie in the script's repository, the output in the "
+                         "working directory)" % (path, resolved_root))
+    return resolved
+
+
 def read_member(path: str) -> str:
-    """A member's text. Raises ValueError naming the file when it is unreadable or not UTF-8."""
+    """A member's text. Raises ValueError naming the file when it is outside the repository,
+    unreadable or not UTF-8."""
     try:
-        with open(path, "rb") as handle:
+        with open(confined_path(path, REPO_ROOT), "rb") as handle:
             data = handle.read()
     except OSError as error:
         raise ValueError("cannot read member %s: %s" % (path, error.strerror or error))
@@ -153,20 +178,19 @@ def read_member(path: str) -> str:
         raise ValueError("member %s is not valid UTF-8 (byte %d)" % (path, error.start))
 
 
-def write_if_changed(path: str, text: str) -> bool:
-    """Write `text` to `path` only when the bytes differ. True when the file was written."""
-    target = os.fspath(path)
+def write_if_changed(path: os.PathLike[str] | str, text: str) -> bool:
+    """Write `text` to `path` only when the bytes differ. True when the file was written.
+
+    Raises ValueError when `path` is outside the current working directory."""
     data = text.encode("utf-8")
     try:
-        with open(target, "rb") as handle:
+        with open(confined_path(path, os.getcwd()), "rb") as handle:
             if handle.read() == data:
                 return False
     except FileNotFoundError:
         pass
-    parent = os.path.dirname(target)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    with open(target, "wb") as handle:
+    os.makedirs(os.path.dirname(confined_path(path, os.getcwd())), exist_ok=True)
+    with open(confined_path(path, os.getcwd()), "wb") as handle:
         handle.write(data)
     return True
 

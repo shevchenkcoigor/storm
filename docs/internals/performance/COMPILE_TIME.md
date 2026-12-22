@@ -686,8 +686,14 @@ Measured on WSL2 (32 cores, 14 GB), debug preset, median of 3 runs per arm, size
 | small group | ~15.7 s | ~21 s |
 | heaviest group | ~14.7 s | ~27.6 s |
 
-The slower one-file rebuild is why grouping stays off locally. The CI gain is not measured: no CI run was timed
-with and without grouping, so this section claims none.
+The slower one-file rebuild is why grouping stays off locally.
+
+In CI (two attempts of run 51014952542 on PR #1037, December 2026, Build step against the median of 10 earlier
+successful runs) the grouped jobs together took 17% and 19% less, about 7-8 runner-minutes per run. The figure
+depends on which runs make the baseline, so read it as roughly a fifth. Per-job figures are noise: they moved by
+tens of percent between runs of the same commit, and ungrouped control jobs moved between -15% and +10%. The
+longest jobs, release and `clang-tidy` at about 8-10 minutes, did not get reliably shorter, and `clang-tidy` has
+to stay ungrouped, so the wait for a PR is practically unchanged.
 
 The tables after this paragraph are earlier M1 measurements, from when only `tests/crud` was grouped. They are
 kept for the method and are not comparable with the WSL2 figures above.

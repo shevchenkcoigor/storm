@@ -191,11 +191,13 @@ foreach(GROUP_DIR IN LISTS STORM_TEST_GROUPED_DIRS)
     set(GROUP_TU "${STORM_GROUP_DIR}/${GROUP_DIR}_group_${GROUP_INDEX}.cpp")
     # The script rewrites GROUP_TU only when its bytes change, and CMake's Ninja
     # generator marks the command restat, so an unchanged group is not rebuilt.
+    # It refuses to write outside its working directory, hence the explicit one.
     add_custom_command(
       OUTPUT "${GROUP_TU}"
       COMMAND ${Python3_EXECUTABLE} "${STORM_GROUP_SCRIPT}" "${GROUP_TU}"
               ${CHUNK}
       DEPENDS ${CHUNK} "${STORM_GROUP_SCRIPT}"
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
       COMMENT "Grouping ${GROUP_DIR} test sources (${GROUP_INDEX})"
       VERBATIM)
     list(APPEND TEST_SOURCES "${GROUP_TU}")
