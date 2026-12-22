@@ -222,8 +222,10 @@ TEST(CompositeFkM2MAggregateSqlTest, SingleColumnFkAndPkStayByteIdentical) {
 TEST(CompositeFkM2MAggregateSqlTest, ReverseFkSinglePkStaysByteIdentical) {
     using RS = stmt::
             ReverseFKJoinStatement<RfPerson, storm::db::sqlite::Connection, stmt::JoinType::Inner, ^^RfTask::assignee>;
-    EXPECT_TRUE(RS::get_complete_sql().starts_with(R"(SELECT t1."id", t1."name", t1."age" FROM "rfperson" t1)"))
-            << RS::get_complete_sql();
+    EXPECT_EQ(
+            RS::get_complete_sql(),
+            R"(SELECT t1."id", t1."name", t1."age" FROM "rfperson" t1 INNER JOIN "rftask" t2 ON t2."assignee_id" = t1."id")"
+    );
 }
 
 namespace {

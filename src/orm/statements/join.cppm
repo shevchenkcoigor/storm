@@ -1480,63 +1480,50 @@ export namespace storm::orm::statements {
         // gates select() (needs a destination) vs aggregate/filter chains (do not).
         static constexpr bool has_destination_ = find_dest_member().has_value();
 
-        // Byte size of the AND-joined ON-clause body "t2.<part1> = t1.<pk_part1> AND
-        // t2.<part2> = t1.<pk_part2> …" — N=1 collapses to exactly "t2.<fk>_id =
-        // t1.<pk>" (byte-identical to the pre-#504 single-column clause). Mirrors
-        // JoinStatement::fk_on_clause_body_size (#504 Task 7), sides swapped: here
-        // the OWNER table (t2) carries the FK column(s), the BASE table (t1) carries
+        // "<KW><Owner> t<A> ON <body>", A = OwnerAlias. The body is the AND-joined
+        // "t<A>.<part1> = t1.<pk_part1> AND t<A>.<part2> = t1.<pk_part2> …" — N=1
+        // collapses to exactly "t<A>.<fk>_id = t1.<pk>". Mirrors
+        // JoinStatement::append_fk_on_clause_body (#504 Task 7), sides swapped: here
+        // the OWNER table carries the FK column(s), the BASE table (t1) carries
         // its own bare PK part identifiers (never suffixed — Base's own PK is never
         // itself an FK... unless a PK part IS an FK member, in which case
         // append_column_name already emits its "_id" suffix on the base side too).
-        static consteval auto fk_on_clause_body_size() -> std::size_t {
-            std::size_t total = 0;
-            for (std::size_t p = 0; p < fk_target_pk_.size(); ++p) {
-                if (p > 0) {
-                    total += 5; // " AND "
-                }
-                total += 3; // "t2."
-                total += storm::meta::fk_column_name_size_for_part(FkField, fk_target_pk_, p);
-                total += 6; // " = t1."
-                total += storm::meta::column_name_size(fk_target_pk_[p]);
-            }
-            return total;
-        }
-
-        template <typename Result> static consteval void append_fk_on_clause_body(Result& result) {
+        template <std::size_t OwnerAlias> static consteval void write_join_clause(auto& result) {
+            result.append(TwoQuery::join_keyword());
+            result.append(OwnerBase::table_name_);
+            result.append(" t");
+            result.append_uint(OwnerAlias);
+            result.append(" ON ");
             for (std::size_t p = 0; p < fk_target_pk_.size(); ++p) {
                 if (p > 0) {
                     result.append(" AND ");
                 }
-                result.append("t2.");
+                result.append("t");
+                result.append_uint(OwnerAlias);
+                result.append(".");
                 storm::meta::append_fk_column_name_for_part(result, FkField, fk_target_pk_, p);
                 result.append(" = t1.");
                 storm::meta::append_column_name(result, fk_target_pk_[p]);
             }
         }
 
+        // One more relation's JOIN clause, chained after a complete SQL (#1019).
+        template <std::size_t OwnerAlias>
+        static constexpr auto join_clause_arr_ =
+                utilities::write_exact<[](auto& result) { write_join_clause<OwnerAlias>(result); }>();
+
         // ---- Modifier-free complete SQL (aggregates / anti-join / zero-group COUNT) ----
         // SELECT t1.<base cols> FROM <Base> t1 <KW> <Owner> t2 ON t2.<fk>_id = t1.<pk>
         // (AND-chained per part for a composite Base PK, #504 Task 8).
-        static consteval auto calculate_complete_sql_size() -> std::size_t {
-            std::size_t total = 7 + base_select_list_size<Base>(join_base_alias_prefix);  // "SELECT " + list
-            total += 6 + Base::table_name_.size() + 3;                                    // " FROM <Base> t1"
-            total += TwoQuery::join_keyword().size() + OwnerBase::table_name_.size() + 3; // "<KW><Owner> t2"
-            total += 4 + fk_on_clause_body_size();                                        // " ON " + body
-            return total + utilities::sql_len::SMALL_BUFFER;
-        }
-
         static consteval auto build_complete_sql() {
-            ConstexprString<calculate_complete_sql_size()> sql;
-            sql.append("SELECT ");
-            append_base_select_list<Base>(sql, join_base_alias_prefix); // #744 — composite-FK aware
-            sql.append(" FROM ");
-            sql.append(Base::table_name_);
-            sql.append(" t1");
-            sql.append(TwoQuery::join_keyword());
-            sql.append(OwnerBase::table_name_);
-            sql.append(" t2 ON ");
-            append_fk_on_clause_body(sql);
-            return sql;
+            return utilities::write_exact<[](auto& sql) {
+                sql.append("SELECT ");
+                append_base_select_list<Base>(sql, join_base_alias_prefix); // #744 — composite-FK aware
+                sql.append(" FROM ");
+                sql.append(Base::table_name_);
+                sql.append(" t1");
+                write_join_clause<2>(sql);
+            }>();
         }
 
         static constexpr auto complete_sql_arr_ = build_complete_sql();
@@ -1846,11 +1833,30 @@ export namespace storm::orm::statements {
         return wrapper;
     }
 
+    // A reverse-FK set-operation operand over every relation (#1019): the first relation's
+    // complete SQL — it already selects the base columns only — plus one JOIN clause per
+    // further relation (owner aliases t3, t4, …), under DISTINCT. So the operand keeps the
+    // base entities the same join's select() returns, and a WHERE may name a column of any joined owner.
+    template <
+            typename T,
+            storm::db::DatabaseConnection ConnType,
+            JoinType                      Type,
+            std::meta::info               First,
+            std::meta::info... Rest>
+    [[nodiscard]] auto build_reverse_fk_operand_sql() -> std::string {
+        std::string sql = distinct_operand_sql(ReverseFKJoinStatement<T, ConnType, Type, First>::get_complete_sql());
+        [&]<std::size_t... Is>(std::index_sequence<Is...> /*unused*/) {
+            ((sql += ReverseFKJoinStatement<T, ConnType, Type, Rest>::template join_clause_arr_<3 + Is>.view()), ...);
+        }(std::make_index_sequence<sizeof...(Rest)>{});
+        return sql;
+    }
+
     // Reverse-FK join wrapper (#398). Selectors are resolved to cross-model FK fields
     // (annotated containers → their reverse_fk target). The wrapper carries:
     //   - get_complete_sql_fn: Person t1 <KW> Owner t2 ON … (single relation) — used by
     //     aggregates / anti-join / zero-group COUNT. Multi-relation aggregates are out
     //     of scope; the wrapper is built per-relation by the select path below.
+    //   - get_operand_sql_fn: the set-operation operand, joined to EVERY relation (#1019).
     //   - build_q1_sql_fn + m2m_relations: the two-query eager-load (select), one Q2 per
     //     relation, reusing the m2m stitch. Relations are added only when a reverse_fk
     //     destination exists; a pure cross-model selector (aggregate chain) has none.
@@ -1863,9 +1869,12 @@ export namespace storm::orm::statements {
         static_assert(First::complete_sql_arr_.view().starts_with("SELECT "));
         JoinStatementWrapper<detail::pk_key_type_t<T>> wrapper{
                 .get_complete_sql_fn = +[]() -> const std::string& { return First::get_complete_sql(); },
-                // The complete SQL already selects the base columns only.
-                .get_operand_sql_fn = +[]() -> const std::string& {
-                    static const std::string str = distinct_operand_sql(First::get_complete_sql());
+                .get_operand_sql_fn  = +[]() -> const std::string& {
+                    static const std::string str = build_reverse_fk_operand_sql<
+                             T,
+                             ConnType,
+                             Type,
+                             resolve_reverse_fk_selector<T, Selectors>()...>();
                     return str;
                 },
                 .build_q1_sql_fn = make_q1_sql_fn<First>()

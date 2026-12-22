@@ -448,10 +448,6 @@ still assumed the single-column spelling; each was reproduced with a failing tes
   an escape only inside `E'...'`; with `standard_conforming_strings=on` (the default) `'C:\'` is a
   complete string. Storm's own generated SQL binds its values, so only raw caller SQL could observe it.
 
-Known, not fixed here: a set-op over a plain-FK-joined operand reads its leading columns from the
-wrong positions (`setop.cppm`). (The whole-row `UPDATE ... SET` `<fk>_id` gap once listed here
-was #899, below.)
-
 ## #899 — composite-FK members in UPDATE and upsert SET lists
 
 The SET writers (`UpdateGrammar::write_field_assignments` / `write_conditional_set_clause`,
