@@ -5,10 +5,11 @@ import storm_model;
 import storm_orm_model_concepts;
 import storm_orm_statements_base;
 import std;
+
+#include "test_base_statement_probe.h" // NOSONAR cpp:S954 — needs the imports above
 using storm::many_to_many;
 using storm::many_to_many_through;
 using storm::primary;
-using storm::orm::statements::BaseStatement;
 using storm::orm::statements::ModelM2MJunctionNamesValid;
 
 // ── #738: ModelM2MJunctionNamesValid<T> ──────────────────────────────────────
@@ -78,10 +79,7 @@ namespace {
 
 // The gate is load-bearing at the statement layer: every path that names an auto
 // junction (SchemaStatement's DDL, the m2m join's Q2 / aggregate SQL) derives from
-// BaseStatement<T>, whose constraint list carries the concept. Same probe shape as
-// test_annotation_conflicts.cpp (a variable template keeps the failed constraint a
-// soft SFINAE false instead of a hard error).
-template <class T> constexpr bool base_statement_instantiable = requires { typename BaseStatement<T>; };
+// BaseStatement<T>, whose constraint list carries the concept.
 static_assert(base_statement_instantiable<TwoFieldsSameRelated>, "valid m2m model must back a statement");
 static_assert(base_statement_instantiable<JunctionLenOwner>, "63-byte junction name must back a statement");
 static_assert(!base_statement_instantiable<CaseCollidingFields>, "case-colliding junction names must block statements");

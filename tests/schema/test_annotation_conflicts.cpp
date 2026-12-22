@@ -8,11 +8,12 @@ import storm_db_sqlite;
 import storm_model;
 import std;
 import storm_orm_statements_base;
+
+#include "test_base_statement_probe.h" // NOSONAR cpp:S954 — needs the imports above
 using storm::full_unsigned;
 using storm::primary;
 using storm::primary_autoincrement;
 using storm::signed_storage;
-using storm::orm::statements::BaseStatement;
 
 // ── #492: ModelAnnotationsValid<T> conflict rejection ────────────────────────
 // The free-standing flag annotation objects (primary, storm::unique, …)
@@ -81,12 +82,7 @@ namespace {
 // The gate is load-bearing at the statement layer: BaseStatement<T> (and thus every
 // statement it backs) is instantiable for a conflict-free model and NOT for a model
 // carrying a conflicting pair — the ModelAnnotationsValid<T> requires-clause rejects
-// it, not deep reflection. The `typename BaseStatement<T>` probe is wrapped in a
-// variable template so the failed-constraint case is a dependent SFINAE soft-fail;
-// naming the constrained specialization directly in a namespace-scope `requires` is
-// eagerly instantiated by clang-p2996 and hard-errors instead of yielding false
-// (same pattern as the #472 Entity test).
-template <class T> constexpr bool base_statement_instantiable = requires { typename BaseStatement<T>; };
+// it, not deep reflection. The probe is in test_base_statement_probe.h.
 static_assert(base_statement_instantiable<PlainPrimaryModel>, "conflict-free model must back a statement");
 static_assert(
         !base_statement_instantiable<DoublePrimaryModel>,

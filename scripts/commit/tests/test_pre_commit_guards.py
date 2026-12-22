@@ -9,6 +9,7 @@ neither needs a toolchain. Stdlib unittest only, no syntax newer than Python 3.7
     python3 scripts/commit/tests/test_pre_commit_guards.py
 """
 import io
+import os
 import pathlib
 import subprocess
 import sys
@@ -335,6 +336,23 @@ class OpenLogFdTest(unittest.TestCase):
     def test_negative_descriptor_is_none_not_a_crash(self):
         with mock.patch.object(pcg, "LOG_FD", -1):
             self.assertIsNone(pcg.open_log_fd())
+
+
+class GuardScriptsExecutableTest(unittest.TestCase):
+    """A guard step runs its script directly (`command = [script]`), so the file needs the executable bit.
+
+    A mode-644 script passes every run from a Python import and then fails at commit time with
+    PermissionError (#1031): the guard prints COMMIT BLOCKED although the code is fine.
+    """
+
+    def test_every_guard_script_is_executable(self):
+        missing = []
+        for guard in pcg.GUARDS:
+            for step in guard.steps:
+                program = step.command[0]
+                if program.endswith(".py") and not os.access(program, os.X_OK):
+                    missing.append(pathlib.Path(program).relative_to(REPO_ROOT).as_posix())
+        self.assertEqual(missing, [], "guard scripts without the executable bit (chmod +x, then git add)")
 
 
 if __name__ == "__main__":

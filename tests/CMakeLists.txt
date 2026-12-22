@@ -78,18 +78,132 @@ set_property(
   APPEND
   PROPERTY ADDITIONAL_CLEAN_FILES ${STALE_CASES_JSON})
 
-# Auto-discover all test source files
-file(
-  GLOB
-  TEST_SOURCES
-  "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/crud/*.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/query/*.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/schema/*.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/db/*.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/errors/*.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/yaml/*.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/bench_dashboard/*.cpp")
+# Auto-discover all test source files. The grouped directories
+# (STORM_TEST_GROUPED_DIRS, below) are discovered there, not here, so each
+# member is listed once.
+file(GLOB TEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
+     "${CMAKE_CURRENT_SOURCE_DIR}/yaml/*.cpp"
+     "${CMAKE_CURRENT_SOURCE_DIR}/bench_dashboard/*.cpp")
+
+# ── Test TU grouping (#1031) ─────────────────────────────────────────────────
+# Each hand-written test TU pays a fixed ~2.2-2.8 s (PCH load, `import storm;`,
+# fixtures, first model instantiation) however few tests it holds. A grouped
+# directory is compiled as chunks of STORM_TEST_GROUP_SIZE members, each chunk
+# one generated TU (scripts/group_test_sources.py #includes the members,
+# hoisting the textual includes that precede their first `import`), so that cost
+# is paid once per chunk.
+#
+# Off by default: STORM_TEST_GROUP_SIZE=0 is one TU per file, as before
+# grouping. In .github/workflows/ci.yml the `test` legs and the `coverage` job
+# pass 8, except `ninja-debug / PG 14`: the one job that builds AND runs the
+# ungrouped suite (clang-tidy and its weekly sweep build ungrouped too, but run
+# no tests). Grouping is a CI measure: touching one file rebuilds its whole
+# group, so a local incremental build gets slower
+# (docs/internals/performance/COMPILE_TIME.md). The compile-time scripts
+# (scripts/compile_time/*.py) replay per-file compile commands, which a grouped
+# member does not have.
+set(STORM_TEST_GROUP_SIZE
+    0
+    CACHE
+      STRING
+      "Test .cpp files per generated group TU; 0 = one TU per file, the default (#1031). CI uses 8"
+)
+if(NOT STORM_TEST_GROUP_SIZE MATCHES "^[0-9]+$")
+  message(FATAL_ERROR "STORM_TEST_GROUP_SIZE must be a non-negative integer")
+endif()
+
+# Directories whose members are grouped. Members = the directory's .cpp files,
+# sorted, minus the split halves (below). Adding a file to one needs no edit
+# here.
+set(STORM_TEST_GROUPED_DIRS crud query schema db errors)
+
+# Members that must stay their own TU, one reason each. A split half is not
+# listed here: it is detected below. A grouped member is HEADER_FILE_ONLY, so
+# the per-source properties below would silently not apply to it; a file that
+# carries one is excluded for that reason.
+set(STORM_TEST_UNGROUPED
+    # Carries SKIP_PRECOMPILE_HEADERS (below).
+    "${CMAKE_CURRENT_SOURCE_DIR}/schema/test_bindable_concept.cpp"
+    # Carries SKIP_PRECOMPILE_HEADERS (below).
+    "${CMAKE_CURRENT_SOURCE_DIR}/schema/test_dialect_concepts.cpp"
+    # Carries SKIP_PRECOMPILE_HEADERS (below).
+    "${CMAKE_CURRENT_SOURCE_DIR}/db/test_sqlite_tuning.cpp"
+    # Carries SKIP_PRECOMPILE_HEADERS (below), and its global-scope QuerySet and
+    # InsertStatement aliases clash with tests/test_seed_helpers.h inside a
+    # group.
+    "${CMAKE_CURRENT_SOURCE_DIR}/db/test_sqlite_fake_errors.cpp"
+    # Carries COMPILE_OPTIONS for coverage-off (below).
+    "${CMAKE_CURRENT_SOURCE_DIR}/schema/test_reflection_cache_bmi.cpp")
+
+set(STORM_GROUP_SCRIPT "${CMAKE_SOURCE_DIR}/scripts/group_test_sources.py")
+set(STORM_GROUP_DIR "${CMAKE_CURRENT_BINARY_DIR}/test_groups")
+
+foreach(GROUP_DIR IN LISTS STORM_TEST_GROUPED_DIRS)
+  file(GLOB GROUP_CANDIDATES CONFIGURE_DEPENDS
+       "${CMAKE_CURRENT_SOURCE_DIR}/${GROUP_DIR}/*.cpp")
+  list(SORT GROUP_CANDIDATES)
+
+  # A split half (test_*_pg.cpp / test_*_sqlite.cpp) defines STORM_SPLIT_TYPES
+  # and includes a `#pragma once` body header that the other half also includes.
+  # Two halves in one TU would silently drop the second half's tests, so a half
+  # always stays its own TU. Detected from the file, so a new half needs no
+  # edit.
+  set(GROUP_MEMBERS "")
+  foreach(SRC IN LISTS GROUP_CANDIDATES)
+    file(STRINGS "${SRC}" SPLIT_MARKER
+         REGEX "^[ \t]*#[ \t]*define[ \t]+STORM_SPLIT_TYPES([ \t]|$)")
+    list(FIND STORM_TEST_UNGROUPED "${SRC}" UNGROUPED_INDEX)
+    if(SPLIT_MARKER OR NOT UNGROUPED_INDEX EQUAL -1)
+      list(APPEND TEST_SOURCES "${SRC}")
+    else()
+      list(APPEND GROUP_MEMBERS "${SRC}")
+    endif()
+  endforeach()
+
+  if(STORM_TEST_GROUP_SIZE EQUAL 0)
+    list(APPEND TEST_SOURCES ${GROUP_MEMBERS})
+    continue()
+  endif()
+
+  # Members stay visible in IDEs as header-only sources: they are compiled only
+  # through their group TU, which #includes them. Per-source properties
+  # (SKIP_PRECOMPILE_HEADERS, OBJECT_DEPENDS, COMPILE_OPTIONS, ...) have no
+  # effect on a HEADER_FILE_ONLY member, so a directory whose files carry them
+  # must have those files excluded before it is added to
+  # STORM_TEST_GROUPED_DIRS.
+  if(GROUP_MEMBERS)
+    set_property(SOURCE ${GROUP_MEMBERS} PROPERTY HEADER_FILE_ONLY ON)
+  endif()
+  list(APPEND TEST_SOURCES ${GROUP_MEMBERS})
+
+  list(LENGTH GROUP_MEMBERS MEMBER_COUNT)
+  set(GROUP_START 0)
+  set(GROUP_INDEX 1)
+  while(GROUP_START LESS MEMBER_COUNT)
+    math(EXPR GROUP_LEFT "${MEMBER_COUNT} - ${GROUP_START}")
+    if(GROUP_LEFT GREATER STORM_TEST_GROUP_SIZE)
+      set(GROUP_LENGTH ${STORM_TEST_GROUP_SIZE})
+    else()
+      set(GROUP_LENGTH ${GROUP_LEFT})
+    endif()
+    list(SUBLIST GROUP_MEMBERS ${GROUP_START} ${GROUP_LENGTH} CHUNK)
+
+    set(GROUP_TU "${STORM_GROUP_DIR}/${GROUP_DIR}_group_${GROUP_INDEX}.cpp")
+    # The script rewrites GROUP_TU only when its bytes change, and CMake's Ninja
+    # generator marks the command restat, so an unchanged group is not rebuilt.
+    add_custom_command(
+      OUTPUT "${GROUP_TU}"
+      COMMAND ${Python3_EXECUTABLE} "${STORM_GROUP_SCRIPT}" "${GROUP_TU}"
+              ${CHUNK}
+      DEPENDS ${CHUNK} "${STORM_GROUP_SCRIPT}"
+      COMMENT "Grouping ${GROUP_DIR} test sources (${GROUP_INDEX})"
+      VERBATIM)
+    list(APPEND TEST_SOURCES "${GROUP_TU}")
+
+    math(EXPR GROUP_START "${GROUP_START} + ${GROUP_LENGTH}")
+    math(EXPR GROUP_INDEX "${GROUP_INDEX} + 1")
+  endwhile()
+endforeach()
 
 add_executable(${PROJECT_NAME} ${TEST_SOURCES})
 

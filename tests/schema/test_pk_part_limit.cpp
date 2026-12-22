@@ -13,8 +13,8 @@ import storm_orm_statements_base;
 
 #include "../../shared/models/person.h" // NOSONAR cpp:S954
 #include "../../shared/models/task.h"
+#include "test_base_statement_probe.h" // NOSONAR cpp:S954 — needs the imports above
 using storm::primary_part;
-using storm::orm::statements::BaseStatement;
 using storm::orm::statements::ModelPrimaryKeyPartLimit;
 using storm::orm::utilities::StitchKey;
 
@@ -144,15 +144,8 @@ static_assert(ModelPrimaryKeyPartLimit<Task>, "Task must be unaffected");
 // the BaseStatement constraint list. Without this, the concept could be correct and
 // entirely unwired — the model would still compile, and still overrun. Pinned on
 // BaseStatement, the class that owns the key, rather than on a public QuerySet call
-// that might reject for its own unrelated reasons.
-//
-// Wrapped in a variable template so the failed-constraint case is a dependent SFINAE
-// soft-fail; naming the constrained specialization directly in a namespace-scope
-// `requires` is eagerly instantiated by clang-p2996 and hard-errors instead of
-// yielding false. Same pattern and same spelling as test_composite_primary_key.cpp
-// (#500) and test_annotation_conflicts.cpp (#492).
-
-template <class M> constexpr bool base_statement_instantiable = requires { typename BaseStatement<M>; };
+// that might reject for its own unrelated reasons. The probe is in
+// test_base_statement_probe.h.
 
 static_assert(
         !base_statement_instantiable<PkParts5>,

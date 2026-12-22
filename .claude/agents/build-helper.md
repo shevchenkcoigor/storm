@@ -16,6 +16,7 @@ You are the CMake build system specialist for the Storm C++26 ORM project.
 **Auto-discovery (no CMake changes needed):**
 - Library modules: `file(GLOB_RECURSE STORM_MODULE_UNITS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cppm")` — adding a `.cppm` is automatic
 - Test sources: `file(GLOB TEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")` — adding a `.cpp` test is automatic
+- Grouped test sources (#1031): the test directories crud, query, schema, db and errors are cut into chunks of `STORM_TEST_GROUP_SIZE` members, each chunk a generated `build/.../tests/test_groups/<dir>_group_<n>.cpp` written by `scripts/group_test_sources.py`. The default is `0` (one TU per file, which the compile-time scripts and the local `compile_commands.json` need); CI passes 8 on the jobs that build and run `storm_tests`, except the PG 14 leg (the only one that builds and runs the ungrouped suite); clang-tidy and its sweep pass 0. A new file in those directories needs no CMake edit. Put a new test into an existing file of the same topic; a new file only for a different model or import set, a `_pg`/`_sqlite` half, per-file compile flags, or a file already near ~10 s compile.
 
 **CMake structure:**
 ```

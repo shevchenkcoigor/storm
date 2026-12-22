@@ -77,11 +77,11 @@ namespace {
     };
     static_assert(!ModelFkPoliciesValid<SetNullNonNullable>);
 
-    struct MaxLengthOnInt {
+    struct MaxLengthOnNonText {
         [[= storm::meta::primary]] int       id{};
         [[= storm::meta::max_length<8>]] int age{};
     };
-    static_assert(!ModelMaxLengthValid<MaxLengthOnInt>);
+    static_assert(!ModelMaxLengthValid<MaxLengthOnNonText>);
 
     struct AutoStampedPk {
         [[= storm::meta::primary]][[= storm::meta::auto_update]] std::chrono::system_clock::time_point id{};

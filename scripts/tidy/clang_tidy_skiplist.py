@@ -40,6 +40,7 @@ from typing import Iterable, Iterator
 #   tests/test_write_runner.h, tests/test_yaml_register.h,
 #   tests/query/test_aggregate_fixture.h, tests/query/test_m2m_models.h,
 #   tests/query/test_fields_models.h, tests/crud/test_composite_pk_models.h,
+#   tests/crud/test_insert_sql.h, tests/schema/test_base_statement_probe.h (#1031),
 #   tests/schema/test_bmi_fk_models.h (#694 cross-BMI fixture; linted through
 #   test_bmi_fk_module.cppm and test_reflection_cache_bmi.cpp),
 #   tests/test_parser.hpp, tests/test_unified_yaml_body.h,
@@ -185,6 +186,8 @@ KNOWN_UNPARSEABLE = frozenset((
     "tests/query/test_m2m_models.h",
     "tests/query/test_fields_models.h",
     "tests/crud/test_composite_pk_models.h",
+    "tests/crud/test_insert_sql.h",
+    "tests/schema/test_base_statement_probe.h",
     "tests/schema/test_bmi_fk_models.h",
     "tests/test_parser.hpp",
     "tests/test_unified_yaml_body.h",
