@@ -33,8 +33,9 @@ export namespace storm::orm::where {
         return " = "; // LCOV_EXCL_LINE - unreachable: all enum values handled above
     }
 
-    // Logical operators
-    enum class LogicalOp : std::uint8_t { And, Or };
+    // Logical operators. Not is unary: its LogicalExpr has no left operand. A value here rather than
+    // a node type of its own, because each ExpressionVariant alternative costs compile time (#798).
+    enum class LogicalOp : std::uint8_t { And, Or, Not };
 
     constexpr auto logical_op_to_sql(LogicalOp op) noexcept -> std::string_view {
         switch (op) {
@@ -42,6 +43,8 @@ export namespace storm::orm::where {
             return " AND ";
         case LogicalOp::Or:
             return " OR ";
+        case LogicalOp::Not:
+            return "NOT ";
         }
         return " AND "; // LCOV_EXCL_LINE - unreachable: all enum values handled above
     }
@@ -97,7 +100,9 @@ export namespace storm::orm::where {
     }
 
     // "(<left><op><right>)" — the one spelling of a logical node's text, shared by the plain
-    // and the JOIN-qualified visitors. Appends for the same reason as with_suffix.
+    // and the JOIN-qualified visitors. `left` is empty for NOT: "(NOT <right>)". SQL's NOT binds
+    // looser than every predicate a leaf emits and a logical operand has its own parentheses, so
+    // the operand needs none added here. Appends for the same reason as with_suffix.
     [[nodiscard]] inline auto parenthesised(std::string_view left, std::string_view op, std::string_view right)
             -> std::string {
         std::string sql;

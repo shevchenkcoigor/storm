@@ -3005,6 +3005,17 @@ namespace {
         EXPECT_EQ(result.error().code(), SQLITE_NOMEM);
     }
 
+    TEST_F(ORMMockErrorTest, NegatedExprOperandBindFailure) {
+        FakeSqliteConfig::bind_int_returns(SQLITE_NOMEM);
+
+        QuerySet<MockPerson> qs;
+        auto                 age    = storm::orm::where::Field<^^MockPerson::age>{};
+        auto                 result = qs.where(!(age > 25)).select().execute();
+
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error().code(), SQLITE_NOMEM);
+    }
+
     // =====================================================================
     // first() and get() error paths
     // =====================================================================

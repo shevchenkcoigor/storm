@@ -184,14 +184,17 @@ export namespace storm::orm::where {
         }
     };
 
-    // Logical expression: expr1 AND expr2 / expr1 OR expr2
+    // Logical expression: expr1 AND expr2 / expr1 OR expr2 / NOT expr2
     struct LogicalExpr {
-        ExpressionVariantPtr left; // Recursive: holds another expression
+        ExpressionVariantPtr left; // Recursive: holds another expression; null exactly when op is Not
         LogicalOp            op;
         ExpressionVariantPtr right; // Recursive: holds another expression
 
         LogicalExpr(ExpressionVariantPtr l, LogicalOp operation, ExpressionVariantPtr r)
             : left(std::move(l)), op(operation), right(std::move(r)) {}
+
+        // NOT operand (#955)
+        explicit LogicalExpr(ExpressionVariantPtr operand) : op(LogicalOp::Not), right(std::move(operand)) {}
 
         // Note: to_sql() and bind_params_direct() will be implemented via std::visit
         // (see visitor functions below)
@@ -254,7 +257,9 @@ export namespace storm::orm::where {
     // Visitor for to_sql() - called via std::visit
     struct ToSqlVisitor {
         [[nodiscard]] auto operator()(const LogicalExpr& expr) const -> std::string {
-            return parenthesised(to_sql(*expr.left), logical_op_to_sql(expr.op), to_sql(*expr.right));
+            return parenthesised(
+                    expr.left ? to_sql(*expr.left) : std::string{}, logical_op_to_sql(expr.op), to_sql(*expr.right)
+            );
         }
 
         // All other expression types have their own to_sql() method
@@ -283,7 +288,9 @@ export namespace storm::orm::where {
 
         [[nodiscard]] auto operator()(const LogicalExpr& expr) const -> std::string {
             return parenthesised(
-                    to_sql(*expr.left, qualifier), logical_op_to_sql(expr.op), to_sql(*expr.right, qualifier)
+                    expr.left ? to_sql(*expr.left, qualifier) : std::string{},
+                    logical_op_to_sql(expr.op),
+                    to_sql(*expr.right, qualifier)
             );
         }
 
@@ -314,9 +321,12 @@ export namespace storm::orm::where {
                 [stmt_ptr, &param_index](const auto& node) -> std::expected<void, ErrorType> {
                     using NodeT = std::remove_cvref_t<decltype(node)>;
                     if constexpr (std::is_same_v<NodeT, LogicalExpr>) {
-                        if (auto result = bind_params_direct<StmtType, ErrorType>(*node.left, stmt_ptr, param_index);
-                            !result) {
-                            return result;
+                        if (node.left) {
+                            if (auto result =
+                                        bind_params_direct<StmtType, ErrorType>(*node.left, stmt_ptr, param_index);
+                                !result) {
+                                return result;
+                            }
                         }
                         return bind_params_direct<StmtType, ErrorType>(*node.right, stmt_ptr, param_index);
                     } else {
@@ -328,7 +338,7 @@ export namespace storm::orm::where {
         );
     }
 
-    // Expression wrapper to enable natural && and || operators without ambiguity
+    // Expression wrapper to enable natural &&, || and ! operators without ambiguity
     // Solves the problem of shared_ptr's implicit bool conversion conflicting with built-in operators
     class Expr {
       public:
@@ -350,6 +360,12 @@ export namespace storm::orm::where {
         // Logical OR operator (also accessible via 'or' keyword)
         auto operator||(const Expr& other) const -> Expr {
             return Expr(std::make_shared<ExpressionVariant>(LogicalExpr{expr_, LogicalOp::Or, other.expr_}));
+        }
+
+        // Logical NOT operator (#955, also accessible via 'not' keyword). SQL's three-valued NOT: a row
+        // for which the operand is NULL matches neither the operand nor its negation.
+        [[nodiscard]] auto operator!() const -> Expr {
+            return Expr(std::make_shared<ExpressionVariant>(LogicalExpr{expr_}));
         }
 
         // Access the underlying expression
@@ -709,7 +725,7 @@ export namespace storm::orm::where {
         }
     };
 
-    // Combine two optional expressions with `op`; an empty side yields the other.
+    // Combine two optional expressions with `op`; an empty side yields the other. `op` is And or Or.
     [[nodiscard]] inline auto combine(ExpressionVariantPtr lhs, LogicalOp op, ExpressionVariantPtr rhs)
             -> ExpressionVariantPtr {
         if (!lhs) {

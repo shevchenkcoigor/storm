@@ -44,7 +44,7 @@ auto adults = qs.where(fields::Person.age >= 18).select().execute();
 - [**SQLite and PostgreSQL**](#supported-backends) — one API for both backends; PostgreSQL uses the binary result format for plain column types.
 - [**CRUD**](#crud) — INSERT, UPDATE, DELETE, batch operations split at the parameter limit, conditional UPDATE/DELETE, upsert (`ON CONFLICT`). An empty `where()` never wipes a table; `update_all<>()` / `erase_all()` are explicit.
 - [**SELECT**](#select) — full rows, column projection (`values<...>()`), `first()`, `get()`, `distinct()`, aggregates (`count`, `count_distinct`, `sum`, `avg`, `min`, `max`; `nullopt` over no rows, not a fake 0), set operations (`UNION`, `UNION ALL`, `EXCEPT`, `INTERSECT`).
-- [**WHERE**](#where) — `==` `!=` `>` `>=` `<` `<=`, `.like()`, `.ilike()` (case-insensitive on both backends), `.startswith()` / `.endswith()` / `.contains()` (literal text, `%` and `_` escaped), `.in()`, `.between()`, `COLLATE`, null checks, `&&` / `||` with nesting. `where()` returns a new QuerySet, so a base query is safe to reuse.
+- [**WHERE**](#where) — `==` `!=` `>` `>=` `<` `<=`, `.like()`, `.ilike()` (case-insensitive on both backends), `.startswith()` / `.endswith()` / `.contains()` (literal text, `%` and `_` escaped), `.in()`, `.between()`, `COLLATE`, null checks, `&&` / `||` with nesting, `!expr` to negate any of them (`NOT IN`, `NOT LIKE`, …). `where()` returns a new QuerySet, so a base query is safe to reuse.
 - [**ORDER BY, LIMIT, OFFSET, GROUP BY, HAVING**](#order-by-limit-offset) — several columns, `DESC`, per-column `COLLATE`; `having()` can be chained before or after the aggregate. [GROUP BY example](#group-by-and-having).
 - [**JOIN**](#join) — foreign keys (`join`, `left_join`, several FKs per call), many-to-many with an automatic or custom junction table, reverse FK; many-to-many costs one extra query per relation, not a cartesian product.
 - [**Composite keys and indexes**](#composite-keys-and-indexes) — multi-column primary keys (`primary_part`), UUID and caller-assigned integer keys, composite `Index<>` / `UniqueIndex<>`, composite foreign keys.
@@ -121,7 +121,8 @@ Docs: [SELECT queries](docs/guide/features/SELECT_QUERIES.md).
 ### WHERE
 
 Comparisons `==` `!=` `>` `>=` `<` `<=`, plus `.like()`, `.in()`, `.between()`, null checks, and `&&` / `||`
-with nesting. `where()` returns a new QuerySet, so a base query can be reused safely.
+with nesting. `!expr` negates any of them, for example `!fields::Person.age.in(25, 30)`.
+`where()` returns a new QuerySet, so a base query can be reused safely.
 
 Docs: [WHERE clauses](docs/guide/features/WHERE_CLAUSES.md), [Field selectors](docs/guide/reference/FIELD_SELECTORS.md).
 

@@ -69,4 +69,22 @@ TYPED_TEST(ConditionalEraseTest, ToSqlEmptyWhereRefused) {
     EXPECT_FALSE(sql.has_value()) << "to_sql() on an unfiltered erase() must also refuse";
 }
 
+// --- Negated WHERE (#955) ------------------------------------------------
+TYPED_TEST(ConditionalEraseTest, NegatedWhere) {
+    const auto keep_eng_and_eve = fields::Person.department == "Eng" || fields::Person.name.in("Eve");
+    auto       query            = (EraseStatement<Person, TypeParam>{}).query_where(!keep_eng_and_eve);
+    EXPECT_EQ(
+            query.to_sql().value_or(""),
+            R"(DELETE FROM "person" WHERE (NOT ("department" = 'Eng' OR "name" IN ('Eve'))))"
+    );
+
+    auto result = query.execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    EXPECT_EQ(this->countPersons(), 3) << "only the two Sales rows are deleted";
+    auto sales =
+            (SelectStatement<Person, TypeParam>{}).all().where(fields::Person.department == "Sales").count().execute();
+    ASSERT_TRUE(sales.has_value()) << sales.error().message();
+    EXPECT_EQ(sales.value(), 0);
+}
+
 // NOLINTEND(readability-implicit-bool-conversion)
