@@ -619,9 +619,7 @@ export namespace storm::orm::schema {
             constexpr StorageClass cls = storage_class_of<PartType>();
             constexpr bool         nullable =
                     utilities::is_optional_v<FkFieldType> || cls == StorageClass::Blob || cls == StorageClass::Fallback;
-            storm::meta::append_identifier(
-                    col, std::meta::identifier_of(FkMember), "_", std::meta::identifier_of(PartMember)
-            );
+            storm::meta::append_composite_fk_column_name(col, FkMember, PartMember);
             col.append(" ");
             // Width-aware (#603) unless this part mirrors another model's pinned
             // single-column PK (part_pinned_bigint) — that PK's own column ignores its
@@ -683,9 +681,7 @@ export namespace storm::orm::schema {
                         if constexpr (Is > 0) {
                             sql.append(", ");
                         }
-                        storm::meta::append_identifier(
-                                sql, std::meta::identifier_of(Member), "_", std::meta::identifier_of(targets[Is])
-                        );
+                        storm::meta::append_composite_fk_column_name(sql, Member, targets[Is]);
                     }(),
                     ...
             );

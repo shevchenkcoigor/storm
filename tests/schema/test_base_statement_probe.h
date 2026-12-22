@@ -1,9 +1,9 @@
 #pragma once
 
 // Shared probe: can BaseStatement<T> be instantiated for a model? Used by the static_asserts of
-// test_annotation_conflicts.cpp, test_composite_primary_key.cpp, test_m2m_junction_names.cpp and
-// test_pk_part_limit.cpp. Defined once, so a grouped build (tests/CMakeLists.txt, #1031) sees one
-// template instead of four same-named ones.
+// test_annotation_conflicts.cpp, test_column_name_collision.cpp, test_composite_primary_key.cpp,
+// test_m2m_junction_names.cpp and test_pk_part_limit.cpp. Defined once, so a grouped build
+// (tests/CMakeLists.txt, #1031) sees one template instead of several same-named ones.
 //
 // The `typename BaseStatement<T>` requirement is wrapped in a variable template so the
 // failed-constraint case is a dependent SFINAE soft-fail; naming the constrained specialization

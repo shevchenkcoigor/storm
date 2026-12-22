@@ -522,6 +522,12 @@ written only by `storm::meta::append_auto_index_name<Owner>` / `append_declared_
 (`field_attr.cppm`); existing names did not change. See
 [docs/guide/features/INDEXES.md](docs/guide/features/INDEXES.md#index-names-must-be-distinct).
 
+**Distinct column names (#918)**: two members mapping to one SQL column — an FK `Person owner`
+(`"owner_id"`, or `"owner_<part>"` for a composite target) next to `int owner_id`, or `Id` next to `id` —
+are a compile error via `ModelColumnNamesUnique<T>` on the `BaseStatement` constraint list. Names are
+compared as emitted, cut to PG's 63 bytes on SQLite too — **BREAKING** for a SQLite-only model with two
+columns equal in their first 63 bytes, which used to work. Relation containers are not columns and are skipped.
+
 **Many-to-many (#203)**: `[[= many_to_many<>]]` (auto junction `<Owner>_<field>` — named per m2m member, #738 —
 one junction table per field, even for two fields to the same related type; **BREAKING** (#738): it was
 `<Owner>_<Related>`, so an existing database renames each junction; colliding or >63-byte junction names
