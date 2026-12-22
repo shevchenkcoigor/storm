@@ -11,12 +11,15 @@
 // model's columns only, one row per base entity. So UNION / INTERSECT / EXCEPT compare base
 // entities, UNION ALL counts each entity once per operand, and the operand has the same
 // column count as an operand of any other kind. Each check compares the sorted keys of the
-// result, so the multiplicity of every base entity is part of it.
+// result, so the multiplicity of every base entity is part of it. The last section runs
+// count() / distinct() over the same reverse-FK joins (#1041).
 
 import storm;
+import storm_orm_statements_join; // JoinableFields — not re-exported by `storm`
 import std;
 
 using storm::QuerySet;
+using storm::orm::statements::JoinableFields;
 
 #include "test_fixture.h"
 #include "test_m2m_models.h"        // NOSONAR cpp:S954 — Student/Course/Member/Club + seeders
@@ -465,6 +468,128 @@ TYPED_TEST(SetOpReverseFkCompositeKeyTest, EveryRelationMatchesAllKeyParts) {
             qs.where(fields::SoTrip.number == 3)
     );
     expect_keys(query, &SoTrip::number, {1});
+}
+
+// ── count() / distinct() / values() / group_by() over several reverse-FK relations (#1041) ──
+// They run over the same chained join as the operands above, but without DISTINCT: one row per
+// (base, related, related) tuple. In the data above Ann has 2 pets x 2 cars = 4 tuples.
+
+namespace {
+
+    // Each relation once: two selectors that name one foreign key would join its owner twice on it.
+    static_assert(JoinableFields<SoHost, ^^SoPet::host, ^^SoCar::host>, "same member name, different owners");
+    static_assert(!JoinableFields<SoHost, ^^SoPet::host, ^^SoPet::host>);
+    static_assert(!JoinableFields<SoHost, ^^SoHost::pets, ^^SoPet::host>, "a container and its own foreign key");
+
+    template <typename Aggregate> auto expect_count(Aggregate aggregate, std::int64_t expected) -> void {
+        auto result = aggregate.execute();
+        ASSERT_TRUE(result.has_value()) << result.error().message() << " SQL: " << aggregate.sql();
+        EXPECT_EQ(*result, expected) << " SQL: " << aggregate.sql();
+    }
+
+    template <typename Projection, typename Value>
+    auto expect_values(Projection projection, const std::vector<Value>& expected) -> void {
+        auto result = projection.execute();
+        ASSERT_TRUE(result.has_value()) << result.error().message() << " SQL: " << projection.sql();
+        std::vector<Value> values(result->begin(), result->end());
+        std::ranges::sort(values);
+        EXPECT_EQ(values, expected) << " SQL: " << projection.sql();
+    }
+
+} // namespace
+
+template <typename ConnType> class ReverseFkRelationsAggregateTest : public SetOpReverseFkRelationsTest<ConnType> {};
+
+TYPED_TEST_SUITE(ReverseFkRelationsAggregateTest, DatabaseTypes);
+
+TYPED_TEST(ReverseFkRelationsAggregateTest, CountCountsTuplesOfEveryRelation) {
+    // Ann only: Ben has no car, Cat no pet, Dan neither.
+    expect_count(this->qs().template join<fields::SoHost.pets, fields::SoHost.cars>().count(), 4);
+    // LEFT keeps those three with one row each.
+    expect_count(this->qs().template left_join<fields::SoHost.pets, fields::SoHost.cars>().count(), 7);
+}
+
+TYPED_TEST(ReverseFkRelationsAggregateTest, CountThroughCrossModelSelectors) {
+    expect_count(this->qs().template join<fields::SoPet.host, fields::SoCar.host>().count(), 4);
+    expect_count(this->qs().template left_join<fields::SoPet.host, fields::SoCar.host>().count(), 7);
+    // A container and a selector of another model in one call.
+    expect_count(this->qs().template join<fields::SoHost.pets, fields::SoCar.host>().count(), 4);
+}
+
+TYPED_TEST(ReverseFkRelationsAggregateTest, CountWithWhereOnAnyJoinedModel) {
+    auto inner = this->qs().template join<fields::SoHost.pets, fields::SoHost.cars>();
+    expect_count(inner.where(fields::SoCar.brand == "BMW").count(), 2);
+    expect_count(inner.where(fields::SoPet.nick == "Rex" && fields::SoCar.brand == "BMW").count(), 1);
+    expect_count(inner.where(fields::SoHost.id > 1).count(), 0);
+    auto left = this->qs().template left_join<fields::SoHost.pets, fields::SoHost.cars>();
+    expect_count(left.where(fields::SoCar.brand == "Audi").count(), 3); // Ann twice, Cat
+    expect_count(left.where(fields::SoHost.id > 1).count(), 3);
+}
+
+TYPED_TEST(ReverseFkRelationsAggregateTest, DistinctKeepsEntitiesTheJoinKeeps) {
+    using Names = std::vector<std::string>;
+    auto inner  = this->qs().template join<fields::SoHost.pets, fields::SoHost.cars>();
+    expect_values(inner.template distinct<fields::SoHost.name>(), Names{"Ann"});
+    expect_values(inner.distinct(), std::vector<int>{1});
+    auto left = this->qs().template left_join<fields::SoHost.pets, fields::SoHost.cars>();
+    expect_values(left.template distinct<fields::SoHost.name>(), Names{"Ann", "Ben", "Cat", "Dan"});
+    expect_values(
+            left.where(fields::SoCar.brand == "Audi").template distinct<fields::SoHost.name>(), Names{"Ann", "Cat"}
+    );
+}
+
+TYPED_TEST(ReverseFkRelationsAggregateTest, ValuesKeepsOneRowPerTuple) {
+    expect_values(
+            this->qs().template join<fields::SoHost.pets, fields::SoHost.cars>().template values<fields::SoHost.id>(),
+            std::vector<int>{1, 1, 1, 1}
+    );
+}
+
+TYPED_TEST(ReverseFkRelationsAggregateTest, GroupByCountsTuplesPerEntity) {
+    auto result = this->qs()
+                          .template left_join<fields::SoHost.pets, fields::SoHost.cars>()
+                          .template order_by<fields::SoHost.id>()
+                          .template group_by<fields::SoHost.id>()
+                          .count()
+                          .execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    std::vector<std::int64_t> counts;
+    for (const auto& row : *result) {
+        counts.emplace_back(std::get<1>(row));
+    }
+    EXPECT_EQ(counts, (std::vector<std::int64_t>{4, 1, 1, 1}));
+}
+
+TYPED_TEST(ReverseFkRelationsAggregateTest, CountSqlJoinsEveryRelation) {
+    auto query = this->qs().template join<fields::SoHost.pets, fields::SoHost.cars>().where(fields::SoHost.id > 1);
+    EXPECT_EQ(
+            query.count().sql(),
+            R"(SELECT COUNT(*) FROM "sohost" t1 INNER JOIN "sopet" t2 ON t2."host_id" = t1."id" )"
+            R"(INNER JOIN "socar" t3 ON t3."host_id" = t1."id" WHERE t1."id" > ?)"
+    );
+}
+
+// Two foreign keys of one owner join it twice, once per key.
+template <typename ConnType> class ReverseFkSelectorsAggregateTest : public SetOpReverseFkSelectorsTest<ConnType> {};
+
+TYPED_TEST_SUITE(ReverseFkSelectorsAggregateTest, DatabaseTypes);
+
+TYPED_TEST(ReverseFkSelectorsAggregateTest, CountOverTwoForeignKeysOfOneOwner) {
+    QuerySet<RfReporter, TypeParam> qs;
+    expect_count(qs.template join<fields::RfBug.author, fields::RfBug.reviewer>().count(), 2);      // Ann: 2 x 1
+    expect_count(qs.template left_join<fields::RfBug.author, fields::RfBug.reviewer>().count(), 5); // + Ben 2, Cat 1
+}
+
+template <typename ConnType>
+class ReverseFkCompositeKeyAggregateTest : public SetOpReverseFkCompositeKeyTest<ConnType> {};
+
+TYPED_TEST_SUITE(ReverseFkCompositeKeyAggregateTest, DatabaseTypes);
+
+TYPED_TEST(ReverseFkCompositeKeyAggregateTest, EveryRelationMatchesAllKeyParts) {
+    QuerySet<SoTrip, TypeParam> qs;
+    auto                        joined = qs.template join<fields::SoStop.stop_trip, fields::SoTicket.ticket_trip>();
+    expect_count(joined.count(), 1);
+    expect_values(joined.template distinct<fields::SoTrip.number>(), std::vector<int>{1});
 }
 
 // NOLINTEND(misc-const-correctness)

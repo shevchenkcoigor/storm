@@ -1703,18 +1703,21 @@ export namespace storm::orm::statements {
         return make_relation_descriptor<T, ConnType, JS>(Type == JoinType::Left);
     }
 
-    // Rejects join<^^T::courses, ^^T::courses>() — a duplicated m2m field would
-    // run its Q2 twice and silently double-fill the same container (#392).
-    template <std::meta::info... Fields> consteval auto m2m_fields_distinct() -> bool {
-        const std::array<std::string_view, sizeof...(Fields)> names{std::meta::identifier_of(Fields)...};
-        for (std::size_t i = 0; i < names.size(); ++i) {
-            for (std::size_t j = i + 1; j < names.size(); ++j) {
-                if (names[i] == names[j]) {
+    template <typename Value, std::size_t N> consteval auto all_distinct(const std::array<Value, N>& values) -> bool {
+        for (std::size_t i = 0; i < N; ++i) {
+            for (std::size_t j = i + 1; j < N; ++j) {
+                if (values[i] == values[j]) {
                     return false;
                 }
             }
         }
         return true;
+    }
+
+    // Rejects join<^^T::courses, ^^T::courses>() — a duplicated m2m field would
+    // run its Q2 twice and silently double-fill the same container (#392).
+    template <std::meta::info... Fields> consteval auto m2m_fields_distinct() -> bool {
+        return all_distinct(std::array<std::string_view, sizeof...(Fields)>{std::meta::identifier_of(Fields)...});
     }
 
     // Reverse-FK selector resolution (#398): the selector the join machinery keys on
@@ -1736,6 +1739,16 @@ export namespace storm::orm::statements {
         }
     }
 
+    // Rejects two selectors that resolve to ONE foreign key — ^^Person::tasks with
+    // ^^Task::assignee, say: the owner would be joined twice on the same key, squaring the
+    // rows an aggregate counts and double-filling the container on select() (#1041). Compared
+    // by the FK itself, not by name: ^^Task::assignee and ^^Note::assignee are two relations.
+    template <typename T, std::meta::info... Fields> consteval auto reverse_fk_fields_distinct() -> bool {
+        return all_distinct(
+                std::array<std::meta::info, sizeof...(Fields)>{resolve_reverse_fk_selector<T, Fields>()...}
+        );
+    }
+
     // A field usable as a reverse-FK join selector: either an annotated reverse_fk
     // container on T (#398, has a select() destination) or a cross-model FK pointing
     // back at T (aggregate/filter chains).
@@ -1749,7 +1762,7 @@ export namespace storm::orm::statements {
     concept JoinableFields =
             sizeof...(Fields) >= 1 &&
             ((FKFieldOf<T, Fields> && ...) || ((M2MFieldOf<T, Fields> && ...) && m2m_fields_distinct<Fields...>()) ||
-             ((ReverseFKJoinable<T, Fields> && ...) && m2m_fields_distinct<Fields...>()));
+             ((ReverseFKJoinable<T, Fields> && ...) && reverse_fk_fields_distinct<T, Fields...>()));
 
     // One M2MRelation descriptor (#392) — Q2 builder + stitch fns for one field.
     template <typename T, storm::db::DatabaseConnection ConnType, JoinType Type, std::meta::info M2MField>
@@ -1833,18 +1846,19 @@ export namespace storm::orm::statements {
         return wrapper;
     }
 
-    // A reverse-FK set-operation operand over every relation (#1019): the first relation's
-    // complete SQL — it already selects the base columns only — plus one JOIN clause per
-    // further relation (owner aliases t3, t4, …), under DISTINCT. So the operand keeps the
-    // base entities the same join's select() returns, and a WHERE may name a column of any joined owner.
+    // Modifier-free chained join SQL over every reverse-FK relation (#1019, #1041): the first
+    // relation's complete SQL plus one JOIN clause per further relation (owner aliases t3,
+    // t4, …), so the single-relation text is unchanged. As for m2m, a COUNT over it counts
+    // cartesian TUPLES. It already selects the base columns only, so the set-operation
+    // operand is this same text under DISTINCT.
     template <
             typename T,
             storm::db::DatabaseConnection ConnType,
             JoinType                      Type,
             std::meta::info               First,
             std::meta::info... Rest>
-    [[nodiscard]] auto build_reverse_fk_operand_sql() -> std::string {
-        std::string sql = distinct_operand_sql(ReverseFKJoinStatement<T, ConnType, Type, First>::get_complete_sql());
+    [[nodiscard]] auto build_reverse_fk_join_sql() -> std::string {
+        std::string sql = ReverseFKJoinStatement<T, ConnType, Type, First>::get_complete_sql();
         [&]<std::size_t... Is>(std::index_sequence<Is...> /*unused*/) {
             ((sql += ReverseFKJoinStatement<T, ConnType, Type, Rest>::template join_clause_arr_<3 + Is>.view()), ...);
         }(std::make_index_sequence<sizeof...(Rest)>{});
@@ -1853,10 +1867,9 @@ export namespace storm::orm::statements {
 
     // Reverse-FK join wrapper (#398). Selectors are resolved to cross-model FK fields
     // (annotated containers → their reverse_fk target). The wrapper carries:
-    //   - get_complete_sql_fn: Person t1 <KW> Owner t2 ON … (single relation) — used by
-    //     aggregates / anti-join / zero-group COUNT. Multi-relation aggregates are out
-    //     of scope; the wrapper is built per-relation by the select path below.
-    //   - get_operand_sql_fn: the set-operation operand, joined to EVERY relation (#1019).
+    //   - get_complete_sql_fn: Person t1 <KW> Owner t2 ON … [<KW> Owner2 t3 ON …], joined to
+    //     EVERY relation (#1041) — used by aggregates / DISTINCT / values().
+    //   - get_operand_sql_fn: the set-operation operand, the same join under DISTINCT (#1019).
     //   - build_q1_sql_fn + m2m_relations: the two-query eager-load (select), one Q2 per
     //     relation, reusing the m2m stitch. Relations are added only when a reverse_fk
     //     destination exists; a pure cross-model selector (aggregate chain) has none.
@@ -1868,13 +1881,22 @@ export namespace storm::orm::statements {
         // distinct_operand_sql rewrites the leading "SELECT " (#1008).
         static_assert(First::complete_sql_arr_.view().starts_with("SELECT "));
         JoinStatementWrapper<detail::pk_key_type_t<T>> wrapper{
-                .get_complete_sql_fn = +[]() -> const std::string& { return First::get_complete_sql(); },
-                .get_operand_sql_fn  = +[]() -> const std::string& {
-                    static const std::string str = build_reverse_fk_operand_sql<
-                             T,
-                             ConnType,
-                             Type,
-                             resolve_reverse_fk_selector<T, Selectors>()...>();
+                .get_complete_sql_fn = +[]() -> const std::string& {
+                    static const std::string str = build_reverse_fk_join_sql<
+                            T,
+                            ConnType,
+                            Type,
+                            resolve_reverse_fk_selector<T, Selectors>()...>();
+                    return str;
+                },
+                .get_operand_sql_fn = +[]() -> const std::string& {
+                    static const std::string str = distinct_operand_sql(
+                            build_reverse_fk_join_sql<
+                                    T,
+                                    ConnType,
+                                    Type,
+                                    resolve_reverse_fk_selector<T, Selectors>()...>()
+                    );
                     return str;
                 },
                 .build_q1_sql_fn = make_q1_sql_fn<First>()
