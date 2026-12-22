@@ -421,8 +421,30 @@ directly** (no junction) —
 `SELECT t2.<fk>_id, t2.<owner cols> FROM <Owner> t2 WHERE t2.<fk>_id IN (<base subquery>)`.
 WHERE / ORDER BY / LIMIT / OFFSET bound the **base** entities; INNER drops
 zero-relation entities after the stitch, LEFT keeps them. Multi-relation joins
-compose per #392 (one Q2 per relation, additive cost). Aggregates / anti-joins use
-the modifier-free complete SQL `Person t1 <KW> Owner t2 ON t2.<fk>_id = t1.<pk>`.
+compose per #392 (one Q2 per relation, additive cost). Aggregates, `distinct()` and
+`values()` use the modifier-free complete SQL `Person t1 <KW> Owner t2 ON t2.<fk>_id = t1.<pk>`.
+
+Over several relations that SQL joins **every** one of them (#1041; before, only the first),
+so `count()` counts cartesian tuples, as for m2m (`sum()`, `avg()` and `values()` see the same
+tuples):
+
+```cpp
+// INNER JOIN "pet" t2 ON … INNER JOIN "car" t3 ON …
+// A host with 2 pets and 2 cars counts 4; a host without a pet or a car is dropped.
+QuerySet<Host>().join<fields::Host.pets, fields::Host.cars>().count().execute();
+
+// The same through cross-model selectors.
+QuerySet<Host>().join<fields::Pet.host, fields::Car.host>().count().execute();
+
+// Hosts with a pet and a car, each name once.
+QuerySet<Host>().join<fields::Host.pets, fields::Host.cars>().distinct<fields::Host.name>().execute();
+```
+
+`where()` on these chains may name a column of any joined model. Related columns are written
+unqualified, so a name that two joined tables share (the foreign key `host` above) is an
+"ambiguous column" error from the database. With two foreign keys of one owner
+(`join<fields::Bug.author, fields::Bug.reviewer>()`) its table is joined twice, so none of
+its columns can be filtered on; columns of the base model always can.
 
 ### Limitations
 
@@ -431,6 +453,10 @@ the modifier-free complete SQL `Person t1 <KW> Owner t2 ON t2.<fk>_id = t1.<pk>`
   member splice), so the owner must have exactly **one** FK back at the base.
   Multi-FK disambiguation is available only on the aggregate/filter selector path
   (`fields::Bug.author` vs `fields::Bug.reviewer`), which has no container and no cycle.
+- Two selectors that resolve to the same foreign key in one call
+  (`join<fields::Person.tasks, fields::Task.assignee>()`) are rejected at compile time
+  (#1041): the owner would be joined twice on one key. Foreign keys with the same member
+  name in different owners are two relations and are accepted.
 - Eager only (no lazy loading), no tuple/pair result shapes, no `right_join`-style
   base rows with defaulted fields (removed in #397).
 - The annotation spelling carries the owner type, not `reverse_fk<>` —
