@@ -784,7 +784,7 @@ auto old   = base.where(age > 50);    // base still unchanged
 
 // Scalar aggregates (no GROUP BY) → .get()
 qs.count().execute();                          // int64_t
-qs.sum<fields::Person.age>().execute();             // int64_t (0 over an empty set)
+qs.sum<fields::Person.age>().execute();             // int64_t (0 over an empty set); run-time error if the total does not fit (#1011)
 qs.avg<fields::Person.salary>().execute();          // std::optional<double> — nullopt over empty set (#416)
 qs.min<fields::Person.age>().execute();             // std::optional<double> — nullopt over empty set (#416)
 qs.max<fields::Person.age>().execute();             // std::optional<double> — nullopt over empty set (#416)
