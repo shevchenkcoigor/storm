@@ -211,7 +211,8 @@ struct Person {
 `unique` adds a uniqueness constraint (`UNIQUE INDEX`); `indexed` adds a plain lookup index
 with no uniqueness constraint. Foreign-key fields (`fk<>`) are indexed automatically without
 either tag. See [features/INDEXES.md](../features/INDEXES.md) for full coverage, including
-composite (multi-column) indexes via `storm::Index<>` / `uniqueIndex<>`.
+composite (multi-column) indexes via `storm::Index<>` / `storm::UniqueIndex<>`, and for the rule that
+index names within a model must be distinct (`ModelIndexNamesValid<T>`, #1026).
 
 ## Primary Keys (`primary` / `primary_autoincrement` / `primary_assigned` / `primary_part`)
 

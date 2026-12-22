@@ -20,10 +20,56 @@ using storm::QuerySet;
 
 #include "test_fixture.h"
 #include "test_m2m_models.h"        // NOSONAR cpp:S954 — Student/Course/Member/Club + seeders
-#include "test_reverse_fk_models.h" // NOSONAR cpp:S954 — RfPerson/RfTask + seed_rf_people
+#include "test_reverse_fk_models.h" // NOSONAR cpp:S954 — RfPerson/RfTask/RfReporter/RfBug + seed_rf_people
+
+// #1019: base models with two reverse-FK relations. SoTrip repeats the shape with a two-part
+// primary key, so the ON clause of every chained relation has one equality per key part.
+struct SoPet;
+struct SoCar;
+
+struct SoHost {
+    [[= storm::primary]] int                            id{};
+    std::string                                         name;
+    [[= storm::reverse_fk<^^SoPet>]] std::vector<SoPet> pets;
+    [[= storm::reverse_fk<^^SoCar>]] std::vector<SoCar> cars;
+};
+
+struct SoPet {
+    [[= storm::primary]] int id{};
+    std::string              nick;
+    [[= storm::fk<>]] SoHost host;
+};
+
+struct SoCar {
+    [[= storm::primary]] int id{};
+    std::string              brand;
+    [[= storm::fk<>]] SoHost host;
+};
+
+struct SoTrip {
+    [[= storm::primary_part]] int year{};
+    [[= storm::primary_part]] int number{};
+};
+
+struct SoStop {
+    [[= storm::primary]] int id{};
+    [[= storm::fk<>]] SoTrip stop_trip;
+};
+
+struct SoTicket {
+    [[= storm::primary]] int id{};
+    [[= storm::fk<>]] SoTrip ticket_trip;
+};
 
 namespace fields {
-    inline constexpr auto Course = storm::fields_of<::Course>;
+    inline constexpr auto Course     = storm::fields_of<::Course>;
+    inline constexpr auto SoHost     = storm::fields_of<::SoHost>;
+    inline constexpr auto SoPet      = storm::fields_of<::SoPet>;
+    inline constexpr auto SoCar      = storm::fields_of<::SoCar>;
+    inline constexpr auto SoTrip     = storm::fields_of<::SoTrip>;
+    inline constexpr auto SoStop     = storm::fields_of<::SoStop>;
+    inline constexpr auto SoTicket   = storm::fields_of<::SoTicket>;
+    inline constexpr auto RfReporter = storm::fields_of<::RfReporter>;
 } // namespace fields
 
 namespace {
@@ -268,6 +314,157 @@ TYPED_TEST(SetOpReverseFkOperandMultiplicityTest, OperandSelectsDistinctBaseColu
     auto query = this->qs().template join<fields::RfPerson.tasks>().union_(this->qs());
     EXPECT_TRUE(query.sql().starts_with(R"(SELECT DISTINCT t1."id", t1."name", t1."age" FROM "rfperson" t1 )"))
             << query.sql();
+}
+
+// #1019: an operand over several reverse-FK relations chains every one of them, as the
+// many-to-many operand does. Ann(1)→pets[Rex, Tom] cars[Audi, BMW], Ben(2)→[Rex] [],
+// Cat(3)→[] [Audi], Dan(4)→[] [].
+template <typename ConnType>
+class SetOpReverseFkRelationsTest : public StormTestFixture<SoHost, ConnType, SoPet, SoCar> {
+  public:
+    // A query set takes the default connection when it is constructed, so after SetUp.
+    static auto qs() -> QuerySet<SoHost, ConnType> {
+        return {};
+    }
+
+  protected:
+    auto on_after_setup(const std::shared_ptr<ConnType>& /*conn*/) -> void override {
+        std::vector<SoHost> const hosts = {{.name = "Ann"}, {.name = "Ben"}, {.name = "Cat"}, {.name = "Dan"}};
+        std::vector<SoPet> const  pets  = {
+                {.nick = "Rex", .host = {.id = 1}},
+                {.nick = "Tom", .host = {.id = 1}},
+                {.nick = "Rex", .host = {.id = 2}},
+        };
+        std::vector<SoCar> const cars = {
+                {.brand = "Audi", .host = {.id = 1}},
+                {.brand = "BMW", .host = {.id = 1}},
+                {.brand = "Audi", .host = {.id = 3}},
+        };
+        ASSERT_TRUE((QuerySet<SoHost, ConnType>{}).insert(std::span<const SoHost>(hosts)).execute().has_value());
+        ASSERT_TRUE((QuerySet<SoPet, ConnType>{}).insert(std::span<const SoPet>(pets)).execute().has_value());
+        ASSERT_TRUE((QuerySet<SoCar, ConnType>{}).insert(std::span<const SoCar>(cars)).execute().has_value());
+    }
+};
+
+TYPED_TEST_SUITE(SetOpReverseFkRelationsTest, DatabaseTypes);
+
+// An inner join over several relations keeps the hosts present in every one of them, once.
+TYPED_TEST(SetOpReverseFkRelationsTest, InnerOperandDropsEntitiesEmptyInAnyRelation) {
+    auto query = this->qs().template join<fields::SoHost.pets, fields::SoHost.cars>().union_all(
+            this->qs().where(fields::SoHost.id == 4)
+    );
+    expect_keys(query, &SoHost::id, {1, 4});
+}
+
+// The reference for the operands here: select() over the same joins returns the same hosts.
+TYPED_TEST(SetOpReverseFkRelationsTest, SelectReturnsTheEntitiesTheOperandKeeps) {
+    auto inner = this->qs().template join<fields::SoHost.pets, fields::SoHost.cars>().select();
+    expect_keys(inner, &SoHost::id, {1});
+    auto left = this->qs().template left_join<fields::SoHost.pets, fields::SoHost.cars>().select();
+    expect_keys(left, &SoHost::id, {1, 2, 3, 4});
+}
+
+TYPED_TEST(SetOpReverseFkRelationsTest, LeftOperandKeepsEveryEntityOnce) {
+    auto query = this->qs()
+                         .where(fields::SoHost.id == 4)
+                         .union_all(this->qs().template left_join<fields::SoHost.pets, fields::SoHost.cars>());
+    expect_keys(query, &SoHost::id, {1, 2, 3, 4, 4});
+}
+
+TYPED_TEST(SetOpReverseFkRelationsTest, WhereOnSecondRelationSelectsBaseEntities) {
+    auto query = this->qs()
+                         .template join<fields::SoHost.pets, fields::SoHost.cars>()
+                         .where(fields::SoCar.brand == "BMW")
+                         .union_all(this->qs().where(fields::SoHost.id == 4));
+    expect_keys(query, &SoHost::id, {1, 4});
+}
+
+TYPED_TEST(SetOpReverseFkRelationsTest, WhereOnSecondRelationOfLeftOperand) {
+    auto query = this->qs()
+                         .template left_join<fields::SoHost.pets, fields::SoHost.cars>()
+                         .where(fields::SoCar.brand == "Audi")
+                         .except_(this->qs().where(fields::SoHost.id == 1));
+    expect_keys(query, &SoHost::id, {3});
+}
+
+// The parameters of both operands bind in text order: first and second relation, then base.
+TYPED_TEST(SetOpReverseFkRelationsTest, WhereOnEveryRelationBindsInOrder) {
+    auto query = this->qs()
+                         .template left_join<fields::SoHost.pets, fields::SoHost.cars>()
+                         .where(fields::SoPet.nick == "Tom" && fields::SoCar.brand == "BMW" && fields::SoHost.id < 3)
+                         .union_all(this->qs().template left_join<fields::SoHost.cars, fields::SoHost.pets>().where(
+                                 fields::SoCar.brand == "Audi" && fields::SoHost.id > 1
+                         ));
+    expect_keys(query, &SoHost::id, {1, 3});
+}
+
+TYPED_TEST(SetOpReverseFkRelationsTest, IntersectComparesBaseEntities) {
+    auto query = this->qs()
+                         .where(fields::SoHost.id < 4)
+                         .intersect_(this->qs().template join<fields::SoHost.pets, fields::SoHost.cars>());
+    expect_keys(query, &SoHost::id, {1});
+}
+
+TYPED_TEST(SetOpReverseFkRelationsTest, OperandJoinsEveryRelation) {
+    auto query = this->qs().template join<fields::SoHost.pets, fields::SoHost.cars>().union_(this->qs());
+    EXPECT_TRUE(query.sql().starts_with(
+            R"(SELECT DISTINCT t1."id", t1."name" FROM "sohost" t1 )"
+            R"(INNER JOIN "sopet" t2 ON t2."host_id" = t1."id" )"
+            R"(INNER JOIN "socar" t3 ON t3."host_id" = t1."id" UNION )"
+    )) << query.sql();
+}
+
+// Cross-model FK selectors need no container on the base model; two FKs of one owner join
+// that owner twice. Ann wrote bugs 1 and 2 and reviewed 3, Ben reviewed 1 and 2, Cat wrote 3.
+template <typename ConnType> class SetOpReverseFkSelectorsTest : public StormTestFixture<RfReporter, ConnType, RfBug> {
+  protected:
+    auto on_after_setup(const std::shared_ptr<ConnType>& /*conn*/) -> void override {
+        std::vector<RfReporter> const reporters = {{.name = "Ann"}, {.name = "Ben"}, {.name = "Cat"}};
+        std::vector<RfBug> const      bugs      = {
+                {.summary = "B1", .author = {.id = 1}, .reviewer = {.id = 2}},
+                {.summary = "B2", .author = {.id = 1}, .reviewer = {.id = 2}},
+                {.summary = "B3", .author = {.id = 3}, .reviewer = {.id = 1}},
+        };
+        ASSERT_TRUE(
+                (QuerySet<RfReporter, ConnType>{}).insert(std::span<const RfReporter>(reporters)).execute().has_value()
+        );
+        ASSERT_TRUE((QuerySet<RfBug, ConnType>{}).insert(std::span<const RfBug>(bugs)).execute().has_value());
+    }
+};
+
+TYPED_TEST_SUITE(SetOpReverseFkSelectorsTest, DatabaseTypes);
+
+TYPED_TEST(SetOpReverseFkSelectorsTest, OperandOverTwoForeignKeysOfOneOwner) {
+    QuerySet<RfReporter, TypeParam> qs;
+    auto                            query = qs.template join<fields::RfBug.author, fields::RfBug.reviewer>().union_all(
+            qs.where(fields::RfReporter.id == 2)
+    );
+    expect_keys(query, &RfReporter::id, {1, 2});
+}
+
+// Trips (1, 1) and (1, 2) share a key part. Only (1, 1) has a ticket.
+template <typename ConnType>
+class SetOpReverseFkCompositeKeyTest : public StormTestFixture<SoTrip, ConnType, SoStop, SoTicket> {
+  protected:
+    auto on_after_setup(const std::shared_ptr<ConnType>& /*conn*/) -> void override {
+        std::vector<SoTrip> const trips = {{.year = 1, .number = 1}, {.year = 1, .number = 2}};
+        std::vector<SoStop> const stops =
+                {{.stop_trip = {.year = 1, .number = 1}}, {.stop_trip = {.year = 1, .number = 2}}};
+        std::vector<SoTicket> const tickets = {{.ticket_trip = {.year = 1, .number = 1}}};
+        ASSERT_TRUE((QuerySet<SoTrip, ConnType>{}).insert(std::span<const SoTrip>(trips)).execute().has_value());
+        ASSERT_TRUE((QuerySet<SoStop, ConnType>{}).insert(std::span<const SoStop>(stops)).execute().has_value());
+        ASSERT_TRUE((QuerySet<SoTicket, ConnType>{}).insert(std::span<const SoTicket>(tickets)).execute().has_value());
+    }
+};
+
+TYPED_TEST_SUITE(SetOpReverseFkCompositeKeyTest, DatabaseTypes);
+
+TYPED_TEST(SetOpReverseFkCompositeKeyTest, EveryRelationMatchesAllKeyParts) {
+    QuerySet<SoTrip, TypeParam> qs;
+    auto query = qs.template join<fields::SoStop.stop_trip, fields::SoTicket.ticket_trip>().union_all(
+            qs.where(fields::SoTrip.number == 3)
+    );
+    expect_keys(query, &SoTrip::number, {1});
 }
 
 // NOLINTEND(misc-const-correctness)

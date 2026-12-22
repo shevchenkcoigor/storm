@@ -16,6 +16,7 @@ import std;
 
 #include "../../shared/models/person.h" // NOSONAR cpp:S954 — Person, the single-PK regression anchor
 #include "test_fixture.h"
+#include "test_insert_sql.h" // NOSONAR cpp:S954 — shared insert-text helper, needs the imports above
 using storm::create_table_sql;
 using storm::field_specs_for;
 using storm::primary;
@@ -141,14 +142,6 @@ namespace {
 // risk. A disagreement between FieldNameGrammar::is_skipped_pk and
 // BaseStatement::skips_pk_column misaligns columns against values silently.
 // ============================================================================
-
-namespace {
-
-    template <typename T, ReturnId R = default_return_id<T>()> auto insert_sql() -> std::string {
-        return InsertStatement<T, storm::db::sqlite::Connection>::template SingleInsertQuery<R>::sql();
-    }
-
-} // namespace
 
 TEST(CallerAssignedPkSqlTest, InsertEmitsPkColumnAndNoReturning) {
     const std::string& sql = insert_sql<AssignedIdRec, ReturnId::No>();

@@ -390,6 +390,17 @@ SPLIT_UNIFIED_CASES = Guard(
     "unified-cases splitter self-test passed",
 )
 
+# --- test TU grouping (#1031) ---
+# group_test_sources.py writes the group TUs tests/CMakeLists.txt compiles. Its hoisting rule decides
+# which textual includes move above the first `import` (a wrong hoist is a compile error or a dropped
+# half), so its self-test runs whenever the script, the test, its shared helpers or the CMake wiring changes.
+GROUP_TEST_SOURCES = Guard(
+    "test TU grouping",
+    r"^(scripts/group_test_sources\.py|scripts/ci/tests/test_group_test_sources\.py|scripts/lib/testing\.py|tests/CMakeLists\.txt)$",
+    (Step(None, script("scripts/ci/tests/test_group_test_sources.py"), "test TU grouping self-test failed"),),
+    "test TU grouping self-test passed",
+)
+
 # --- duplicate YAML test inputs ---
 # The corpus is split by topic, so the same query is easy to add twice under two names in two
 # files. check_yaml_duplicates.py hashes each case's normalised input and fails on a shared hash
@@ -423,7 +434,7 @@ GUARDS = (
     CPM_CACHE_CHECK, CPM_VENDORED, CPM_COLD_CACHE, COVERAGE_GATE, SMART_SKIP, ORM_BACKEND_IMPORTS, NO_STD_FORMAT,
     PRE_COMMIT_GUARDS,
     CI_DIGESTS, COVERAGE_PARALLEL, NINJALOG_STATS, RATIO_GATE, TIME_TRACE, SONAR_GATE, SHARED_TEST_HELPERS,
-    ATLAS_MIGRATION_CHECK, SPLIT_UNIFIED_CASES, YAML_DUPLICATES, BENCHMARK_YAML_TO_JSON,
+    ATLAS_MIGRATION_CHECK, SPLIT_UNIFIED_CASES, GROUP_TEST_SOURCES, YAML_DUPLICATES, BENCHMARK_YAML_TO_JSON,
 )
 
 # scripts/*/tests/ self-tests deliberately run by no guard, with where they DO run.

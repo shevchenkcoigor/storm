@@ -3,8 +3,6 @@ module;
 #include <meta> // clang-tidy segfaults on a TU without a textual <meta> (#756); the real build never defines this
 #endif
 
-// `duplicate` removed in #277 Phase 3 (shared append_index_sql helper).
-
 export module storm_orm_schema;
 
 import std;
@@ -962,7 +960,7 @@ export namespace storm::orm::schema {
 
         // True when Base::all_members_[Index] is an FK field whose target has a COMPOSITE
         // primary key (#500/#504) — the shared gate every composite-FK DDL helper below
-        // (column, constraint and index emission) branches on, so the "is this member a composite FK" check
+        // (column and constraint emission) branches on, so the "is this member a composite FK" check
         // is written exactly once. Index-templated (not a runtime-loop predicate): naming
         // the target's own BaseStatement<RelatedType> needs Index as a template argument,
         // which a runtime loop variable cannot supply.
@@ -987,7 +985,11 @@ export namespace storm::orm::schema {
 
     } // namespace detail
 
-    template <typename T> class SchemaStatement : private storm::orm::statements::BaseStatement<T> {
+    // ModelIndexNamesValid sits here, not on BaseStatement: this class is the only place an
+    // index name is emitted, so TUs that only query pay nothing for the check (#1026).
+    template <typename T>
+        requires storm::orm::statements::ModelIndexNamesValid<T>
+    class SchemaStatement : private storm::orm::statements::BaseStatement<T> {
         using Base = storm::orm::statements::BaseStatement<T>;
 
         // True when the model's PK opted into the SQLite never-reuse guarantee
@@ -1249,50 +1251,29 @@ export namespace storm::orm::schema {
         // fixed buffer reflection-sized; #898/#934 replaced that bound with the writer's
         // own byte count), so a long table/field name or a composite FK cannot truncate.
 
-        // Append one single-field CREATE INDEX statement:
-        //   <prefix>"idx_<table>_<field><name_suffix>" ON "<table>"(<columns>)
-        // The index name is composed from the bare parts and quoted as one identifier (#828).
-        // The columns are the field's real SQL column(s), written by
-        // FieldNames::append_column_names_of — "<field>", "<field>_id" for an FK, or one
-        // "<field>_<part>" per key part for an FK to a composite-PK target (#504) — so the
-        // index can never name a column the table lacks (#898). Callers differ only in the
-        // keyword ("CREATE INDEX" vs "CREATE UNIQUE INDEX") and in the name suffix.
-        static constexpr std::string_view index_name_prefix = "idx_";
-
-        template <std::size_t Index, typename SqlT>
-        static consteval void append_index_sql(SqlT& sql, std::string_view prefix, std::string_view name_suffix) {
-            sql.append(prefix);
-            storm::meta::append_identifier(
-                    sql,
-                    index_name_prefix,
-                    Base::raw_table_name_,
-                    "_",
-                    std::meta::identifier_of(Base::all_members_[Index]),
-                    name_suffix
-            );
-            sql.append(" ON ");
-            sql.append(Base::table_name_);
-            sql.append("(");
-            Base::FieldNames::template append_column_names_of<Index>(sql);
-            sql.append(")");
-        }
-
-        // Build CREATE INDEX SQL for a single field at compile-time (empty when the field
-        // needs no index). `unique` only picks the keyword (#898: a unique FK used to take
-        // the plain-field branch and index a bare "<name>" column that does not exist). A
-        // single-column FK's index name keeps its historical "_id" suffix; a composite-FK
-        // index (one index over all N key-part columns) is named after the bare member.
+        // Build one single-field CREATE INDEX statement at compile-time (empty when the field
+        // needs no index):
+        //   CREATE [UNIQUE] INDEX IF NOT EXISTS <name> ON "<table>"(<columns>)
+        // `unique` only picks the keyword (#898: a unique FK used to take the plain-field
+        // branch and index a bare "<name>" column that does not exist). The columns are the
+        // field's real SQL column(s), written by FieldNames::append_column_names_of —
+        // "<field>", "<field>_id" for an FK, or one "<field>_<part>" per key part for an FK
+        // to a composite-PK target (#504) — so the index can never name a column the table
+        // lacks (#898).
         template <std::size_t Index> static consteval auto build_create_index_sql() {
             return utilities::write_exact<[](auto& sql) {
-                constexpr auto             member = Base::all_members_[Index];
-                constexpr std::string_view prefix = Base::is_unique_field(member) ? "CREATE UNIQUE INDEX IF NOT EXISTS "
-                                                                                  : "CREATE INDEX IF NOT EXISTS ";
-                if constexpr (!Base::needs_index(member)) {
-                    return;
-                } else if constexpr (Base::is_fk_field(member) && !detail::has_composite_fk_target<Base, Index>()) {
-                    append_index_sql<Index>(sql, prefix, storm::meta::fk_id_suffix);
-                } else {
-                    append_index_sql<Index>(sql, prefix, "");
+                constexpr auto member = Base::all_members_[Index];
+                if constexpr (storm::meta::needs_auto_index(member)) {
+                    sql.append(
+                            Base::is_unique_field(member) ? "CREATE UNIQUE INDEX IF NOT EXISTS "
+                                                          : "CREATE INDEX IF NOT EXISTS "
+                    );
+                    storm::meta::append_auto_index_name<T>(sql, member);
+                    sql.append(" ON ");
+                    sql.append(Base::table_name_);
+                    sql.append("(");
+                    Base::FieldNames::template append_column_names_of<Index>(sql);
+                    sql.append(")");
                 }
             }>();
         }
@@ -1301,7 +1282,7 @@ export namespace storm::orm::schema {
         static consteval auto count_indexes() -> std::size_t {
             std::size_t count = 0;
             for (std::size_t i = 0; i < Base::field_count_; ++i) {
-                if (Base::needs_index(Base::all_members_[i])) {
+                if (storm::meta::needs_auto_index(Base::all_members_[i])) {
                     ++count;
                 }
             }
@@ -1331,15 +1312,7 @@ export namespace storm::orm::schema {
                 } else {
                     sql.append("CREATE INDEX IF NOT EXISTS ");
                 }
-                // "idx_<table>_<f1>_<f2>…" — one identifier, quoted as a whole (#828).
-                sql.append(storm::meta::identifier_quote);
-                sql.append(index_name_prefix);
-                storm::meta::append_identifier_text(sql, Base::raw_table_name_);
-                for (std::size_t i = 0; i < IdxType::fields.size(); ++i) {
-                    sql.append("_");
-                    storm::meta::append_identifier_text(sql, std::meta::identifier_of(IdxType::fields[i]));
-                }
-                sql.append(storm::meta::identifier_quote);
+                storm::meta::append_declared_index_name<T>(sql, IdxType::fields);
                 sql.append(" ON ");
                 sql.append(Base::table_name_);
                 sql.append("(");

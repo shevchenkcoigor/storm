@@ -32,7 +32,7 @@ namespace {
     };
 
     // Regression anchor: plain primary must keep its existing DDL.
-    struct PlainPrimaryModel {
+    struct CallerPlainPrimaryModel {
         [[= primary]] int id{};
         std::string       name;
     };
@@ -47,7 +47,7 @@ namespace {
 
 TEST(CallerAssignedPkSchemaTest, AssignedPkDdlMatchesPlainPrimarySqlite) {
     const std::string& assigned_sql = create_table_sql<AssignedIdModel>();
-    const std::string& plain_sql    = create_table_sql<PlainPrimaryModel>();
+    const std::string& plain_sql    = create_table_sql<CallerPlainPrimaryModel>();
 
     auto extract_body = [](std::string_view sql) -> std::string {
         const auto open  = sql.find('(');
@@ -65,7 +65,7 @@ TEST(CallerAssignedPkSchemaTest, AssignedPkDdlMatchesPlainPrimarySqlite) {
 
 TEST(CallerAssignedPkSchemaTest, AssignedPkDdlMatchesPlainPrimaryPostgres) {
     const std::string& assigned_sql = create_table_sql<AssignedIdModel, Dialect::PostgreSQL>();
-    const std::string& plain_sql    = create_table_sql<PlainPrimaryModel, Dialect::PostgreSQL>();
+    const std::string& plain_sql    = create_table_sql<CallerPlainPrimaryModel, Dialect::PostgreSQL>();
 
     auto extract_body = [](std::string_view sql) -> std::string {
         const auto open  = sql.find('(');

@@ -660,6 +660,73 @@ gtest's own share of the floor, but it also took most of `import storm;` with it
 reconciliation it removes is between storm's BMI and gtest's *textual* libc++
 declarations. See [After the PCH](#after-the-pch-issue-633).
 
+### Test TUs compiled in groups (#1031)
+
+A hand-written test TU pays a fixed ~2.2-2.8 s (PCH load, `import storm;`, fixtures, the first
+model instantiation) however few tests it holds. The test TUs of `tests/crud`, `tests/query`, `tests/schema`,
+`tests/db` and `tests/errors` can compile in groups: a generated TU `#include`s up to `STORM_TEST_GROUP_SIZE`
+member `.cpp` files, with the textual includes that precede each member's first `import` hoisted to the top
+(`scripts/group_test_sources.py`). The `_pg`/`_sqlite` split halves stay one TU each, since their `#pragma once`
+body header would drop one half's tests in a shared TU.
+
+Grouping is **off by default** (`STORM_TEST_GROUP_SIZE=0`). CI sets 8 on the jobs that build and run
+`storm_tests`, except the PG 14 leg ([TESTING.md](../testing/TESTING.md#grouped-test-sources-1031)). It
+trades a faster clean build for a slower one-file edit: a group recompiles all of its members when one of them changes.
+
+Measured on WSL2 (32 cores, 14 GB), debug preset, median of 3 runs per arm, size 0 against size 8:
+
+| clean `storm_tests` build | size 0 | size 8 |
+|---|---:|---:|
+| wall | 74.9 s | 60.6 s |
+| user CPU | 1089 s | 714 s |
+| peak RSS of the largest process | 2.9 GB | 2.2 GB |
+
+| rebuild after touching one file | size 0 | size 8 |
+|---|---:|---:|
+| small group | ~15.7 s | ~21 s |
+| heaviest group | ~14.7 s | ~27.6 s |
+
+The slower one-file rebuild is why grouping stays off locally.
+
+In CI (two attempts of run 51014952542 on PR #1037, December 2026, Build step against the median of 10 earlier
+successful runs) the grouped jobs together took 17% and 19% less, about 7-8 runner-minutes per run. The figure
+depends on which runs make the baseline, so read it as roughly a fifth. Per-job figures are noise: they moved by
+tens of percent between runs of the same commit, and ungrouped control jobs moved between -15% and +10%. The
+longest jobs, release and `clang-tidy` at about 8-10 minutes, did not get reliably shorter, and `clang-tidy` has
+to stay ungrouped, so the wait for a PR is practically unchanged.
+
+The tables after this paragraph are earlier M1 measurements, from when only `tests/crud` was grouped. They are
+kept for the method and are not comparable with the WSL2 figures above.
+
+M1, crud only. Objects only, serial (`-j1`), each size a fresh reconfigure with every crud `.cpp` touched,
+edges summed from `.ninja_log`, one run each:
+
+| group size | objects | sum of edges | longest edge |
+|---|---:|---:|---:|
+| 0 (off) | 27 | 76.7 s | 4.5 s |
+| 4 | 12 | 48.9 s | 7.3 s |
+| 8 | 9 | 41.6 s | 8.2 s |
+| 12 | 8 | 38.8 s | 10.5 s |
+| all 21 in one | 7 | 35.5 s | 16.4 s |
+
+Size 8 saves about 46% of the crud compile CPU (76.7 s to 41.6 s), about 85% of the largest saving
+measured (35.5 s with all 21 in one). The cost is the one-file edit: it rebuilds one group in about
+8 s rather than one file in about 4.5 s.
+
+M1, crud only. Clean `storm_tests` build (`cmake --build --target clean`, then the storm_tests target), default
+`-j`, one run each:
+
+| group size | real | user | sys |
+|---|---:|---:|---:|
+| 0 | 136.9 s | 756.7 s | 50.9 s |
+| 8 | 137.8 s | 735.5 s | 50.6 s |
+
+The clean build did not get faster in wall time, and the user-CPU drop (about 21 s, -3%) is smaller
+than the serial replay predicts (about 35 s of crud CPU). Crud is 27 of the 164 `storm_tests` TUs at size 0
+(146 at size 8), and the build averaged about 5.3 cores busy (user time over real time), so a 35 s CPU saving is
+about 4-7 s of wall time at most. One run per arm cannot resolve a difference that small, so the
+clean-build delta is "no measurable change" here, not a verified speedup. Superseded by the WSL2 measurement above, which groups all five test directories and does show a wall-clock change.
+
 ### Splitting `shared/models.h` per model (#634) — rejected on probes, adopted on measurement
 
 Issue #634's proposal: every test TU parses 12 models and generates 49
@@ -1214,6 +1281,11 @@ python3 scripts/compile_time/time_trace.py \
 
 Both replay scripts refuse to run if `compile_commands.json` shows a
 compiler launcher, since timing through a cache measures nothing.
+
+**Timing a test TU needs one compile entry per test file** (#1031). Grouping is off by default, so a plain
+configure has them. After a configure with `-DSTORM_TEST_GROUP_SIZE=8` (what CI does), a grouped member has
+no entry of its own, and `time_trace.py` / `compile_time_probe.py` fail with a message that names this flag:
+reconfigure with `-DSTORM_TEST_GROUP_SIZE=0` first.
 
 `typed_test_cost.py` (second-backend cost: ~13%, not 2x) and `tu_ablation.py`
 (decomposing one TU by dropping bodies, merging blocks and neutering assertions)

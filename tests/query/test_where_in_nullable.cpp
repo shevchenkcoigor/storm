@@ -43,6 +43,18 @@ namespace {
         std::optional<bool>        opt_flag;
     };
 
+    // An FK to a model keyed by bool (#658). PrimaryKeyType rejects a bool key in any statement, so this
+    // pair has no runtime test: it only pins that the operand gate looks through an FK to the target's key.
+    struct BoolKeyed {
+        [[= storm::primary_assigned]] bool id{};
+        std::string                        label;
+    };
+
+    struct BoolKeyRef {
+        [[= storm::primary]] int    id{};
+        [[= storm::fk<>]] BoolKeyed keyed;
+    };
+
     constexpr std::string_view kUuidA = "11111111-1111-4111-8111-111111111111";
     constexpr std::string_view kUuidB = "22222222-2222-4222-8222-222222222222";
 
@@ -54,6 +66,7 @@ namespace {
 namespace fields {
 
     inline constexpr auto InNullableRow = storm::fields_of<::InNullableRow>;
+    inline constexpr auto BoolKeyRef    = storm::fields_of<::BoolKeyRef>;
 
 } // namespace fields
 
@@ -96,13 +109,13 @@ static_assert(CanInIsActive<bool>, ".in() on a bool column must compile");
 // bool is constructible from every scalar and pointer, unlike every other target type
 // (constructible_from<int, const char*> is false), so constructible_from alone would let
 // `.in("yes", nullptr, 3.7)` compile and bind 1, 0, 1 — the string's contents silently dropped.
-// InOperandFor requires a bool operand to be spelled bool.
+// BoolOperandFor requires a bool operand to be spelled bool.
 static_assert(!CanInIsActive<const char*>, ".in(\"yes\") on a bool column must not coerce to true");
 static_assert(!CanInIsActive<std::nullptr_t>, ".in(nullptr) on a bool column must be rejected");
 static_assert(!CanInIsActive<double>, ".in(3.7) on a bool column must be rejected");
 // ...and the carve-out must not leak to other targets: numeric narrowing stays allowed, matching
 // make_in_expr's documented truncate-on-overflow tradeoff (#610).
-static_assert(CanInScore<bool>, "an int column still accepts a bool operand — InOperandFor gates bool TARGETS only");
+static_assert(CanInScore<bool>, "an int column still accepts a bool operand — BoolOperandFor gates bool TARGETS only");
 
 // The optional unwrap (#625) meets the new bool arm: a nullable bool column takes plain bool
 // operands, and std::optional<bool> stays rejected — constructible_from<bool, optional<bool>> is
@@ -112,6 +125,51 @@ concept CanInOptFlag = requires(V v) { fields::InNullableRow.opt_flag.in(v); };
 static_assert(CanInOptFlag<bool>, ".in() on a nullable bool column must compile (#625)");
 static_assert(!CanInOptFlag<std::optional<bool>>, ".in(optional<bool>) must be rejected, not bind has_value()");
 static_assert(!CanInOptFlag<std::nullopt_t>, ".in(std::nullopt) on a nullable bool column must be rejected");
+
+// ── #658: comparisons on a bool column require a bool operand, as .in() does ───────────────────
+template <auto Column, typename V>
+concept CanCompareEqual = requires(V v) { Column == v; };
+template <auto Column, typename V>
+concept CanCompareNotEqual = requires(V v) { Column != v; };
+template <auto Column, typename V>
+concept CanOrderOrBetween = requires(V v) { Column > v; } || requires(V v) { Column >= v; } || requires(V v) {
+    Column < v;
+} || requires(V v) { Column <= v; } || requires(V v) { Column.between(v, v); };
+template <auto Column, typename V>
+concept CanCompareCollated = requires(V v) { Column.collate(storm::orm::utilities::Collate::Binary) == v; };
+
+template <auto Column, typename V>
+concept RejectsOperand = !CanCompareEqual<Column, V> && !CanCompareNotEqual<Column, V> &&
+                         !CanOrderOrBetween<Column, V> && !CanCompareCollated<Column, V>;
+template <auto Column, typename V>
+concept AcceptsOperand = CanCompareEqual<Column, V> && CanCompareNotEqual<Column, V> && CanCompareCollated<Column, V>;
+
+static_assert(RejectsOperand<fields::InNullableRow.is_active, const char*>, "bool == \"yes\" must be rejected (#658)");
+static_assert(RejectsOperand<fields::InNullableRow.is_active, std::string>);
+static_assert(RejectsOperand<fields::InNullableRow.is_active, std::string_view>);
+static_assert(RejectsOperand<fields::InNullableRow.is_active, std::nullptr_t>);
+static_assert(RejectsOperand<fields::InNullableRow.is_active, double>);
+static_assert(RejectsOperand<fields::InNullableRow.is_active, int>, "== 1 must be spelled == true (#658)");
+static_assert(RejectsOperand<fields::InNullableRow.is_active, std::optional<bool>>);
+static_assert(AcceptsOperand<fields::InNullableRow.is_active, bool>);
+static_assert(AcceptsOperand<fields::InNullableRow.is_active, const bool&>, "cv-ref must not hide a bool operand");
+
+static_assert(RejectsOperand<fields::InNullableRow.opt_flag, const char*>, "nullable bool column (#658)");
+static_assert(RejectsOperand<fields::InNullableRow.opt_flag, std::nullptr_t>);
+static_assert(RejectsOperand<fields::InNullableRow.opt_flag, double>);
+static_assert(RejectsOperand<fields::InNullableRow.opt_flag, int>);
+static_assert(RejectsOperand<fields::InNullableRow.opt_flag, std::optional<bool>>);
+static_assert(AcceptsOperand<fields::InNullableRow.opt_flag, bool>);
+static_assert(CanCompareEqual<fields::InNullableRow.opt_flag, std::nullopt_t>, "== nullopt is IS NULL, not a value");
+
+static_assert(RejectsOperand<fields::BoolKeyRef.keyed, const char*>, "FK to a bool-PK model (#658)");
+static_assert(RejectsOperand<fields::BoolKeyRef.keyed, int>);
+static_assert(AcceptsOperand<fields::BoolKeyRef.keyed, bool>);
+
+// Only bool COLUMNS are gated: a bool operand on an int column is #997's question, unchanged here.
+static_assert(CanCompareEqual<fields::InNullableRow.score, bool>);
+static_assert(CanCompareEqual<fields::InNullableRow.score, int>);
+static_assert(CanCompareEqual<fields::InNullableRow.nickname, const char*>);
 
 // Both in() requires-clauses changed, and #578 was exactly a Field/CollatedField body drift, so
 // pin the collated twin on a nullable column rather than trusting the two to stay in step.
@@ -277,6 +335,53 @@ TYPED_TEST(InNullableTest, InOnNullableBoolOmitsNullRow) {
     for (const auto& row : result.value()) {
         EXPECT_NE(row.id, 3) << "the NULL opt_flag row must not match IN";
     }
+}
+
+// #658: the comparisons that stay legal must still bind a real bool on both backends.
+namespace {
+
+    template <typename ConnType> auto matching_ids(const storm::orm::where::Expr& expr) -> std::vector<int> {
+        storm::QuerySet<InNullableRow, ConnType> qs;
+        auto result = qs.where(expr).template order_by<fields::InNullableRow.id>().select().execute();
+        EXPECT_TRUE(result.has_value()) << result.error().message();
+        std::vector<int> ids;
+        if (result.has_value()) {
+            for (const auto& row : result.value()) {
+                ids.push_back(row.id);
+            }
+        }
+        return ids;
+    }
+
+} // namespace
+
+TYPED_TEST(InNullableTest, CompareBoolColumnWithBool) {
+    EXPECT_EQ(matching_ids<TypeParam>(fields::InNullableRow.is_active == true), (std::vector{1, 3}));
+    EXPECT_EQ(matching_ids<TypeParam>(fields::InNullableRow.is_active == false), (std::vector{2}));
+    EXPECT_EQ(matching_ids<TypeParam>(fields::InNullableRow.is_active != true), (std::vector{2}));
+    EXPECT_EQ(matching_ids<TypeParam>(fields::InNullableRow.is_active != false), (std::vector{1, 3}));
+}
+
+// Row 3's opt_flag is NULL, so neither == nor != matches it.
+TYPED_TEST(InNullableTest, CompareNullableBoolColumnWithBoolOmitsNullRow) {
+    EXPECT_EQ(matching_ids<TypeParam>(fields::InNullableRow.opt_flag == true), (std::vector{1}));
+    EXPECT_EQ(matching_ids<TypeParam>(fields::InNullableRow.opt_flag == false), (std::vector{2}));
+    EXPECT_EQ(matching_ids<TypeParam>(fields::InNullableRow.opt_flag != true), (std::vector{2}));
+    EXPECT_EQ(matching_ids<TypeParam>(fields::InNullableRow.opt_flag != false), (std::vector{1}));
+    EXPECT_EQ(matching_ids<TypeParam>(fields::InNullableRow.opt_flag == std::nullopt), (std::vector{3}));
+}
+
+// HAVING takes the same Expr as where(), so the same gate and the same bind apply.
+TYPED_TEST(InNullableTest, HavingComparesBoolGroupKey) {
+    storm::QuerySet<InNullableRow, TypeParam> qs;
+    auto                                      result = qs.template group_by<fields::InNullableRow.is_active>()
+                          .having(fields::InNullableRow.is_active == true)
+                          .count()
+                          .execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_EQ(result.value().size(), 1U);
+    EXPECT_TRUE(std::get<0>(*result.value().begin()));
+    EXPECT_EQ(std::get<1>(*result.value().begin()), 2);
 }
 
 // The documented way to include NULL rows: IN alone never can.

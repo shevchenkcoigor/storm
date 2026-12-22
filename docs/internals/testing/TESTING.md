@@ -658,9 +658,59 @@ dropped the extra entries and the case passed while checking less than it said.
   tree that cannot be built: a leaf with the wrong number of values for its operator, a join missing a child or
   carrying a field of its own, an empty tree, or a node the root cannot reach (a subtree that would be dropped).
 
+## Grouped Test Sources (#1031)
+
+The test TUs of `tests/crud`, `tests/query`, `tests/schema`, `tests/db` and `tests/errors` can compile in
+groups instead of one TU per file. The members are each directory's `.cpp` files (sorted), cut into chunks of
+`STORM_TEST_GROUP_SIZE`; each chunk is a generated `build/.../tests/test_groups/<dir>_group_<n>.cpp` that
+`#include`s its members. A new file in one of these directories is picked up with no CMake edit.
+
+**Off by default.** `STORM_TEST_GROUP_SIZE` defaults to `0` (one TU per file), so a local configure,
+`commit.sh` and the compile-time scripts all see one compile entry per test file. **CI turns grouping on** with
+`-DSTORM_TEST_GROUP_SIZE=8` on the jobs that build and run `storm_tests`: the `test` matrix legs, except
+`ninja-debug / PG 14`, and the `coverage` job. The `ninja-debug / PG 14` leg stays ungrouped on purpose: it is
+the only CI job that builds **and runs** the ungrouped suite. The `clang-tidy` job and the weekly `clang-tidy-sweep` pass
+`-DSTORM_TEST_GROUP_SIZE=0` explicitly, because they read `compile_commands.json` per file and a grouped member
+has no entry of its own there. `bench-ratio` and `cold-cpm-configure` configure without building `storm_tests`,
+and `fuzz` has no tests, so they keep the default.
+
+Grouping is off locally because a group recompiles all its members when one of them changes, so a one-file
+rebuild gets slower (measured in [COMPILE_TIME.md](../performance/COMPILE_TIME.md#test-tus-compiled-in-groups-1031)).
+
+**Reproduce a CI grouping failure locally:** `cmake --preset ninja-debug -DSTORM_TEST_GROUP_SIZE=8`, then build
+`storm_tests`. Configure back with `-DSTORM_TEST_GROUP_SIZE=0` for everyday work.
+
+**Authoring hazards** (a group that breaks shows up as a compile error, except where noted):
+
+- **The same name in an anonymous namespace, or a `using`, in two members of one group** fails with
+  "redefinition of ...", because the group is one TU and its members share it. Give one of them a distinct name
+  (`CallerPlainPrimaryModel`, not a second `PlainPrimaryModel`), or move the shared helper into a `#pragma once`
+  header. Which names meet depends on the chunk: a new file can shift the chunks, so a clash can first appear
+  when a file is added, and only the size-8 build shows it.
+- **A textual `#include` after another member's `import storm;`** can fail: a libc++ header included textually
+  after `import storm;` (`plf_hive.h` pulls in `<ranges>`) gives "redefinition of concept `__zip_is_common`". The
+  generator hoists a member's includes that precede its first `import` to the top of the group, in member order.
+  An include after that first `import` stays in its member, so it is not hoisted.
+- **The `_pg` / `_sqlite` halves** (`#define STORM_SPLIT_TYPES`) stay one TU each: both include one `#pragma once`
+  body header, and in a shared TU the second half's tests vanish silently. CMake filters them out at configure time.
+- **Per-source properties do not reach a grouped member** (`SKIP_PRECOMPILE_HEADERS`, `OBJECT_DEPENDS`,
+  `COMPILE_OPTIONS`). A file that carries one is listed in `STORM_TEST_UNGROUPED` in `tests/CMakeLists.txt` with
+  its reason. A global-scope alias that clashes with a shared helper (`QuerySet`, `InsertStatement`) is the same
+  kind of failure, and that file goes on the list too.
+
+**Test placement** keeps groups small (see also step 1 of [Writing New Tests](#writing-new-tests)): put a new test
+into an existing file of the same topic. Make a new file only for a different model or import set, a
+`_pg`/`_sqlite` half, per-file compile flags, or a file that already takes about 10 s to compile. YAML versus C++
+is a matter of convenience, not of compile time.
+
+To confirm a grouped run lists every test, compare `storm_tests --gtest_list_tests | sort` from a size-0 build with
+the same from a size-8 build. Ignore the bytes inside `GetParam() = N-byte object <...>`: they are padding garbage.
+
 ## Writing New Tests
 
-1. **Create test file**: `tests/<category>/test_<feature>.cpp`
+1. **Pick the file first**: add the test to an existing `tests/<category>/test_<topic>.cpp` of the same topic.
+   Create `tests/<category>/test_<feature>.cpp` only for a different model or import set, a `_pg`/`_sqlite`
+   half, per-file compile flags, or a file already near ~10 s compile (see Grouped Test Sources above).
 2. **Include dependencies**:
    ```cpp
    #include <gtest/gtest.h>

@@ -24,6 +24,12 @@ import time
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 
+# Appended to every "source not in compile_commands.json" failure.
+MISSING_ENTRY_HINT = (
+    "grouped test sources (#1031) have no compile entry of their own (CI configures grouped): "
+    "reconfigure with -DSTORM_TEST_GROUP_SIZE=0 and rebuild")
+
+
 def safe_path(path) -> str:
     """Resolve a CLI-derived path, confined to this repository.
 

@@ -39,7 +39,7 @@ order the DDL clause emits) and `has_composite_pk_`, alongside the unchanged `pr
 (= the first element, so the ~13 files reading them are untouched). `schema.cppm` routes composite
 models past the single-PK branch and emits every part as a regular column plus one table-level
 `PRIMARY KEY (a, b)`, reusing the junction-table pattern; single-PK DDL is byte-identical.
-`needs_index` now excludes every PK member (the table-level key already indexes each part).
+`needs_auto_index` now excludes every PK member (the table-level key already indexes each part).
 New concept `ModelPrimaryKeyValid<T>` (ANDed into the `BaseStatement` constraint list next to
 `ModelAnnotationsValid`) rejects: `primary` + `primary_part`, `primary_autoincrement` +
 `primary_part`, exactly one `primary_part`, **two or more `primary`/`primary_autoincrement`
@@ -447,10 +447,6 @@ still assumed the single-column spelling; each was reproduced with a failing tes
 - **PostgreSQL placeholder translation** treated a backslash as an escape in every quoted string. It is
   an escape only inside `E'...'`; with `standard_conforming_strings=on` (the default) `'C:\'` is a
   complete string. Storm's own generated SQL binds its values, so only raw caller SQL could observe it.
-
-Known, not fixed here: a set-op over a plain-FK-joined operand reads its leading columns from the
-wrong positions (`setop.cppm`). (The whole-row `UPDATE ... SET` `<fk>_id` gap once listed here
-was #899, below.)
 
 ## #899 — composite-FK members in UPDATE and upsert SET lists
 

@@ -31,7 +31,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from compile_replay import REPO_ROOT, command_for, load_compile_db, safe_path  # noqa: E402
+from compile_replay import (  # noqa: E402
+    MISSING_ENTRY_HINT, REPO_ROOT, command_for, load_compile_db, safe_path)
 
 # The event kinds whose individual instances are worth naming: template
 # instantiation, class parsing, and constant evaluation (where consteval DDL
@@ -83,7 +84,7 @@ def capture(build_dir, source, trace_path):
     source_file = safe_path(pathlib.Path(REPO_ROOT) / source)
     entry = next((e for e in db if e["file"] == source_file), None)
     if entry is None:
-        return f"{source}: not in the compile database"
+        return f"{source}: not in the compile database; {MISSING_ENTRY_HINT}"
 
     cmd, cwd = command_for(entry)
     with tempfile.TemporaryDirectory() as tmp:

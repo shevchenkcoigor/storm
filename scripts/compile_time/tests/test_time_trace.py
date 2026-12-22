@@ -82,5 +82,17 @@ class TraceParsingTest(unittest.TestCase):
         self.assertIn("(1 events, filtered)", text)
 
 
+class MissingEntryHintTest(unittest.TestCase):
+    """A grouped test source (#1031) has no compile entry of its own; the failure must say how to get one."""
+
+    def test_a_source_absent_from_the_database_names_the_size_zero_configure(self):
+        with testing.scratch_dir_in_repo("time_trace_hint_") as build:
+            (build / "compile_commands.json").write_text("[]")
+            message = time_trace.capture(str(build.relative_to(testing.REPO_ROOT)),
+                                         "tests/crud/test_select.cpp", str(build / "trace.json"))
+            self.assertIn("not in the compile database", message)
+            self.assertIn("-DSTORM_TEST_GROUP_SIZE=0", message)
+
+
 if __name__ == "__main__":
     unittest.main()

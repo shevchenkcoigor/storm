@@ -513,6 +513,15 @@ FK whose target lacks a PK fails at the call site (single-level — never recurs
 target's own FKs). `ON UPDATE` is not emitted (identity PKs never change). See
 [docs/guide/features/REFERENTIAL_INTEGRITY.md](docs/guide/features/REFERENTIAL_INTEGRITY.md).
 
+**Index names are distinct per model (#1026)**: a model with two equal index names is a compile error (**BREAKING**)
+(`ModelIndexNamesValid<T>`, on `SchemaStatement<T>` — the only place that emits them — not `BaseStatement`).
+`IF NOT EXISTS` silently skipped the second one, so a `UniqueIndex<x>` over an `indexed`/`unique` field or a
+composite-key FK never existed. Also covers `Index<x>` + `UniqueIndex<x>`, `UniqueIndex<a, b>` vs an indexed
+`a_b`, and PostgreSQL's 63-byte cut. A single-column FK is fine (`idx_t_owner_id` vs `idx_t_owner`). Names are
+written only by `storm::meta::append_auto_index_name<Owner>` / `append_declared_index_name<Owner>`
+(`field_attr.cppm`); existing names did not change. See
+[docs/guide/features/INDEXES.md](docs/guide/features/INDEXES.md#index-names-must-be-distinct).
+
 **Many-to-many (#203)**: `[[= many_to_many<>]]` (auto junction `<Owner>_<field>` — named per m2m member, #738 —
 one junction table per field, even for two fields to the same related type; **BREAKING** (#738): it was
 `<Owner>_<Related>`, so an existing database renames each junction; colliding or >63-byte junction names
@@ -896,6 +905,10 @@ STORM_PG_CONNSTR="host=/var/run/postgresql dbname=storm_db user=storm_db" \
 # (-DSTORM_TEST_SHARDS=0 restores them). CI uses ctest via `--test-dir` with its
 # own connstr and GTEST_SHUFFLE=1. The preset pins the Linux socket; on macOS use
 # `STORM_PG_CONNSTR="host=/tmp ..." ctest --test-dir build/debug -j 8`.
+# Test TUs compile in groups only in CI (#1031): STORM_TEST_GROUP_SIZE defaults to 0 (one TU per file,
+# which scripts/compile_time/*.py need); CI configures 8 on the jobs that build and run
+# storm_tests, except the PG 14 leg (the only one that builds and runs the ungrouped suite). Reproduce a
+# CI grouping failure with `cmake --preset ninja-debug -DSTORM_TEST_GROUP_SIZE=8`.
 ctest --preset ninja-debug
 
 # SQLite only
@@ -910,6 +923,10 @@ See [docs/internals/testing/TESTING.md](docs/internals/testing/TESTING.md) for P
 ### Thorough Testing Checklist
 
 Every new feature or modification MUST include thorough tests covering these categories:
+
+**Where a test goes**: add it to an existing file of the same topic (`tests/<category>/test_<topic>.cpp`).
+A new file is for a different model or import set, a `_pg`/`_sqlite` half, per-file compile flags, or a
+file already near ~10 s compile. YAML versus C++ is a matter of convenience, not compile time.
 
 #### Expression/Filter Features (WHERE, HAVING, future clauses)
 - **All 6 comparison operators**: `==`, `!=`, `>`, `>=`, `<`, `<=`

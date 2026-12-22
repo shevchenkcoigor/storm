@@ -552,6 +552,12 @@ export namespace storm::meta {
             column_name_chars<Member>.data(), column_name_chars<Member>.size()
     };
 
+    namespace detail {
+        template <typename T>
+        inline constexpr std::size_t primary_part_count_v =
+                static_cast<std::size_t>(std::ranges::count_if(data_members_of_v<T>, is_primary_part_member));
+    } // namespace detail
+
     // How many columns `member` occupies. 1 for an ordinary column and for an FK to a
     // single-PK target ("<member>_id"); N for an FK whose target has an N-part composite
     // primary key, which spreads over "<member>_<part>" columns — there is NO "<member>_id"
@@ -575,13 +581,10 @@ export namespace storm::meta {
         if (is_optional_type(target)) {
             target = std::meta::dealias(std::meta::template_arguments_of(target)[0]);
         }
-        std::size_t parts = 0;
-        for (const std::meta::info target_member :
-             std::meta::nonstatic_data_members_of(target, std::meta::access_context::unchecked())) {
-            if (is_primary_part_member(target_member)) {
-                ++parts;
-            }
-        }
+        // Through a variable template, not nonstatic_data_members_of(target): when the member's
+        // type is named through a using-declaration, clang-p2996 crashes on that query. The
+        // template argument is the plain type (#1026). It also counts once per target (#694).
+        const auto parts = memoised<std::size_t>(^^detail::primary_part_count_v, {target});
         return parts == 0 ? 1 : parts; // 0 parts == a single `primary` target
     }
 
@@ -602,6 +605,47 @@ export namespace storm::meta {
     // a failed constraint reports the concept instead of an opaque function call.
     template <std::meta::info Member>
     concept SingleColumnMember = is_single_column_member(Member);
+
+    // ---- Index names (#1026) ---------------------------------------------------------
+    // The ONE place they are written: the schema DDL emits them and ModelIndexNamesValid
+    // compares them, so the check covers exactly the names the database sees.
+    inline constexpr std::string_view index_name_prefix = "idx_";
+
+    // True when Storm creates an index for `member` by itself: indexed, unique or an FK,
+    // but no primary-key member — the PRIMARY KEY already carries an implicit unique index
+    // (for a composite key, over its leftmost prefix, #500).
+    consteval auto needs_auto_index(std::meta::info member) -> bool {
+        return !is_primary_member(member) && (is_fk_field(member) || is_indexed(member) || is_unique(member));
+    }
+
+    // Name of that automatic index, quoted: "idx_<owner>_<member>", plus the historical
+    // "_id" suffix for a single-column FK. A composite FK's index covers all its key-part
+    // columns, so it is named after the bare member.
+    template <typename Owner> consteval void append_auto_index_name(auto& buf, std::meta::info member) {
+        const bool has_id_suffix = is_fk_field(member) && is_single_column_member(member);
+        append_identifier(
+                buf,
+                index_name_prefix,
+                std::meta::identifier_of(^^Owner),
+                "_",
+                std::meta::identifier_of(member),
+                has_id_suffix ? fk_id_suffix : std::string_view{}
+        );
+    }
+
+    // Name of a declared Index<>/UniqueIndex<>, quoted: "idx_<owner>_<f1>_<f2>…" from the
+    // bare member names (no "_id" for an FK).
+    template <typename Owner>
+    consteval void append_declared_index_name(auto& buf, std::span<const std::meta::info> fields) {
+        buf.append(identifier_quote);
+        buf.append(index_name_prefix);
+        append_identifier_text(buf, std::meta::identifier_of(^^Owner));
+        for (const std::meta::info field : fields) {
+            buf.append("_");
+            append_identifier_text(buf, std::meta::identifier_of(field));
+        }
+        buf.append(identifier_quote);
+    }
 
     // Composite-aware sibling of append_column_name/column_name_size (#422, widened
     // #504). A single-column FK target degenerates to EXACTLY append_column_name's

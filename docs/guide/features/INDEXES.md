@@ -17,8 +17,8 @@ struct Person {
 
 | Tag | Effect |
 |---|---|
-| `unique` | `CREATE UNIQUE INDEX IF NOT EXISTS idx_<field> ON <table>(<field>)` |
-| `indexed` | `CREATE INDEX IF NOT EXISTS idx_<field> ON <table>(<field>)` |
+| `unique` | `CREATE UNIQUE INDEX IF NOT EXISTS "idx_<table>_<field>" ON "<table>"("<field>")` |
+| `indexed` | `CREATE INDEX IF NOT EXISTS "idx_<table>_<field>" ON "<table>"("<field>")` |
 
 Foreign-key fields (`[[= fk<>]]`) are indexed automatically — no `indexed`/`unique`
 tag needed — because JOINs and cascade deletes both hit the FK column:
@@ -26,7 +26,7 @@ tag needed — because JOINs and cascade deletes both hit the FK column:
 ```cpp
 struct Message {
     [[= primary]] int id;
-    [[= fk<>]] Person sender;   // implicit CREATE INDEX idx_sender_id ON Message(sender_id)
+    [[= fk<>]] Person sender;   // implicit CREATE INDEX "idx_message_sender_id" ON "message"("sender_id")
 };
 ```
 
@@ -60,7 +60,7 @@ struct Enrollment {
 ```
 
 ```sql
-CREATE UNIQUE INDEX IF NOT EXISTS "idx_enrollment_student_id_course_id"
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_enrollment_student_course"
     ON "enrollment"("student_id", "course_id")
 ```
 
@@ -94,6 +94,42 @@ opt-in sidesteps this entirely — `storm::Indexes<T>` picks it up via a `requir
 T::storm_indexes; }` constraint — and is the only supported way to declare composite indexes.
 A model with no `storm_indexes` typedef simply has no composite indexes (the default
 `Indexes<T>::type` is an empty `std::tuple<>`).
+
+## Index names must be distinct
+
+Indexes are created with `IF NOT EXISTS`, the automatic single-column ones first. If a
+declared index had the same name as an earlier one, the database would silently skip it: a
+skipped `UniqueIndex` accepts duplicate rows, and `on_conflict<>()` over its fields fails at
+runtime. A model whose index names repeat is therefore a **compile-time error**
+(`ModelIndexNamesValid<T>`, a constraint on `SchemaStatement<T>`, #1026).
+
+| Index | Name |
+|---|---|
+| `indexed` / `unique` field | `idx_<table>_<field>` |
+| FK to a single-column key | `idx_<table>_<field>_id` |
+| FK to a composite key | `idx_<table>_<field>` |
+| `Index<>` / `UniqueIndex<>` | `idx_<table>_<f1>_<f2>…` (field names, no `_id`) |
+
+```cpp
+struct Ticket {
+    [[= primary]] int id;
+    [[= indexed]] int code;
+    using storm_indexes = std::tuple<UniqueIndex<^^Ticket::code>>;  // ❌ both "idx_ticket_code"
+};
+```
+
+What is rejected, and what to write instead:
+
+- `Index<x>` / `UniqueIndex<x>` over an `indexed` or `unique` field, or over an FK to a
+  composite key: use the annotation alone, `[[= unique]]` for a unique index (it also works
+  next to `fk<>`).
+- `Index<x>` together with `UniqueIndex<x>`: keep the unique one.
+- Joined names that meet, such as `UniqueIndex<a, b>` and an `indexed` field `a_b`: rename the field.
+- Names equal in their first 63 bytes, where PostgreSQL cuts an identifier (checked on SQLite too).
+
+`UniqueIndex<x>` over an FK to a single-column key is fine: the automatic index name ends in `_id`.
+Only names inside one model are compared. Index names are shared by the whole database
+schema, so two models can still meet (`A` with a field `b_c` and `A_b` with a field `c`).
 
 ## Where indexes are created
 
