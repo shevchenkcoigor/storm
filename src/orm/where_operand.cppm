@@ -133,22 +133,6 @@ export namespace storm::orm::where {
 
     template <std::meta::info MemberInfo> using InTargetType = typename[:in_target_pk_info<MemberInfo>().value():];
 
-    // Per-operand gate for in(). `constructible_from` alone is a tight gate for every other
-    // target type — constructible_from<int, const char*> and constructible_from<UUID, int> are
-    // both FALSE — but bool is constructible from essentially every scalar and pointer, so
-    // `.in("yes", nullptr, 3.7)` on a bool column would compile and make_in_expr's
-    // static_cast<bool> would bind 1, 0, 1: the string's CONTENTS silently discarded, every
-    // non-null pointer TRUE. Text and bind count stay internally consistent, so nothing
-    // downstream can catch it — the query just selects a row set nobody wrote. Require a bool
-    // operand to be spelled bool. Narrowing conversions between NUMERIC types stay allowed,
-    // matching make_in_expr's documented truncate-on-overflow tradeoff (#610) — except on a
-    // full_unsigned column, which takes an unsigned integer only (#924).
-    template <std::meta::info MemberInfo, typename V>
-    concept InOperandFor =
-            std::constructible_from<InTargetType<MemberInfo>, V> &&
-            (!std::same_as<InTargetType<MemberInfo>, bool> || std::same_as<std::remove_cvref_t<V>, bool>) &&
-            FullUnsignedOperandFor<MemberInfo, V>;
-
     // The column's own type for comparison purposes (#622): a plain member's declared type, or —
     // for a single-column FK member — the FK TARGET's primary-key type, reusing in_target_pk_info
     // above (#610's lookup for in()). Falls back to the member's own declared type when the
@@ -156,12 +140,12 @@ export namespace storm::orm::where {
     // member (comparison methods stay gated by ComparableOperand separately).
     //
     // Since #625 the non-FK branch unwraps std::optional, so this now always yields an unwrapped
-    // type. That is a no-op for both consumers — normalize_column_operand's `Unwrapped` alias and
-    // ColumnIsUuid each apply optional_inner_type_t themselves, which is idempotent — so the
-    // comparison path is unchanged. Note the FALLBACK branch below still returns the declared
-    // type verbatim; it is reached only when HasInTargetType is false — an FK to a composite or
-    // PK-less target, whose declared type may still be std::optional<Model>. Both consumers
-    // unwrap that themselves, so do not add one that assumes an already-unwrapped type here.
+    // type. That is a no-op for every consumer — normalize_column_operand's `Unwrapped` alias,
+    // ColumnIsUuid and ColumnIsBool each apply optional_inner_type_t themselves, which is
+    // idempotent — so the comparison path is unchanged. Note the FALLBACK branch below still
+    // returns the declared type verbatim; it is reached only when HasInTargetType is false — an FK
+    // to a composite or PK-less target, whose declared type may still be std::optional<Model>.
+    // Every consumer unwraps that itself, so do not add one that assumes an unwrapped type here.
     template <std::meta::info MemberInfo> consteval auto comparison_column_info() -> std::meta::info {
         if constexpr (HasInTargetType<MemberInfo>) {
             return in_target_pk_info<MemberInfo>().value();
@@ -171,12 +155,32 @@ export namespace storm::orm::where {
     }
     template <std::meta::info MemberInfo> using ComparisonColumnType = typename[:comparison_column_info<MemberInfo>():];
 
+    // The column's comparison type with std::optional unwrapped: what the column gates test.
+    template <std::meta::info MemberInfo>
+    using ColumnValueType = utilities::optional_inner_type_t<std::remove_cvref_t<ComparisonColumnType<MemberInfo>>>;
+
     // True when the column's own type (FK-target-aware) is a (nullable) storm::UUID — a direct
     // member or a single-column FK to a UUID-PK model alike (#622).
     template <std::meta::info MemberInfo>
-    concept ColumnIsUuid = std::is_same_v<
-            utilities::optional_inner_type_t<std::remove_cvref_t<ComparisonColumnType<MemberInfo>>>,
-            utilities::UUID>;
+    concept ColumnIsUuid = std::is_same_v<ColumnValueType<MemberInfo>, utilities::UUID>;
+
+    // True when the column's own type (FK-target-aware) is a (nullable) bool.
+    template <std::meta::info MemberInfo>
+    concept ColumnIsBool = std::same_as<ColumnValueType<MemberInfo>, bool>;
+
+    // A bool column takes an operand spelled bool, any other column is unaffected. Shared by in()
+    // (#625) and the comparison operators (#658): bool is constructible from essentially every scalar
+    // and pointer, so `.in("yes", nullptr, 3.7)` would bind 1, 0, 1, and `== "yes"` would bind TEXT.
+    template <std::meta::info MemberInfo, typename V>
+    concept BoolOperandFor = !ColumnIsBool<MemberInfo> || std::same_as<std::remove_cvref_t<V>, bool>;
+
+    // Per-operand gate for in(): the value converts to the column's type. Narrowing between
+    // NUMERIC types stays allowed, matching make_in_expr's documented truncate-on-overflow
+    // tradeoff (#610) — except on a full_unsigned column, which takes an unsigned integer only
+    // (#924), and on a bool column, which takes a bool only (BoolOperandFor).
+    template <std::meta::info MemberInfo, typename V>
+    concept InOperandFor = std::constructible_from<InTargetType<MemberInfo>, V> && BoolOperandFor<MemberInfo, V> &&
+                           FullUnsignedOperandFor<MemberInfo, V>;
 
     // The value a WHERE/HAVING comparison against MemberInfo's column stores and binds: the
     // stored text for a full_unsigned column (#924), otherwise normalize_column_operand against
