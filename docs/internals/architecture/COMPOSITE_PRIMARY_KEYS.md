@@ -39,7 +39,7 @@ order the DDL clause emits) and `has_composite_pk_`, alongside the unchanged `pr
 (= the first element, so the ~13 files reading them are untouched). `schema.cppm` routes composite
 models past the single-PK branch and emits every part as a regular column plus one table-level
 `PRIMARY KEY (a, b)`, reusing the junction-table pattern; single-PK DDL is byte-identical.
-`needs_index` now excludes every PK member (the table-level key already indexes each part).
+`needs_auto_index` now excludes every PK member (the table-level key already indexes each part).
 New concept `ModelPrimaryKeyValid<T>` (ANDed into the `BaseStatement` constraint list next to
 `ModelAnnotationsValid`) rejects: `primary` + `primary_part`, `primary_autoincrement` +
 `primary_part`, exactly one `primary_part`, **two or more `primary`/`primary_autoincrement`

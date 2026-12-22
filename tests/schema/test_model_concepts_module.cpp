@@ -3,6 +3,7 @@
 
 import std;
 import storm_orm_field_attr;
+import storm_orm_indexes;       // UniqueIndex<> for the #1026 index-name model
 import storm_orm_relation_meta; // many_to_many<> for the #738 junction-name model
 import storm_orm_utilities;
 import storm_orm_model_concepts;
@@ -34,7 +35,7 @@ namespace {
     concept AllModelConcepts =
             ModelWithPrimaryKey<T> && PrimaryKeyType<T> && ModelStorageAnnotated<T> && ModelFkPoliciesValid<T> &&
             ModelAnnotationsValid<T> && ModelMaxLengthValid<T> && ModelPrimaryKeyValid<T> && ModelTimestampPkValid<T> &&
-            ModelPrimaryKeyPartLimit<T> && ModelM2MJunctionNamesValid<T>;
+            ModelPrimaryKeyPartLimit<T> && ModelM2MJunctionNamesValid<T> && ModelIndexNamesValid<T>;
 
     static_assert(AllModelConcepts<SinglePk>, "single integer PK must satisfy every model concept");
     static_assert(AllModelConcepts<CompositePk>, "composite PK must satisfy every model concept");
@@ -106,6 +107,13 @@ namespace {
         [[= storm::meta::many_to_many<>]] std::vector<M2MTarget> tags;
     };
     static_assert(!ModelM2MJunctionNamesValid<CaseCollidingM2M>);
+
+    struct IndexNameTwice {
+        [[= storm::meta::primary]] int id{};
+        [[= storm::meta::indexed]] int code{};
+        using storm_indexes = std::tuple<storm::UniqueIndex<^^IndexNameTwice::code>>;
+    };
+    static_assert(!ModelIndexNamesValid<IndexNameTwice>);
 } // namespace
 
 TEST(ModelConceptsModule, LeafModuleExposesModelConcepts) {

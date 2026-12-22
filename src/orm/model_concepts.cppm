@@ -3,7 +3,7 @@ module;
 // Model-validation concepts and the reflection helpers they rest on, split out of
 // storm_orm_statements_base so code that only needs to ask "is this a valid model?"
 // (storm_model, concept tests) does not import the whole statement hub. Depends only on
-// the dependency-free leaves (field_attr, relation_meta, utilities); base.cppm
+// the dependency-free leaves (field_attr, indexes, relation_meta, utilities); base.cppm
 // re-exports this module, so every statement module keeps seeing these names unchanged.
 
 #ifdef STORM_CLANG_TIDY
@@ -16,6 +16,7 @@ import std;
 import storm_std_meta;
 
 import storm_orm_field_attr;
+import storm_orm_indexes; // indexes_t<T> — read by ModelIndexNamesValid (#1026)
 import storm_orm_relation_meta;
 import storm_orm_utilities;
 
@@ -680,6 +681,60 @@ export namespace storm::orm::statements {
         }
         return true;
     }();
+
+    // True when every index the schema creates for T has its own name — see
+    // ModelIndexNamesValid. Names are compared as PostgreSQL stores them: cut to
+    // max_identifier_bytes.
+    template <typename T> consteval auto index_names_distinct() -> bool {
+        std::vector<std::string> names;
+        const auto               add = [&names](std::string name) {
+            name.resize(std::min(name.size(), storm::meta::identifier_quote.size() + max_identifier_bytes));
+            if (std::ranges::find(names, name) != names.end()) {
+                return false;
+            }
+            names.emplace_back(std::move(name));
+            return true;
+        };
+        for (const std::meta::info m : storm::meta::data_members_of_v<T>) {
+            // A relation container is not a column, so the DDL never indexes it.
+            if (storm::meta::is_relation_field(m) || !storm::meta::needs_auto_index(m)) {
+                continue;
+            }
+            std::string name;
+            storm::meta::append_auto_index_name<T>(name, m);
+            if (!add(std::move(name))) {
+                return false;
+            }
+        }
+        const auto add_declared = [&add]<typename IdxType>() {
+            std::string name;
+            storm::meta::append_declared_index_name<T>(name, IdxType::fields);
+            return add(std::move(name));
+        };
+        return [&add_declared]<typename... Idxs>(std::type_identity<std::tuple<Idxs...>> /*unused*/) {
+            return (add_declared.template operator()<Idxs>() && ...);
+        }(std::type_identity<storm::indexes_t<T>>{});
+    }
+
+    // Evaluated once per T (#686): clang does not memoise consteval calls.
+    template <typename T> inline constexpr bool index_names_distinct_v = index_names_distinct<T>();
+
+    // Concept: all index names of T are distinct (#1026) — the automatic ones (indexed /
+    // unique / fk<> members) and the declared Index<>/UniqueIndex<> ones.
+    //
+    // Indexes are created with IF NOT EXISTS, automatic ones first, so of two equal names
+    // only the first is created and the other is silently skipped. When the skipped one is
+    // a UniqueIndex<>, duplicate rows are accepted and ON CONFLICT over its columns fails
+    // at runtime. Equal names come from:
+    //   * Index<x>/UniqueIndex<x> over an `indexed`/`unique` x or an FK to a composite key
+    //     (a single-column FK is safe: "idx_t_owner_id" vs "idx_t_owner");
+    //   * Index<x> together with UniqueIndex<x>;
+    //   * joined names: UniqueIndex<a, b> and an `indexed` member a_b;
+    //   * names equal up to PostgreSQL's 63-byte cut. Checked on SQLite too (which has no
+    //     limit), so a model is valid or invalid the same way on both backends.
+    // Names are per model; two MODELS whose index names meet are not detected here.
+    template <typename T>
+    concept ModelIndexNamesValid = index_names_distinct_v<T>;
 
     // A whole-row UPDATE needs at least one column to SET (#744). Every primary-key part is
     // excluded from the SET list (#501) and relation containers are not columns (#485), so a
