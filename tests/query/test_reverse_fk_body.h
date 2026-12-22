@@ -361,4 +361,145 @@ TYPED_TEST(ReverseFKDisambigTest, SelectorDisambiguatesFkInAggregate) {
     EXPECT_EQ(*left_by_reviewer, 4);
 }
 
+// ============================================================================
+// Selectors without a reverse_fk container (#1047): a query that returns base
+// entities has nowhere to put the related rows. QuerySet rejects it at compile time
+// (test_reverse_fk_sqlite.cpp); a Query built on the statement reports an error.
+// ============================================================================
+
+namespace {
+
+template <typename Result> void expect_missing_container_error(const Result &result) {
+    ASSERT_FALSE(result.has_value());
+    EXPECT_TRUE(result.error().message().contains("reverse_fk")) << result.error().message();
+}
+
+template <typename Query> void expect_rows_yields_only_missing_container_error(Query query) {
+    int yielded = 0;
+    for (auto &&row : query.rows()) {
+        ++yielded;
+        expect_missing_container_error(row);
+    }
+    EXPECT_EQ(yielded, 1);
+}
+
+} // namespace
+
+// No selector has a container: RfReporter declares none.
+TYPED_TEST(ReverseFKDisambigTest, SelectWithoutContainerIsAnError) {
+    auto all = (SelectStatement<RfReporter, TypeParam>{}).all();
+    expect_missing_container_error(all.template join<fields::RfBug.author>().execute());
+    expect_missing_container_error(all.template left_join<fields::RfBug.author>().execute());
+    expect_missing_container_error(all.template join<fields::RfBug.author, fields::RfBug.reviewer>().execute());
+}
+
+TYPED_TEST(ReverseFKDisambigTest, FirstWithoutContainerIsAnError) {
+    auto all = (SelectStatement<RfReporter, TypeParam>{}).all();
+    expect_missing_container_error(all.template join<fields::RfBug.author>().first().execute());
+    expect_missing_container_error(all.template left_join<fields::RfBug.author>().first().execute());
+    // The join may also be added after first(), which has a fast path for plain queries.
+    expect_missing_container_error(all.first().template join<fields::RfBug.author>().execute());
+}
+
+TYPED_TEST(ReverseFKDisambigTest, GetWithoutContainerIsAnError) {
+    auto all = (SelectStatement<RfReporter, TypeParam>{}).all();
+    expect_missing_container_error(all.template join<fields::RfBug.author>().get().execute());
+    expect_missing_container_error(all.template left_join<fields::RfBug.author>().get().execute());
+    expect_missing_container_error(all.get().template join<fields::RfBug.author>().execute());
+}
+
+TYPED_TEST(ReverseFKDisambigTest, RowsWithoutContainerIsAnError) {
+    auto all = (SelectStatement<RfReporter, TypeParam>{}).all();
+    expect_rows_yields_only_missing_container_error(all.template join<fields::RfBug.author>());
+    expect_rows_yields_only_missing_container_error(all.template left_join<fields::RfBug.author>());
+}
+
+TYPED_TEST(ReverseFKDisambigTest, ToSqlWithoutContainerIsAnError) {
+    auto joined = (SelectStatement<RfReporter, TypeParam>{}).all().template join<fields::RfBug.author>();
+    expect_missing_container_error(joined.to_sql());
+    expect_missing_container_error(joined.first().to_sql());
+    expect_missing_container_error(joined.get().to_sql());
+}
+
+// Only one of two selectors has a container: RfPerson collects tasks, not memos.
+template <typename ConnType> class ReverseFKPartialContainerTest : public ReverseFKTest<ConnType> {
+  public:
+    void on_after_setup(const std::shared_ptr<ConnType> &conn) override {
+        ASSERT_TRUE((storm::test::ensure_tables<ConnType, RfMemo>(conn)));
+        ReverseFKTest<ConnType>::on_after_setup(conn);
+        RfMemo const memo{.body = "M1", .author = {.id = 2}};
+        ASSERT_TRUE((InsertStatement<RfMemo, ConnType>{}).query(memo).execute().has_value());
+    }
+
+    static auto inner() {
+        return (SelectStatement<RfPerson, ConnType>{})
+            .all()
+            .template join<fields::RfPerson.tasks, fields::RfMemo.author>();
+    }
+    static auto left() {
+        return (SelectStatement<RfPerson, ConnType>{})
+            .all()
+            .template left_join<fields::RfPerson.tasks, fields::RfMemo.author>();
+    }
+};
+TYPED_TEST_SUITE(ReverseFKPartialContainerTest, STORM_SPLIT_TYPES, STORM_SPLIT_TYPE_NAMES);
+
+TYPED_TEST(ReverseFKPartialContainerTest, SelectIsAnError) {
+    expect_missing_container_error(TestFixture::inner().execute());
+    expect_missing_container_error(TestFixture::left().execute());
+}
+
+TYPED_TEST(ReverseFKPartialContainerTest, FirstIsAnError) {
+    expect_missing_container_error(TestFixture::inner().first().execute());
+    expect_missing_container_error(TestFixture::left().first().execute());
+}
+
+TYPED_TEST(ReverseFKPartialContainerTest, GetIsAnError) {
+    // One matching person, so only the missing container can fail get().
+    expect_missing_container_error(TestFixture::inner().where(fields::RfPerson.id == 2).get().execute());
+    expect_missing_container_error(TestFixture::left().where(fields::RfPerson.id == 2).get().execute());
+}
+
+TYPED_TEST(ReverseFKPartialContainerTest, RowsIsAnError) {
+    expect_rows_yields_only_missing_container_error(TestFixture::inner());
+    expect_rows_yields_only_missing_container_error(TestFixture::left());
+}
+
+TYPED_TEST(ReverseFKPartialContainerTest, ToSqlIsAnError) {
+    expect_missing_container_error(TestFixture::inner().to_sql());
+}
+
+// Bob alone has both a task and a memo.
+TYPED_TEST(ReverseFKPartialContainerTest, AggregatesAndProjectionsStillWork) {
+    auto inner_count = TestFixture::inner().count().execute();
+    ASSERT_TRUE(inner_count.has_value()) << inner_count.error().message();
+    EXPECT_EQ(*inner_count, 1);
+
+    auto left_count = TestFixture::left().count().execute();
+    ASSERT_TRUE(left_count.has_value()) << left_count.error().message();
+    EXPECT_EQ(*left_count, 4); // Alice twice (2 tasks), Bob, Carol
+
+    auto names = TestFixture::inner().template distinct<fields::RfPerson.name>().execute();
+    ASSERT_TRUE(names.has_value()) << names.error().message();
+    ASSERT_EQ(names->size(), 1U);
+    EXPECT_EQ(*names->begin(), "Bob");
+
+    auto ids = TestFixture::inner().template values<fields::RfPerson.id>().execute();
+    ASSERT_TRUE(ids.has_value()) << ids.error().message();
+    ASSERT_EQ(ids->size(), 1U);
+    EXPECT_EQ(*ids->begin(), 2);
+}
+
+// A selector of another model selects entities when the base model has a container for it.
+TYPED_TEST(ReverseFKTest, CrossModelSelectorFillsItsContainer) {
+    auto rows = (SelectStatement<RfPerson, TypeParam>{})
+                    .all()
+                    .template join<fields::RfTask.assignee>()
+                    .template order_by<fields::RfPerson.id>()
+                    .execute();
+    ASSERT_TRUE(rows.has_value()) << rows.error().message();
+    ASSERT_EQ(rows->size(), 2U);
+    TestFixture::expect_alice_then_bob(*rows);
+}
+
 // NOLINTEND(misc-const-correctness)

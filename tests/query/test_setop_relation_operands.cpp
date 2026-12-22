@@ -312,6 +312,21 @@ TYPED_TEST(SetOpReverseFkOperandMultiplicityTest, PlainOperandCombinesWithLeftRe
     expect_keys(query, &RfPerson::id, {1, 2, 3, 3});
 }
 
+// #1047: RfPerson has a container for tasks but none for memos, so the joined set cannot select();
+// it is still an operand, on either side. Only Bob(2) has both a task and a memo.
+TYPED_TEST(SetOpReverseFkOperandMultiplicityTest, PartialContainerOperandCombinesWithPlainOperand) {
+    ASSERT_TRUE((storm::test::ensure_tables<TypeParam, RfMemo>()));
+    RfMemo const memo{.body = "M1", .author = {.id = 2}};
+    ASSERT_TRUE((QuerySet<RfMemo, TypeParam>{}).insert(memo).execute().has_value());
+
+    auto partial = this->qs().template join<fields::RfPerson.tasks, fields::RfMemo.author>();
+    auto plain   = this->qs().where(fields::RfPerson.id == 3);
+    auto left    = partial.union_(plain);
+    expect_keys(left, &RfPerson::id, {2, 3});
+    auto right = plain.union_(partial);
+    expect_keys(right, &RfPerson::id, {2, 3});
+}
+
 // The operand selects RfPerson's columns only, under DISTINCT: one row per base entity.
 TYPED_TEST(SetOpReverseFkOperandMultiplicityTest, OperandSelectsDistinctBaseColumns) {
     auto query = this->qs().template join<fields::RfPerson.tasks>().union_(this->qs());

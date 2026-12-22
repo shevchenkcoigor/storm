@@ -171,7 +171,7 @@ namespace storm::orm::query_builder {
             }
         }
 
-        template <typename WhereModel> static auto apply_where(QuerySet<Model, ConnType>& qs) -> void {
+        template <typename WhereModel> static auto apply_where(auto& qs) -> void {
             if constexpr (spec.where.enabled) {
                 // The class constraint checked the base model; a WHERE on a related model reads
                 // its values as that model's field types.
@@ -191,9 +191,10 @@ namespace storm::orm::query_builder {
             return ^^QuerySet<Model, ConnType>::template join<FKs...>;
         }
 
-        template <auto... FKs> static auto dispatch_join_type(auto& qs) -> void {
+        // Returned, not assigned: a join may change the QuerySet's type (#1047).
+        template <auto... FKs> static auto dispatch_join_type(const auto& qs) {
             constexpr auto method = resolve_join<FKs...>();
-            qs                    = qs.[:method:]();
+            return qs.[:method:]();
         }
 
         // Member I of the join, as fk_resolver reads its name. A resolver that returns a null info for
@@ -207,11 +208,13 @@ namespace storm::orm::query_builder {
             return member;
         }
 
-        static auto apply_join(auto& qs) -> void {
+        static auto apply_join(const auto& qs) {
             if constexpr (spec.join.enabled) {
-                [&]<std::size_t... Is>(std::index_sequence<Is...>) {
-                    dispatch_join_type<selector_for<join_member<Is>()>()...>(qs);
+                return [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+                    return dispatch_join_type<selector_for<join_member<Is>()>()...>(qs);
                 }(std::make_index_sequence<spec.join.member_count()>{});
+            } else {
+                return qs;
             }
         }
 
@@ -437,9 +440,8 @@ namespace storm::orm::query_builder {
 
         // WhereModel defaults to Model. Pass a related model type for JOIN tests
         // where WHERE conditions live on the joined table rather than Model.
-        template <typename WhereModel = Model> static auto build_qs() -> QuerySet<Model, ConnType, true> {
-            QuerySet<Model, ConnType> qs;
-            apply_join(qs);
+        template <typename WhereModel = Model> static auto build_qs() {
+            auto qs = apply_join(QuerySet<Model, ConnType>{});
             apply_where<WhereModel>(qs);
             return apply_limit(apply_order_by(std::move(qs))).to_finalized();
         }

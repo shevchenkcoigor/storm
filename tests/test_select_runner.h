@@ -92,7 +92,7 @@ using BuilderFor = storm::orm::query_builder::QueryBuilder<Model, Tc.bench, yaml
 
 // The case's filtered/joined QuerySet: the WHERE tree, join, order and limit, all from the
 // shared QueryBuilder (#843).
-template <const auto &Tc, typename Model, typename ConnType> auto base_query() -> QuerySet<Model, ConnType, true> {
+template <const auto &Tc, typename Model, typename ConnType> auto base_query() {
     return BuilderFor<Tc, Model, ConnType>::build_qs();
 }
 

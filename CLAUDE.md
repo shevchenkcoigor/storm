@@ -538,7 +538,11 @@ is the OWNER TYPE (resolved to its unique FK back at the base — the Base⟷Own
 a member splice in the annotation, so the owner must have exactly one FK to the base). Not a column.
 `select()` runs the m2m two-query load (Q2 hits the owner table directly, no junction). Aggregate/filter
 chains also accept a cross-model FK selector `join<fields::Owner.fk>()`, which disambiguates multiple owner
-FKs (e.g. `fields::Bug.author` vs `fields::Bug.reviewer`). See
+FKs (e.g. `fields::Bug.author` vs `fields::Bug.reviewer`). `select()`/`first()`/`get()`/`rows()` are a
+compile error unless every selector has a container on the base (#1047): such a `join<>()` returns a
+`BasicQuerySet` with `Loadable_ = false`, carried through `where()`/`limit()`/…. **BREAKING**: for such a join
+`qs = qs.join<...>()` and passing the result as `QuerySet<M, C>&` no longer compile. A join added to a `Query`
+(one built on `SelectStatement`, or the result of `select()`/`first()`/`get()`) reports it at run time instead. See
 [docs/guide/features/JOIN_OPERATIONS.md](docs/guide/features/JOIN_OPERATIONS.md).
 
 **Auto-timestamps (#209)**: `[[= storm::auto_create]]` / `[[= storm::auto_update]]` on a
@@ -885,7 +889,7 @@ auto r = storm::transaction(conn, [&](auto& txn) -> std::expected<int, Error> {
 no-arg constructor that takes the thread's connection from `storm::db::DefaultConnection<ConnType>`
 (module `storm_db_default_connection`), so tests/callers import only the statement modules they use
 instead of `import storm;`. **Backend layering (BREAKING, pre-release)**: the generic templates are
-`BasicQuerySet<T, ConnType, F>`, `Basic{Insert,Select,Update,Erase}Statement<T, ConnType>` and
+`BasicQuerySet<T, ConnType, F, L>`, `Basic{Insert,Select,Update,Erase}Statement<T, ConnType>` and
 `db::BasicDefaultConnection<ConnType>` — NO default backend, and no ORM module imports
 `storm_db_sqlite`. The familiar names are alias templates in `src/storm_defaults.cppm` (same
 namespaces) that default `ConnType = sqlite::Connection`; `import storm;` re-exports it, while a TU
