@@ -331,4 +331,25 @@ TYPED_TEST(AggregateTest, HavingWithOffsetOnly) {
     check_age_groups_over_25(result.value(), 11U);
 }
 
+// !expr (#955), in both chaining positions, next to a WHERE that also binds parameters.
+TYPED_TEST(AggregateTest, HavingNegated) {
+    this->insert_test_data();
+    const AgeCounts expected{{40, 2}, {42, 1}, {45, 2}, {48, 1}};
+
+    auto before = this->qs->where(!(fields::Person.age < 30))
+                      .template group_by<fields::Person.age>()
+                      .having(!fields::Person.age.between(30, 38))
+                      .count()
+                      .execute();
+    ASSERT_TRUE(before.has_value()) << before.error().message();
+    EXPECT_EQ(groups_of<int>(before.value()), expected);
+
+    auto after = this->qs->template group_by<fields::Person.age>()
+                     .count()
+                     .having(!(fields::Person.age < 30 || fields::Person.age.between(30, 38)))
+                     .execute();
+    ASSERT_TRUE(after.has_value()) << after.error().message();
+    EXPECT_EQ(groups_of<int>(after.value()), expected);
+}
+
 // NOLINTEND(misc-use-anonymous-namespace)

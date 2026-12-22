@@ -211,7 +211,7 @@ spliced into the SQL text.
   `update<>()` / `erase()`, and across a `join<>()` (the base column is written `t1."col"`).
 - A `collate(...)` field has them too, because it has `like()`. On SQLite the collation does not
   change how `LIKE` matches (see the `ilike()` notes above).
-- No negated forms (`NOT LIKE`) yet.
+- Negate them with `!`, as any expression: `!fields::Person.name.startswith("A")` ([Negation](#negation)).
 
 ### BETWEEN range queries
 
@@ -320,7 +320,7 @@ auto results = QuerySet<Person>()
 
 ## Logical Composition
 
-Expressions can be combined with `&&` (AND) and `||` (OR).
+Expressions can be combined with `&&` (AND) and `||` (OR), and negated with `!` ([Negation](#negation)).
 
 ```cpp
 // WHERE (age > 30) AND (name == "Alice")
@@ -343,3 +343,55 @@ auto results = QuerySet<Person>()
 ```
 
 Parentheses improve readability and ensure correct precedence.
+
+## Negation
+
+`!expr` negates any WHERE expression (#955). There are no separate `not_in()` / `not_like()` methods:
+
+```cpp
+// WHERE (NOT age IN (25, 30))
+qs.where(!fields::Person.age.in(25, 30)).select();
+
+// WHERE (NOT name LIKE 'A%')
+qs.where(!fields::Person.name.like("A%")).select();
+
+// WHERE (NOT age BETWEEN 20 AND 30)
+qs.where(!fields::Person.age.between(20, 30)).select();
+
+// WHERE (NOT (age > 30 OR name = 'Bob'))
+qs.where(!(fields::Person.age > 30 || fields::Person.name == "Bob")).select();
+```
+
+- **Works wherever an expression does**: `where()`, `having()`, a conditional `update<>()` / `erase()`,
+  and across a `join<>()` (the base column is written `t1."col"`).
+- **Put parentheses around a comparison**: `!(fields::Person.age == 30)`. In C++ `!` binds tighter than
+  `==`, so `!fields::Person.age == 30` would negate the field; that is a compile error. A method call
+  needs none: `!fields::Person.age.in(25, 30)`.
+- **Emitted text**: `(NOT <operand>)`, for example `NOT "age" IN (?, ?)` rather than
+  `"age" NOT IN (?, ?)`. The two mean the same. A double negation is emitted as written.
+
+### NULL rows
+
+`NOT` follows SQL's three-valued logic. A comparison with NULL is NULL, and `NOT NULL` is NULL too, so a
+row whose column is NULL matches **neither** the expression **nor** its negation:
+
+```cpp
+qs.where(fields::Person.score > 70);      // not the rows with a NULL score
+qs.where(!(fields::Person.score > 70));   // not those rows either
+
+// To include them, say so:
+qs.where(!(fields::Person.score > 70) || fields::Person.score.is_null());
+```
+
+This matters most in a conditional `erase()` or `update<>()`: `where(!cond)` is not "every row that
+`where(cond)` leaves out" when a column in `cond` is nullable.
+
+Three cases that do return rows with a NULL:
+
+- `!field.is_null()` and `!field.is_not_null()` are never NULL, so they are exact opposites.
+- `!(a && b)` matches when either side is false, even if the other is NULL.
+- `!field.in()` with an empty list matches every row, because an empty `in()` is false for every row
+  (it is emitted as `1 = 0`).
+- The same holds for writes: `where(!field.in(ids)).erase()` with an empty `ids` deletes the whole table,
+  and `update<>()` rewrites every row. The empty-`where()` refusal does not apply, since an expression is
+  present. Check `ids.empty()` first when that is not what you want.

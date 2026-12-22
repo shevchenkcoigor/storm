@@ -202,6 +202,26 @@ TYPED_TEST(JoinQualifyTest, SelectJoinWhereEmptyInStaysAlwaysFalse) {
     EXPECT_TRUE(result->empty());
 }
 
+// !expr (#955): the columns under a NOT are qualified by the same rule as any other.
+TYPED_TEST(JoinQualifyTest, SelectJoinWhereNegatedIsQualified) {
+    QuerySet<Message, TypeParam> qs;
+    auto                         expr = !(fields::Message.id.in(this->message_ids[0]) || fields::Person.age < 10) &&
+                !fields::Message.content.startswith("msg2");
+    auto query = qs.template join<fields::Message.sender>().where(expr);
+
+    EXPECT_EQ(
+            query.select().sql(),
+            std::format(
+                    R"({} WHERE ((NOT (t1."id" IN (?) OR "age" < ?)) AND (NOT t1."content" LIKE ? ESCAPE '!')))",
+                    kJoinSelect
+            )
+    );
+    auto result = query.select().execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_EQ(result->size(), 1U);
+    EXPECT_EQ(result->begin()->value, 30);
+}
+
 TYPED_TEST(JoinQualifyTest, SelectJoinWhereNullCheckOnJoinedColumnStaysBare) {
     QuerySet<Message, TypeParam> qs;
     auto query = qs.template join<fields::Message.sender>().where(fields::Person.score.is_null());
@@ -353,6 +373,20 @@ TYPED_TEST(JoinQualifyTest, AggregateJoinGroupByWithoutWhereIsQualified) {
     auto result = agg.execute();
     ASSERT_TRUE(result.has_value()) << result.error().message();
     EXPECT_EQ(result->size(), 3U);
+}
+
+TYPED_TEST(JoinQualifyTest, AggregateJoinNegatedHavingIsQualified) {
+    QuerySet<Message, TypeParam> qs;
+    auto agg = qs.template join<fields::Message.sender>().template group_by<fields::Message.id>().count().having(
+            !(fields::Message.id == this->message_ids[1])
+    );
+
+    EXPECT_EQ(
+            agg.sql(), std::format(R"(SELECT t1."id", COUNT(*){} GROUP BY t1."id" HAVING (NOT t1."id" = ?))", kJoinFrom)
+    );
+    auto result = agg.execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    EXPECT_EQ(result->size(), 2U);
 }
 
 TYPED_TEST(JoinQualifyTest, AggregateWithoutJoinStaysBare) {

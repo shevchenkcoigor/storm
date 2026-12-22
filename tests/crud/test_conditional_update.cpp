@@ -77,6 +77,32 @@ TYPED_TEST(ConditionalUpdateTest, ChainedWhere) {
     EXPECT_EQ(this->getPerson(2).age, 25) << "Bob (Eng, inactive) untouched";
 }
 
+// --- Negated WHERE (#955) ---------------------------------------------------
+TYPED_TEST(ConditionalUpdateTest, NegatedWhere) {
+    QuerySet<Person, TypeParam> qs;
+    auto result = qs.where(!(fields::Person.department == "Eng" || fields::Person.age.between(40, 50)))
+                          .template update<fields::Person.age>(Person{.age = 88})
+                          .execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    EXPECT_EQ(this->getPerson(3).age, 88) << "Charlie (Sales, 35)";
+    EXPECT_EQ(this->getPerson(1).age, 30) << "Alice (Eng) untouched";
+    EXPECT_EQ(this->getPerson(2).age, 25) << "Bob (Eng) untouched";
+    EXPECT_EQ(this->getPerson(4).age, 40) << "Dave (40) untouched";
+    EXPECT_EQ(this->getPerson(5).age, 45) << "Eve (45) untouched";
+}
+
+// Only Alice and Charlie have a score; a NULL score is neither > 20 nor NOT > 20, so it is not written.
+TYPED_TEST(ConditionalUpdateTest, NegatedWhereSkipsNullOperand) {
+    QuerySet<Person, TypeParam> qs;
+    auto                        result =
+            qs.where(!(fields::Person.score > 20)).template update<fields::Person.age>(Person{.age = 88}).execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    auto written = qs.where(fields::Person.age == 88).select().execute();
+    ASSERT_TRUE(written.has_value()) << written.error().message();
+    ASSERT_EQ(written->size(), 1U);
+    EXPECT_EQ(written->begin()->name, "Alice");
+}
+
 TYPED_TEST(ConditionalUpdateTest, LargeResultSet) {
     QuerySet<Person, TypeParam> qs;
     std::vector<Person>         batch;
