@@ -572,7 +572,7 @@ void raw_benchmark(int batch_size) { ... }  // Same decision logic
 The PostgreSQL backend requests libpq **binary result format** for SELECT-shaped queries
 when every selected column is a plain byte reinterpretation (bool/int/int64/double/float/
 text/blob) — decoding network-byte-order bytes (`memcpy` + `std::byteswap` + `bit_cast`)
-instead of paying the `strtol`/`strtoll`/`strtod`/`val[0]=='t'` ASCII-parse cost text
+instead of paying the `strtol`/`strtoll`/`from_chars`/`val[0]=='t'` ASCII-parse cost text
 format pays on every column of every row. Classification is a compile-time whole-statement
 AND, since libpq's format flag is per-statement, not per-column — one unsafe column
 (`DATE`/`TIMESTAMP`/`UUID`/`storm::full_unsigned`/an FK member) keeps the entire statement

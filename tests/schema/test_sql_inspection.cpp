@@ -575,7 +575,7 @@ TYPED_TEST(SqlInspectionTest, ToSqlBlobDivergesByBackend) {
 }
 
 // double formatting DIVERGES: SQLite uses the engine's float->text; PostgreSQL
-// uses %.17g. Pin that the value is present in each backend's rendering.
+// uses 17 significant digits. Pin that the value is present in each backend's rendering.
 TYPED_TEST(SqlInspectionTest, ToSqlDoubleByBackend) {
     QuerySet<Person, TypeParam> qs;
     auto                        result = qs.where(fields::Person.salary == 1234.5).select().to_sql();

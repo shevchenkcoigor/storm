@@ -118,10 +118,16 @@ export namespace storm::db::postgresql {
         template <typename = void>
         [[nodiscard]] __attribute__((always_inline)) auto bind_double(int index, double value) noexcept
                 -> std::expected<void, Error> {
-            // snprintf with %.17g for full double precision (17 significant digits)
+            // to_chars writes a NaN's sign and payload ("-nan(ind)"), which PostgreSQL may reject.
+            if (std::isnan(value)) {
+                return bind_text_value(index, "nan");
+            }
+            // The text of printf's "%.17g", but always with '.' as the decimal point: snprintf
+            // takes it from LC_NUMERIC (#739). At most 24 characters, so to_chars cannot fail.
             std::array<char, 32> buf{};
-            std::snprintf(buf.data(), buf.size(), "%.17g", value);
-            return bind_text_value(index, std::string_view{buf.data()});
+            const char*          ptr =
+                    std::to_chars(buf.data(), buf.data() + buf.size(), value, std::chars_format::general, 17).ptr;
+            return bind_text_value(index, std::string_view{buf.data(), ptr});
         }
 
         template <typename = void>
@@ -344,8 +350,7 @@ export namespace storm::db::postgresql {
             if (binary_results_) {
                 return decode_binary_floating(col_index);
             }
-            const char* val = PQgetvalue(result_, current_row_, col_index);
-            return std::strtod(val, nullptr);
+            return parse_floating<double>(col_index);
         }
 
         template <typename = void>
@@ -391,8 +396,7 @@ export namespace storm::db::postgresql {
             if (binary_results_) {
                 return static_cast<float>(decode_binary_floating(col_index));
             }
-            const char* val = PQgetvalue(result_, current_row_, col_index);
-            return std::strtof(val, nullptr);
+            return parse_floating<float>(col_index);
         }
 
         template <typename = void>
@@ -491,7 +495,7 @@ export namespace storm::db::postgresql {
         }
 
         // Same width-from-the-server rule for float8/float4; one decoder returning
-        // double, with extract_float() narrowing exactly as text-path strtof() did.
+        // double, with extract_float() narrowing exactly as parsing the text form as a float does.
         [[nodiscard]] auto decode_binary_floating(int col_index) const noexcept -> double {
             const char* val = PQgetvalue(result_, current_row_, col_index);
             switch (static_cast<std::size_t>(PQgetlength(result_, current_row_, col_index))) {
@@ -502,6 +506,19 @@ export namespace storm::db::postgresql {
             default:
                 return 0.0;
             }
+        }
+
+        // Text-path float8/float4/numeric. from_chars, unlike strtod(), does not take the
+        // decimal point from LC_NUMERIC (#739). For the text PostgreSQL emits for these types the
+        // results match strtod()/strtof() (leading blanks, '+' and hex, which it never emits,
+        // would not). A NULL or non-numeric text gives 0; out of range, libc++ stores +-infinity
+        // or 0 (the standard leaves the value alone; pinned by test_pg_locale_doubles).
+        template <std::floating_point Float>
+        [[nodiscard]] __attribute__((always_inline)) auto parse_floating(int col_index) const noexcept -> Float {
+            const char* val   = PQgetvalue(result_, current_row_, col_index);
+            Float       value = 0;
+            std::from_chars(val, val + PQgetlength(result_, current_row_, col_index), value);
+            return value;
         }
 
         static constexpr auto hex_digit(char ch) noexcept -> unsigned char {
