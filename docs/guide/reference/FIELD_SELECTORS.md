@@ -224,7 +224,8 @@ error: type 'const PersonT' decomposes into 3 elements, but only 2 names were pr
 
 **It is positional, and that is the dangerous part.** Reordering the model's
 fields silently rebinds the names — right arity, wrong fields, wrong query, **no
-compile error**. `fields::Person.age` is the primary form for exactly this
+compile error** unless a name lands on a column whose type does not take the
+operand (#997). `fields::Person.age` is the primary form for exactly this
 reason; treat destructuring as opt-in for short scopes.
 
 A structured binding also cannot be `constexpr`. Bind with `const auto&` to the

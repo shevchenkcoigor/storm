@@ -671,6 +671,17 @@ method-shape probe (a `noexcept` `last_insert_rowid() -> int64_t`), not a static
 SQLite, false for PG — and picks plain single-row INSERT + rowid read over `RETURNING`.
 Each backend static-asserts these next to its `Connection` definition.
 
+**Operand types in `where()`/`having()` (#997, BREAKING)**: a comparison, `in()` or `between()` operand
+must fit the column's type, checked by `OperandFitsColumn` (`where_operand.cppm`, shared by
+`ComparableOperand` and `InOperandFor`): integer column — any integer (no floating, `bool`, enum or
+`char`; a `char` column also takes `char`); floating column — floating or integer; text column — text;
+`bool` column — `bool` only, and no ordering/`between()`; enum column — the same enum; an FK member
+follows the related model's key, `std::optional<T>` follows `T`. Date/time, `duration`, `path` and BLOB
+columns are not checked: comparisons there still take an integer, floating, `bool` or text operand;
+`between()` takes the same except `bool` (does not compile), `in()` takes none of them. `OrderedColumnType` (same file) is the one rule for "has no ordering" (UUID, bool).
+`like()`/`ilike()` are not covered (any single column). See
+[WHERE_CLAUSES.md](docs/guide/features/WHERE_CLAUSES.md#operand-types).
+
 **ValidFieldInfo concept (#478)**: `storm::meta::ValidFieldInfo<MemberInfo>` is the compile-time gate
 that a `std::meta::info` NTTP names a real field — `std::meta::is_nonstatic_data_member(MemberInfo) &&
 std::meta::has_identifier(MemberInfo)`. It names the precondition the field selectors (and their

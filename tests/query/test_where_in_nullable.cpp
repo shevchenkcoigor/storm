@@ -8,6 +8,7 @@ import std;
 
 #include "../../shared/models/extended_types.h" // NOSONAR cpp:S954 — BLOB/path rejection probes
 #include "test_fixture.h"
+#include "test_operand_concepts.h"
 
 // ── #625: .in() on a nullable NON-FK column ────────────────────────────────────────────────────
 //
@@ -109,13 +110,13 @@ static_assert(CanInIsActive<bool>, ".in() on a bool column must compile");
 // bool is constructible from every scalar and pointer, unlike every other target type
 // (constructible_from<int, const char*> is false), so constructible_from alone would let
 // `.in("yes", nullptr, 3.7)` compile and bind 1, 0, 1 — the string's contents silently dropped.
-// BoolOperandFor requires a bool operand to be spelled bool.
+// OperandFitsColumn requires a bool operand to be spelled bool.
 static_assert(!CanInIsActive<const char*>, ".in(\"yes\") on a bool column must not coerce to true");
 static_assert(!CanInIsActive<std::nullptr_t>, ".in(nullptr) on a bool column must be rejected");
 static_assert(!CanInIsActive<double>, ".in(3.7) on a bool column must be rejected");
-// ...and the carve-out must not leak to other targets: numeric narrowing stays allowed, matching
-// make_in_expr's documented truncate-on-overflow tradeoff (#610).
-static_assert(CanInScore<bool>, "an int column still accepts a bool operand — BoolOperandFor gates bool TARGETS only");
+// ...and integer narrowing stays allowed on an integer column, matching make_in_expr's documented
+// truncate-on-overflow tradeoff (#610).
+static_assert(CanInScore<std::int64_t>, "an int column accepts a wider integer operand");
 
 // The optional unwrap (#625) meets the new bool arm: a nullable bool column takes plain bool
 // operands, and std::optional<bool> stays rejected — constructible_from<bool, optional<bool>> is
@@ -127,23 +128,6 @@ static_assert(!CanInOptFlag<std::optional<bool>>, ".in(optional<bool>) must be r
 static_assert(!CanInOptFlag<std::nullopt_t>, ".in(std::nullopt) on a nullable bool column must be rejected");
 
 // ── #658: comparisons on a bool column require a bool operand, as .in() does ───────────────────
-template <auto Column, typename V>
-concept CanCompareEqual = requires(V v) { Column == v; };
-template <auto Column, typename V>
-concept CanCompareNotEqual = requires(V v) { Column != v; };
-template <auto Column, typename V>
-concept CanOrderOrBetween = requires(V v) { Column > v; } || requires(V v) { Column >= v; } || requires(V v) {
-    Column < v;
-} || requires(V v) { Column <= v; } || requires(V v) { Column.between(v, v); };
-template <auto Column, typename V>
-concept CanCompareCollated = requires(V v) { Column.collate(storm::orm::utilities::Collate::Binary) == v; };
-
-template <auto Column, typename V>
-concept RejectsOperand = !CanCompareEqual<Column, V> && !CanCompareNotEqual<Column, V> &&
-                         !CanOrderOrBetween<Column, V> && !CanCompareCollated<Column, V>;
-template <auto Column, typename V>
-concept AcceptsOperand = CanCompareEqual<Column, V> && CanCompareNotEqual<Column, V> && CanCompareCollated<Column, V>;
-
 static_assert(RejectsOperand<fields::InNullableRow.is_active, const char*>, "bool == \"yes\" must be rejected (#658)");
 static_assert(RejectsOperand<fields::InNullableRow.is_active, std::string>);
 static_assert(RejectsOperand<fields::InNullableRow.is_active, std::string_view>);
@@ -166,8 +150,7 @@ static_assert(RejectsOperand<fields::BoolKeyRef.keyed, const char*>, "FK to a bo
 static_assert(RejectsOperand<fields::BoolKeyRef.keyed, int>);
 static_assert(AcceptsOperand<fields::BoolKeyRef.keyed, bool>);
 
-// Only bool COLUMNS are gated: a bool operand on an int column is #997's question, unchanged here.
-static_assert(CanCompareEqual<fields::InNullableRow.score, bool>);
+// The other column types are covered in test_where_operand_type.cpp (#997).
 static_assert(CanCompareEqual<fields::InNullableRow.score, int>);
 static_assert(CanCompareEqual<fields::InNullableRow.nickname, const char*>);
 
