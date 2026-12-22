@@ -139,21 +139,6 @@ export namespace storm::orm::statements {
             return is_auto_update_field(member) || (is_auto_create_field(member) && !is_update);
         }
 
-        // Check if a field needs an index (indexed, unique, or fk — but not primary key).
-        // FK is now an fk<...> class-template annotation (#431), checked separately.
-        // Every PK member is excluded, not just primary_key_: the table-level
-        // PRIMARY KEY (a, b) of a composite key (#500) already indexes each part, so a
-        // separate single-column CREATE INDEX on a part would be redundant.
-        static consteval auto needs_index(std::meta::info member) -> bool {
-            if (meta::is_primary_member(member)) {
-                return false;
-            }
-            if (meta::is_fk_field(member)) {
-                return true;
-            }
-            return meta::is_indexed(member) || meta::is_unique(member);
-        }
-
         // Get database column name for FK field: User sender → "sender_id".
         // Routes through the canonical column-name writer (#422) so the "_id" suffix
         // stays single-sourced (consteval — std::format is not constant-evaluated).

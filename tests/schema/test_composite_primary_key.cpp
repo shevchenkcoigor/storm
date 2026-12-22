@@ -399,7 +399,7 @@ TEST(CompositePrimaryKeyDDL, SinglePkPgDdlUnchanged) {
 
 // A composite PK is the table's key — its parts must not also get their own
 // single-column CREATE INDEX (the PK is already an index), matching how the
-// single-PK path excludes primary_key_ from needs_index().
+// single-PK path excludes primary_key_ from needs_auto_index().
 TEST(CompositePrimaryKeyDDL, CompositePartsGetNoSeparateIndex) {
     const std::vector<std::string>& indexes = create_index_sql<OrderItem>();
     for (const std::string& idx : indexes) {
