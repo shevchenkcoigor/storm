@@ -521,6 +521,19 @@ TYPED_TEST(WhereDurationPathTest, FractionalDurationComparesAsTheStoredWholeCoun
     EXPECT_EQ(this->names(fields::OtFile.fractional > 1500ms), (OtNames{"bob", "cid"}));
 }
 
+// A floating count outside int64_t binds the nearest limit, and NaN binds 0, which no row here holds.
+TYPED_TEST(WhereDurationPathTest, FractionalDurationOutsideInt64BindsTheNearestLimit) {
+    const OtNames     all{"ann", "bob", "cid"};
+    const OtFloatSecs huge{1e300};
+    const OtFloatSecs not_a_number{OtFloats::quiet_NaN()};
+    EXPECT_EQ(this->names(fields::OtFile.fractional <= huge), all);
+    EXPECT_EQ(this->names(fields::OtFile.fractional > huge), OtNames{});
+    EXPECT_EQ(this->names(fields::OtFile.fractional >= -huge), all);
+    EXPECT_EQ(this->names(fields::OtFile.fractional < -huge), OtNames{});
+    EXPECT_EQ(this->names(fields::OtFile.fractional == not_a_number), OtNames{});
+    EXPECT_EQ(this->names(fields::OtFile.fractional != not_a_number), all);
+}
+
 TYPED_TEST(WhereDurationPathTest, HavingTakesADuration) {
     using namespace std::chrono_literals;
     storm::QuerySet<OtFile, TypeParam> qs;
