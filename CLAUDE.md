@@ -243,8 +243,6 @@ git add -A && git commit -m "message"
 # state — no separate format-then-commit dance needed (#605).
 
 git push
-# Pre-push hook (.githooks/pre-push): SonarCloud gate disabled (C++26 not yet supported)
-# See: https://github.com/spiritEcosse/storm/issues/113
 ```
 
 **If the hook fails on a later step (tests):** the tree is

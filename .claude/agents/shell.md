@@ -84,11 +84,6 @@ These scripts have project-specific conventions — understand them before modif
 
 **`.githooks/pre-commit`** — Thin wrapper: exports `STORM_PRE_COMMIT_HOOK=1` (empty index then skips all checks, #706), then `exec ./commit.sh`
 
-**`.githooks/pre-push`** — SonarCloud gate (currently disabled, all logic commented out):
-- Disabled because C++26 not yet supported by CFamily analyzer (issue #113)
-- When re-enabled: detects C++ changes → builds with build-wrapper → runs sonar-scanner → polls CE task → checks quality gate
-- Currently just prints a notice and exits 0
-
 **`scripts/tidy/run_clang_tidy.py`** — stdlib Python (#692; was bash). Three modes (default `--diff`):
 - `--diff` (default) — warns only on lines staged in `git diff --cached`; with `--base <ref>`, on lines changed since `<ref>` (`git diff <ref>...HEAD`, what CI passes on a PR, #910; unknown ref → exit 2, not combinable with `--fix`). Uses clang-tidy-diff.py.
 - `--full` — whole-file scan, staged files only (pre-#262 default; run it by hand — the `STORM_TIDY_FULL=1` pre-commit switch is gone, #910; also takes `--base <ref>`).
