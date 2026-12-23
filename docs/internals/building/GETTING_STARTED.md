@@ -20,7 +20,7 @@ to say so (issue #651).
 Two other places set it for you, and neither is a substitute for running it
 yourself:
 
-- a successful `cmake --preset …` (`CMakeLists.txt` sets it as a side effect),
+- a successful `cmake --preset …` (`cmake/git-hooks.cmake` sets it as a side effect, only when Storm is the top-level project with its own `.git`, so a project that consumes Storm keeps its own hooks path, #995),
   which is no help before your first configure, or in a clone that has no
   toolchain to configure with;
 - `.claude/hooks/session-start.sh`, for Claude Code sessions only.

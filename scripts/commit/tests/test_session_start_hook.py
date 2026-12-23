@@ -174,11 +174,11 @@ class SessionStartHookTest(unittest.TestCase):
         json.loads(text)  # not valid JSON -> Claude Code ignores the file
 
     def test_cmake_writer_agrees_on_the_value(self):
-        # The value `.githooks` has two independent writers: this hook and CMakeLists.txt.
+        # The value `.githooks` has two independent writers: this hook and cmake/git-hooks.cmake.
         # They must not drift - a relocated hooks dir would leave every `cmake --preset`
         # silently re-pointing core.hooksPath at the stale one.
         needle = "config core.hooksPath .githooks"
-        self.assertIn(needle, (REPO_ROOT / "CMakeLists.txt").read_text(), "the two writers disagree")
+        self.assertIn(needle, (REPO_ROOT / "cmake" / "git-hooks.cmake").read_text(), "the two writers disagree")
         self.assertIn(needle, HOOK.read_text(), "the hook no longer sets .githooks")
 
     def test_real_repo_hook_is_executable(self):

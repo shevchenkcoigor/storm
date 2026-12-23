@@ -43,11 +43,7 @@ message(STATUS "CMAKE_CXX_COMPILER: ${CMAKE_CXX_COMPILER}")
 message(STATUS "CMAKE_CXX_COMPILER_ID: ${CMAKE_CXX_COMPILER_ID}")
 message(STATUS "CMAKE_CXX_COMPILER_VERSION: ${CMAKE_CXX_COMPILER_VERSION}")
 
-# Configure git hooks path (so pre-commit hook works on fresh clones)
-execute_process(
-  COMMAND git config core.hooksPath .githooks
-  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-  ERROR_QUIET)
+include(cmake/git-hooks.cmake)
 
 add_compile_options(-ferror-limit=1
                     $<$<CONFIG:Debug>:-ftemplate-backtrace-limit=0>)

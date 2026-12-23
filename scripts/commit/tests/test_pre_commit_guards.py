@@ -100,7 +100,7 @@ class TriggerTest(unittest.TestCase):
         # scripts/lib/testing.py is imported by these self-tests (#763); editing it must rerun
         # them, or a helper regression is only found by whichever test someone happens to run.
         self.assertEqual(set(names(pcg.triggered_guards(["scripts/lib/testing.py"]))),
-                         {"atlas migration check", "bench ratio gate", "clang-tidy runner", "cmake-format target", "coverage batch parallelism", "coverage gate",
+                         {"atlas migration check", "bench ratio gate", "clang-tidy runner", "cmake-format target", "CMake core.hooksPath writer", "coverage batch parallelism", "coverage gate",
                           "ninjalog stats", "self-heal configure", "SessionStart hook wiring",
                           "shared test helpers", "test TU grouping", "time-trace capture"})
 
@@ -172,6 +172,13 @@ class TriggerTest(unittest.TestCase):
         for staged in (".github/workflows/ci.yml", "fuzz/CMakeLists.txt", "scripts/ci/tests/test_fuzz_job.py",
                        "scripts/ci/tests/test_tidy_pr_step.py"):
             self.assertIn("fuzz CI job", names(pcg.triggered_guards([staged])), staged)
+
+    def test_hooks_path_guards_trigger_on_the_files_they_protect(self):
+        # Both writers of core.hooksPath (#651, #995): the module and the root include.
+        for staged, guard in (("cmake/git-hooks.cmake", "CMake core.hooksPath writer"),
+                              ("CMakeLists.txt", "CMake core.hooksPath writer"),
+                              ("cmake/git-hooks.cmake", "SessionStart hook wiring")):
+            self.assertIn(guard, names(pcg.triggered_guards([staged])), staged)
 
     def test_bench_ratio_workflow_edit_triggers_the_digest_check_and_the_ratio_gate(self):
         # It pins the storm-ci image AND calls ratio_gate.py, so both self-tests apply (#752).

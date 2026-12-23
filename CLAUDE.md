@@ -86,7 +86,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 1. **NEVER delete `.git`** - Do not run `rm -rf .git`
 2. **NEVER push without approval** - Ask before `git push` (exception: user says "commit and push")
-3. **NEVER skip the pre-commit hook** - Do not use `--no-verify`; `commit.sh` enforces format and tests automatically (clang-tidy, the 100% coverage gate, sanitizers, benchmarks and SonarCloud are CI-only: #793, #910 — tidy runs on the PR's changed lines (only when C++ or the tidy plumbing changed, #913) as the `clang-tidy` job of `ci.yml` via `run_clang_tidy.py --diff --base`, plus the weekly full-tree sweep; run `./scripts/tidy/run_clang_tidy.py --diff` locally before pushing if you want the feedback early). **First, check the hook is even wired**: `git config --get core.hooksPath` must print `.githooks`. It is local config a clone never carries, no CI job can observe it, and an unwired clone commits with every check silently skipped — indistinguishable from a clone where they all passed (#651). Set it with `git config core.hooksPath .githooks`; a Claude Code session gets it from the `SessionStart` hook, and a `cmake --preset` also sets it (which is no help in a session that has no toolchain to configure with)
+3. **NEVER skip the pre-commit hook** - Do not use `--no-verify`; `commit.sh` enforces format and tests automatically (clang-tidy, the 100% coverage gate, sanitizers, benchmarks and SonarCloud are CI-only: #793, #910 — tidy runs on the PR's changed lines (only when C++ or the tidy plumbing changed, #913) as the `clang-tidy` job of `ci.yml` via `run_clang_tidy.py --diff --base`, plus the weekly full-tree sweep; run `./scripts/tidy/run_clang_tidy.py --diff` locally before pushing if you want the feedback early). **First, check the hook is even wired**: `git config --get core.hooksPath` must print `.githooks`. It is local config a clone never carries, no CI job can observe it, and an unwired clone commits with every check silently skipped — indistinguishable from a clone where they all passed (#651). Set it with `git config core.hooksPath .githooks`; a Claude Code session gets it from the `SessionStart` hook, and a `cmake --preset` also sets it, but only when Storm is the top-level project with its own `.git` (`cmake/git-hooks.cmake`, #995; which is no help in a session that has no toolchain to configure with)
 4. **NEVER work directly on `develop` for issue-linked tasks** - Always create `feature/<N>-<description>` branch first (see [Branching Rules](#branching-rules))
 5. **ALWAYS show files before commit** - Run `git status --short`, get user approval, then commit
 6. **ALWAYS benchmark after code changes** - Use Release builds; revert if ANY slowdown
@@ -140,6 +140,7 @@ cmake/
 ├── pyyaml.cmake          # storm_require_pyyaml(): configure-time check that the found Python can import yaml (#703)
 ├── libcxx.cmake          # LIBCXX_ROOT validation, global -nostdinc++ flags, apply_clang_flags()
 ├── db.cmake              # find_package SQLite3 + PostgreSQL, link_sqlite/link_postgresql helpers
+├── git-hooks.cmake       # configure-time core.hooksPath writer: top-level Storm with its own .git only (#995)
 ├── cpm-cache.cmake       # storm_verify_cpm_cache(): configure-time check for a CPM checkout left empty by an interrupted clone (#705)
 ├── cpm.cmake             # CPM.cmake bootstrap: includes the vendored CPM_<version>.cmake, records its version + SHA256 (#851)
 ├── CPM_0.40.5.cmake      # upstream CPM.cmake byte for byte, NOT formatted; bump with scripts/update_cpm.py
@@ -315,7 +316,7 @@ See [docs/internals/testing/CODE_COVERAGE.md](docs/internals/testing/CODE_COVERA
 
 **Pre-commit hook wiring (#651)**: a `SessionStart` hook (`.claude/hooks/session-start.sh`) runs
 `git config core.hooksPath .githooks` at the start of every session, because that wiring is what makes
-`commit.sh` run at all and the only other writer (`CMakeLists.txt`) needs a successful configure — which a
+`commit.sh` run at all and the only other writer (`cmake/git-hooks.cmake`, a configure of Storm as the top-level project, #995) needs a successful configure — which a
 fresh clone or worktree has not done. It is **declared** in `.claude/settings.json`'s `hooks.SessionStart`
 (before #651 it existed but was declared nowhere, so it never ran):
 ```json
