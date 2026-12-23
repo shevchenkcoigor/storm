@@ -59,11 +59,12 @@ struct QueryBase {
     }
 
     // #570: constrained here so a composite-PK FK selector is diagnosed at this call site.
+    // #909: callable once per chain, so it returns the proxy's ordered counterpart.
     template <auto... Args, typename Self>
-        requires OrderBySelectorsAreSingleColumn<Args...>
-    [[nodiscard]] auto order_by(this Self self) -> Self {
+        requires OrderByNotYetCalled<Self::ordered> && OrderBySelectorsAreSingleColumn<Args...>
+    [[nodiscard]] auto order_by(this Self self) -> typename Self::AfterOrderBy {
         self.order_by_wrapper = make_order_by_wrapper<T, Args...>();
-        return self;
+        return {{std::move(self)}};
     }
 
     template <auto... S, typename Self>
@@ -93,7 +94,11 @@ struct QueryBase {
     }
 };
 
-struct Query : QueryBase {
+// Ordered_ is true once order_by() was called; order_by() then no longer compiles (#909).
+template <bool Ordered_> struct BasicQuery : QueryBase {
+    static constexpr bool ordered = Ordered_;
+    using AfterOrderBy            = BasicQuery<true>;
+
     // Projection / aggregate terminals — each hands the accumulated state to its own
     // statement, so `SelectStatement<T>{}.where(c).count<...>()` equals `QuerySet.where(c).count<...>()`.
     template <auto... S>
@@ -155,12 +160,12 @@ struct Query : QueryBase {
     }
 
     // first() / get() consume a copy of the proxy (lvalue) or the proxy itself (rvalue).
-    [[nodiscard]] auto first(this Query self) {
-        return FirstQuery{{std::move(self)}};
+    [[nodiscard]] auto first(this BasicQuery self) {
+        return FirstQuery<Ordered_>{{std::move(self)}};
     }
 
-    [[nodiscard]] auto get(this Query self) {
-        return GetQuery{{std::move(self)}};
+    [[nodiscard]] auto get(this BasicQuery self) {
+        return GetQuery<Ordered_>{{std::move(self)}};
     }
 
     // Lazy row-by-row iteration — no full materialization.
@@ -216,7 +221,12 @@ struct Query : QueryBase {
     }
 };
 
-struct FirstQuery : QueryBase {
+using Query = BasicQuery<false>;
+
+template <bool Ordered_> struct FirstQuery : QueryBase {
+    static constexpr bool ordered = Ordered_;
+    using AfterOrderBy            = FirstQuery<true>;
+
     [[nodiscard]] auto execute() -> std::expected<std::optional<T>, Error> {
         if (this->is_plain()) {
             return this->stmt.execute_one_fast();
@@ -233,7 +243,10 @@ struct FirstQuery : QueryBase {
     }
 };
 
-struct GetQuery : QueryBase {
+template <bool Ordered_> struct GetQuery : QueryBase {
+    static constexpr bool ordered = Ordered_;
+    using AfterOrderBy            = GetQuery<true>;
+
     [[nodiscard]] auto execute() -> std::expected<T, Error> {
         if (this->is_plain()) {
             return this->stmt.execute_get_fast();

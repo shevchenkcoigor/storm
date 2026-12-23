@@ -42,6 +42,9 @@ auto count = SelectStatement<Person>{}.all().count().execute();
 auto one   = SelectStatement<Person>{}.all().first().order_by<fields::Person.age>().execute();
 ```
 
+A chain takes one `order_by` call with every term in it (`order_by<fields::Person.age, false, fields::Person.name>()`);
+a second call, also after `first()` / `get()`, is a compile error (#909).
+
 `DefaultConnection<>::get()` aborts if the thread has no default connection; check with `has()` first when unsure.
 Insert/Update/Erase statements follow the same pattern (`InsertStatement<Person>{}.query(p).execute()`).
 

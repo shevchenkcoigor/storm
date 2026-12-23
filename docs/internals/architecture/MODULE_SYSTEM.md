@@ -227,7 +227,7 @@ backend:
 
 | Public name (alias, unchanged spelling) | Generic template (backend-free) | Module of the template |
 |---|---|---|
-| `storm::QuerySet<T, C = sqlite::Connection, F = false>` | `storm::BasicQuerySet<T, C, F>` (`L = true`, #1047) | `storm_orm_queryset` |
+| `storm::QuerySet<T, C = sqlite::Connection, F = false>` | `storm::BasicQuerySet<T, C, F>` (`L = true`, #1047; `O = false`, #909) | `storm_orm_queryset` |
 | `storm::orm::statements::SelectStatement<T, C = …>` | `BasicSelectStatement<T, C>` | `storm_orm_statements_select` |
 | `storm::orm::statements::InsertStatement<T, C = …>` | `BasicInsertStatement<T, C>` | `storm_orm_statements_insert` |
 | `storm::orm::statements::UpdateStatement<T, C = …>` | `BasicUpdateStatement<T, C>` | `storm_orm_statements_update` |

@@ -27,17 +27,19 @@ export namespace storm {
 
     // Loadable_ is false after a reverse-FK join with a selector that has no reverse_fk container
     // on T: select() / first() / get() / rows() are then deleted, everything else works (#1047).
+    // Ordered_ is true once order_by() was called: order_by() then no longer compiles (#909).
     template <
             class T,
             storm::db::DatabaseConnection ConnType,
             bool                          Finalized_ = false,
-            bool                          Loadable_  = true>
+            bool                          Loadable_  = true,
+            bool                          Ordered_   = false>
         requires storm::meta::Entity<T>
     class BasicQuerySet { // NOSONAR(cpp:S1448) — ORM facade class; method count grows with supported operations
         using Error     = typename ConnType::Error;
         using Statement = typename ConnType::Statement;
         using Select    = orm::statements::BasicSelectStatement<T, ConnType>;
-        using Query     = typename Select::Query;
+        using Query     = typename Select::template BasicQuery<Ordered_>;
 
         // The type after a join: it replaces any earlier join, so only its own selectors count.
         template <orm::statements::JoinType Type, auto... S>
@@ -45,15 +47,19 @@ export namespace storm {
                 T,
                 ConnType,
                 Finalized_,
-                orm::statements::join_loads_entities<T, ConnType, Type, storm::meta::selector_info<S>()...>()>;
+                orm::statements::join_loads_entities<T, ConnType, Type, storm::meta::selector_info<S>()...>(),
+                Ordered_>;
 
-        template <class U, storm::db::DatabaseConnection C, bool F, bool L>
+        // The type limit() / offset() / order_by() return: no longer a set-op operand.
+        template <bool O = Ordered_> using Finalized = BasicQuerySet<T, ConnType, true, Loadable_, O>;
+
+        template <class U, storm::db::DatabaseConnection C, bool F, bool L, bool O>
             requires storm::meta::Entity<U>
         friend class BasicQuerySet;
 
       public:
         // Default constructor using default connection
-        BasicQuerySet() : q_(Select{}.all()) {}
+        BasicQuerySet() : q_{{Select{}.all()}} {}
 
         // LCOV_EXCL_START — compile-time only, used in static_assert
         static constexpr auto is_finalized() -> bool {
@@ -137,7 +143,7 @@ export namespace storm {
         // LIMIT clause support - returns finalized QuerySet (prevents use as set-op operand)
         // Usage: queryset.limit(10).select()
         //        queryset.where(age > 25).limit(10).select()
-        [[nodiscard]] constexpr auto limit(int n) -> BasicQuerySet<T, ConnType, true, Loadable_> {
+        [[nodiscard]] constexpr auto limit(int n) -> Finalized<> {
             // Precondition: LIMIT must be non-negative (issue #362, item C).
             // Tracked by #225: becomes a P2900 `pre(n >= 0)` contract once clang-p2996 supports it.
             assert(n >= 0 && "limit() requires a non-negative value");
@@ -149,7 +155,7 @@ export namespace storm {
         // OFFSET clause support - returns finalized QuerySet (prevents use as set-op operand)
         // Usage: queryset.offset(5).select()
         //        queryset.limit(10).offset(5).select()
-        [[nodiscard]] constexpr auto offset(int n) -> BasicQuerySet<T, ConnType, true, Loadable_> {
+        [[nodiscard]] constexpr auto offset(int n) -> Finalized<> {
             // Precondition: OFFSET must be non-negative (issue #362, item C).
             // Tracked by #225: becomes a P2900 `pre(n >= 0)` contract once clang-p2996 supports it.
             assert(n >= 0 && "offset() requires a non-negative value");
@@ -164,12 +170,12 @@ export namespace storm {
         // selector is diagnosed at THIS call site rather than deep inside
         // make_order_by_wrapper. The clause on OrderByClause stays as the backstop that
         // also covers SetOpBuilder::order_by.
+        // #909: callable once per chain — pass every term to that one call.
         template <auto... Args>
-            requires orm::statements::OrderBySelectorsAreSingleColumn<Args...>
-        [[nodiscard]] constexpr auto order_by() -> BasicQuerySet<T, ConnType, true, Loadable_> {
-            auto result = to_finalized();
-            result.q_   = std::move(result.q_).template order_by<Args...>();
-            return result;
+            requires orm::statements::OrderByNotYetCalled<Ordered_> &&
+                     orm::statements::OrderBySelectorsAreSingleColumn<Args...>
+        [[nodiscard]] constexpr auto order_by() -> Finalized<true> {
+            return Finalized<true>{q_.template order_by<Args...>()};
         }
 
         // Select - returns proxy with .execute() and .to_sql()
@@ -321,8 +327,9 @@ export namespace storm {
         //   qs.where(age > 25).limit(10).select();  // WHERE age > 25 LIMIT 10
         //   qs.reset();                              // Clear state
         //   qs.select();                             // No WHERE, no LIMIT
+        // The type does not change: a QuerySet returned by order_by() still rejects order_by() (#909).
         auto reset() noexcept -> void {
-            q_ = Select(conn()).all();
+            q_ = Query{{Select(conn()).all()}};
         }
 
         // GROUP BY - returns GroupByBuilder for fluent aggregate chaining
@@ -454,8 +461,8 @@ export namespace storm {
             return q_.template count_distinct<S>();
         }
 
-        [[nodiscard]] auto to_finalized() const -> BasicQuerySet<T, ConnType, true, Loadable_> {
-            return BasicQuerySet<T, ConnType, true, Loadable_>{q_};
+        [[nodiscard]] auto to_finalized() const -> Finalized<> {
+            return Finalized<>{q_};
         }
 
       private:
@@ -475,7 +482,9 @@ export namespace storm {
             operands.push_back(std::move(right));
             std::vector<orm::statements::SetOpType> operators;
             operators.push_back(op);
-            return {conn(), std::move(operands), std::move(operators)};
+            return orm::statements::SetOpBuilder<T, ConnType>{
+                    {.conn = conn(), .operands = std::move(operands), .operators = std::move(operators)}
+            };
         }
 
         Query q_;

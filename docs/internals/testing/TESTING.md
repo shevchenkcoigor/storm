@@ -324,8 +324,8 @@ aggregate or field. Names in the YAML are resolved by reflection at compile time
   operation included. **Build cost of the pool layout** (Debug, warm, min of 3, HEAD and this change
   interleaved twice on a quiet machine): crud 4.41/4.99 s → 4.36/4.57 s, aggregate 7.97/8.45 s →
   8.35/9.04 s, grouped 12.93/15.07 s → 13.19/14.20 s, i.e. within run-to-run noise (aggregate perhaps +5%);
-  the select TU, which also gains the 21 set-op cases, 13.0 s → 16.3 s. `order_by` (up to 2 terms, applied in ONE `SetOpBuilder::order_by` call: unlike a
-  QuerySet, a SetOpBuilder keeps only its last `order_by`) and `limit` / `offset` apply to the combined
+  the select TU, which also gains the 21 set-op cases, 13.0 s → 16.3 s. `order_by` (up to 2 terms, applied in ONE `SetOpBuilder::order_by` call: a
+  second call in a chain is a compile error, #909) and `limit` / `offset` apply to the combined
   result. Each of these is a compile error rather than a silent fallback (the old builder ran INTERSECT for
   any unknown type): fewer than 2 or more than 4 operands, an `op` on the first operand, a later operand
   without one, an unknown `op`, an unknown key in `setop:` or an operand (the old `type:` among them), a
@@ -492,7 +492,7 @@ aggregate or field. Names in the YAML are resolved by reflection at compile time
   int key part, a date alone on a `time_point`); an `expected.first` value on an FK member (a whole related row); a
   write case on `KShipment` / `KUuidRef` (no `make_record`: their records need an FK target row).
   **Fixed on the way:** `QueryBuilder::apply_order_by` applied each `order_by:` term in its own `order_by<>()`
-  call, and `QuerySet::order_by()` replaces the clause, so a multi-term `order_by:` silently sorted by its last
+  call, and `QuerySet::order_by()` replaced the clause then (a second call is a compile error since #909), so a multi-term `order_by:` silently sorted by its last
   term only (also in `storm_bench`'s `ORDER_BY_MULTI` cases, which are not in the `bench-ratio` matrix). The terms
   are now collected into one call; `keys_composite_pk_where_in_order_both_parts` pins the two-term SQL.
   **Build cost:** not measured (skipped on request).

@@ -27,16 +27,28 @@ export namespace storm::orm::statements {
         bool base_aliased_t1 = false;
     };
 
-    template <typename T, storm::db::DatabaseConnection ConnType> class SetOpBuilder : private BaseStatement<T> {
+    // Everything a SetOpBuilder holds. It does not depend on Ordered_, so order_by() copies it whole
+    // into the ordered type and no member can be left behind (#909).
+    template <typename T, storm::db::DatabaseConnection ConnType> struct SetOpState {
+        std::shared_ptr<ConnType>     conn;
+        std::vector<SetOpOperand<T>>  operands;
+        std::vector<SetOpType>        operators;
+        std::optional<OrderByWrapper> order_by_wrapper;
+        std::optional<int>            limit_value;
+        std::optional<int>            offset_value;
+    };
+
+    // Ordered_ is true once order_by() was called; order_by() then no longer compiles (#909).
+    template <typename T, storm::db::DatabaseConnection ConnType, bool Ordered_ = false>
+    class SetOpBuilder : private BaseStatement<T> {
         using Base      = BaseStatement<T>;
         using Error     = typename ConnType::Error;
         using Statement = typename ConnType::Statement;
 
+        template <typename U, storm::db::DatabaseConnection C, bool O> friend class SetOpBuilder;
+
       public:
-        SetOpBuilder(
-                std::shared_ptr<ConnType> conn, std::vector<SetOpOperand<T>> operands, std::vector<SetOpType> operators
-        )
-            : conn_(std::move(conn)), operands_(std::move(operands)), operators_(std::move(operators)) {}
+        explicit SetOpBuilder(SetOpState<T, ConnType> state) : state_(std::move(state)) {}
 
         // Append a new operand with the given set operator. Each public
         // union_/union_all/except_/intersect_ used to spell this body out
@@ -44,8 +56,8 @@ export namespace storm::orm::statements {
         template <typename U>
             requires std::same_as<U, T>
         auto add_operand(SetOpOperand<U> operand, SetOpType op) -> SetOpBuilder&& {
-            operands_.push_back(std::move(operand));
-            operators_.push_back(op);
+            state_.operands.push_back(std::move(operand));
+            state_.operators.push_back(op);
             return std::move(*this);
         }
 
@@ -59,20 +71,24 @@ export namespace storm::orm::statements {
         // #570: constrained here as well as on OrderByClause, so a composite-PK FK
         // selector is diagnosed at THIS call site rather than inside make_order_by_wrapper.
         // #970: only T's own columns — the operands select nothing else.
+        // #909: callable once per chain, so it returns another type. Always a copy: limit() and the
+        // other steps return a NAMED builder as an rvalue too, and it must stay usable (unordered).
         template <auto... Args>
-            requires OrderBySelectorsAreSingleColumn<Args...> && OrderBySelectorsAreColumnsOf<T, Args...>
-        [[nodiscard]] auto order_by() -> SetOpBuilder&& {
-            order_by_wrapper_ = make_order_by_wrapper<T, Args...>();
-            return std::move(*this);
+            requires OrderByNotYetCalled<Ordered_> && OrderBySelectorsAreSingleColumn<Args...> &&
+                     OrderBySelectorsAreColumnsOf<T, Args...>
+        [[nodiscard]] auto order_by() const -> SetOpBuilder<T, ConnType, true> {
+            SetOpBuilder<T, ConnType, true> ordered{state_};
+            ordered.state_.order_by_wrapper = make_order_by_wrapper<T, Args...>();
+            return ordered;
         }
 
         [[nodiscard]] auto limit(int n) -> SetOpBuilder&& {
-            limit_value_ = n;
+            state_.limit_value = n;
             return std::move(*this);
         }
 
         [[nodiscard]] auto offset(int n) -> SetOpBuilder&& {
-            offset_value_ = n;
+            state_.offset_value = n;
             return std::move(*this);
         }
 
@@ -81,7 +97,7 @@ export namespace storm::orm::statements {
         // — previously each method spelled out the prepare/reset/bind dance.
         [[nodiscard]] auto ready_statement() -> std::expected<Statement*, Error> {
             std::string sql         = build_combined_sql();
-            auto        stmt_result = conn_->prepare_cached(sql);
+            auto        stmt_result = state_.conn->prepare_cached(sql);
             if (!stmt_result) [[unlikely]] {
                 return std::unexpected(stmt_result.error());
             }
@@ -138,22 +154,22 @@ export namespace storm::orm::statements {
             std::string sql;
 
             if constexpr (db::SupportsPgDialect<ConnType>) {
-                for (std::size_t i = 1; i < operators_.size(); ++i) {
+                for (std::size_t i = 1; i < state_.operators.size(); ++i) {
                     if (closes_group(i)) {
                         sql += '(';
                     }
                 }
             }
-            for (std::size_t i = 0; i < operands_.size(); ++i) {
+            for (std::size_t i = 0; i < state_.operands.size(); ++i) {
                 if (i > 0) {
                     if constexpr (db::SupportsPgDialect<ConnType>) {
                         if (closes_group(i - 1)) {
                             sql += ')';
                         }
                     }
-                    sql += op_to_sql(operators_[i - 1]);
+                    sql += op_to_sql(state_.operators[i - 1]);
                 }
-                sql += operands_[i].sql;
+                sql += state_.operands[i].sql;
             }
 
             // SQLite resolves a compound's ORDER BY expressions against the leftmost
@@ -161,21 +177,21 @@ export namespace storm::orm::statements {
             // PostgreSQL resolves them against the output column names: never qualify.
             bool qualify_with_t1 = false;
             if constexpr (!db::SupportsPgDialect<ConnType>) {
-                qualify_with_t1 = !operands_.empty() && operands_.front().base_aliased_t1;
+                qualify_with_t1 = !state_.operands.empty() && state_.operands.front().base_aliased_t1;
             }
             if (qualify_with_t1) {
-                Base::template append_join_order_by<ConnType>(sql, order_by_wrapper_);
+                Base::template append_join_order_by<ConnType>(sql, state_.order_by_wrapper);
             } else {
-                Base::template append_order_by<ConnType>(sql, order_by_wrapper_);
+                Base::template append_order_by<ConnType>(sql, state_.order_by_wrapper);
             }
-            Base::template append_limit_offset<ConnType>(sql, limit_value_, offset_value_);
+            Base::template append_limit_offset<ConnType>(sql, state_.limit_value, state_.offset_value);
 
             return sql;
         }
 
         [[nodiscard]] auto bind_all_params(Statement* stmt_ptr) const -> std::expected<void, Error> {
             int param_index = 1;
-            for (const auto& operand : operands_) {
+            for (const auto& operand : state_.operands) {
                 if (operand.where_expr) {
                     std::expected<void, Error> bind_result = orm::where::bind_params_direct<Statement, Error>(
                             *operand.where_expr, stmt_ptr, param_index
@@ -211,8 +227,8 @@ export namespace storm::orm::statements {
 
         // Operator `op_index` is an INTERSECT that follows another operator (#908).
         [[nodiscard]] auto closes_group(std::size_t op_index) const -> bool {
-            return op_index > 0 && operators_[op_index] == SetOpType::Intersect &&
-                   operators_[op_index - 1] != SetOpType::Intersect;
+            return op_index > 0 && state_.operators[op_index] == SetOpType::Intersect &&
+                   state_.operators[op_index - 1] != SetOpType::Intersect;
         }
 
         static constexpr auto op_to_sql(SetOpType op) -> std::string_view {
@@ -231,12 +247,7 @@ export namespace storm::orm::statements {
         }
         // LCOV_EXCL_STOP
 
-        std::shared_ptr<ConnType>     conn_;
-        std::vector<SetOpOperand<T>>  operands_;
-        std::vector<SetOpType>        operators_;
-        std::optional<OrderByWrapper> order_by_wrapper_;
-        std::optional<int>            limit_value_;
-        std::optional<int>            offset_value_;
+        SetOpState<T, ConnType> state_;
     };
 
 } // namespace storm::orm::statements

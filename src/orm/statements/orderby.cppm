@@ -123,6 +123,11 @@ export namespace storm::orm::statements {
     template <typename Model, auto... Args>
     concept OrderBySelectorsAreColumnsOf = (OrderByArgIsColumnOf<Model, Args> && ...);
 
+    // A chain takes one order_by() call (#909): a second one used to replace the first one's terms
+    // silently. Every chain type that has order_by() carries the flag in its type.
+    template <bool Ordered>
+    concept OrderByNotYetCalled = !Ordered; // pass every term to ONE call: order_by<a, false, b>()
+
     template <auto... Args>
         requires OrderBySelectorsAreSingleColumn<Args...>
     struct OrderByClause {

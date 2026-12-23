@@ -235,8 +235,8 @@ namespace storm::orm::query_builder {
 
         static constexpr std::size_t MAX_OB = std::remove_cvref_t<decltype(spec)>::MAX_ORDER_BY;
 
-        // QuerySet::order_by() REPLACES the clause (it does not append), so every enabled term is collected
-        // into Terms and applied in ONE call; applying them one call each kept only the last term (#872).
+        // A chain takes one order_by() call (a second is a compile error, #909), so every enabled term is
+        // collected into Terms and applied in that call.
         template <std::size_t I, auto... Terms>
             requires(I >= MAX_OB || !spec.order_by[I].enabled || ValidCollate<spec.order_by[I].collate>)
         static auto apply_order_by_impl(auto qs) {
@@ -356,9 +356,8 @@ namespace storm::orm::query_builder {
         static constexpr Collate setop_order_collate =
                 spec.order_by[I].collate.empty() ? Collate::None : collate_of(spec.order_by[I].collate.view());
 
-        // A SetOpBuilder keeps only its LAST order_by() call (the compound SELECT has one ORDER BY), as a
-        // QuerySet does (apply_order_by_impl); so the terms are collected into one call. The parser stores the
-        // enabled terms at [0, enabled_order_by_count()).
+        // A SetOpBuilder takes one order_by() call, as a QuerySet does (apply_order_by_impl, #909), so the
+        // terms are collected into it. The parser stores the enabled terms at [0, enabled_order_by_count()).
         template <std::size_t I, auto... Terms> static auto apply_setop_order_by(auto chain) {
             if constexpr (I < enabled_order_by_count()) {
                 static_assert(has_field<Model>(spec.order_by[I].field.view()), "ORDER BY field not found on model");
@@ -371,7 +370,7 @@ namespace storm::orm::query_builder {
             } else if constexpr (sizeof...(Terms) == 0) {
                 return chain;
             } else {
-                return decltype(chain){chain.template order_by<Terms...>()};
+                return chain.template order_by<Terms...>();
             }
         }
 

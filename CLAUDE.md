@@ -890,6 +890,11 @@ auto r = storm::transaction(conn, [&](auto& txn) -> std::expected<int, Error> {
 
 **Methods**: `where()`, `join()`, `order_by()`, `limit()`, `offset()`, `group_by()`, `having()`, `distinct()`, `values()`
 **Aggregates**: `count()`, `sum()`, `avg()`, `min()`, `max()`
+**One `order_by()` per chain (#909, BREAKING)**: pass every term to one call, `order_by<a, false, b>()`. A second
+call on a `QuerySet`, a `Query` (`select()`/`first()`/`get()`) or a set operation is a compile error
+(`OrderByNotYetCalled`, `orderby.cppm`); it used to replace the earlier terms silently. The flag is part of the type
+(`Ordered_` on `BasicQuerySet`, `BasicQuery`/`FirstQuery`/`GetQuery` and `SetOpBuilder`), so `qs = qs.order_by<...>()`
+no longer compiles and `reset()` does not make `order_by()` callable again.
 **Transactions**: `storm::begin(conn)` → `storm::TransactionGuard` (RAII), or `storm::transaction(conn, body)` scope helper; both cooperative with batch ops (#415/#9)
 
 **Statements without QuerySet + `DefaultConnection`**: each statement (`InsertStatement`,
@@ -897,7 +902,7 @@ auto r = storm::transaction(conn, [&](auto& txn) -> std::expected<int, Error> {
 no-arg constructor that takes the thread's connection from `storm::db::DefaultConnection<ConnType>`
 (module `storm_db_default_connection`), so tests/callers import only the statement modules they use
 instead of `import storm;`. **Backend layering (BREAKING, pre-release)**: the generic templates are
-`BasicQuerySet<T, ConnType, F, L>`, `Basic{Insert,Select,Update,Erase}Statement<T, ConnType>` and
+`BasicQuerySet<T, ConnType, F, L, O>`, `Basic{Insert,Select,Update,Erase}Statement<T, ConnType>` and
 `db::BasicDefaultConnection<ConnType>` — NO default backend, and no ORM module imports
 `storm_db_sqlite`. The familiar names are alias templates in `src/storm_defaults.cppm` (same
 namespaces) that default `ConnType = sqlite::Connection`; `import storm;` re-exports it, while a TU

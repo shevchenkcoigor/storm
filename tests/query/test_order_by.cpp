@@ -4,6 +4,7 @@
 
 // NOLINTBEGIN(misc-const-correctness,performance-unnecessary-copy-initialization)
 
+import storm_db_concept;
 import storm_defaults;
 import storm_db_default_connection;
 import storm_db_pool;
@@ -20,6 +21,7 @@ import storm_orm_statements_update;
 import storm_orm_where;
 import std;
 
+#include "../../shared/models/message.h"   // NOSONAR cpp:S954
 #include "../../shared/models/people_25.h" // NOSONAR cpp:S954
 #include "../../shared/models/person.h"
 #include "test_fixture.h"
@@ -57,6 +59,148 @@ template <typename ConnType> class OrderByTest : public StormTestFixture<Person,
 };
 
 TYPED_TEST_SUITE(OrderByTest, DatabaseTypes);
+
+// ── One order_by() per chain (#909) ─────────────────────────────────────────────────────
+// A second call used to replace the first one's terms silently. It is a compile error on every
+// chain type that has order_by(), whatever is called between the two.
+
+template <typename Chain, auto... Args>
+concept AcceptsOrderBy = requires(Chain chain) { std::move(chain).template order_by<Args...>(); };
+
+TYPED_TEST(OrderByTest, SecondOrderByOnQuerySetIsRejected) {
+    using Qs      = storm::QuerySet<Person, TypeParam>;
+    using Ordered = decltype(std::declval<Qs>().template order_by<fields::Person.age>());
+
+    static_assert(AcceptsOrderBy<Qs, fields::Person.age>);
+    static_assert(AcceptsOrderBy<Qs, fields::Person.age, false, fields::Person.name>);
+    static_assert(AcceptsOrderBy<decltype(std::declval<Qs>().limit(1).offset(1)), fields::Person.age>);
+
+    static_assert(!AcceptsOrderBy<Ordered, fields::Person.name>);
+    static_assert(!AcceptsOrderBy<Ordered, fields::Person.age>);
+    static_assert(
+            !AcceptsOrderBy<decltype(std::declval<Ordered>().where(fields::Person.age > 1)), fields::Person.name>
+    );
+    static_assert(!AcceptsOrderBy<decltype(std::declval<Ordered>().limit(1)), fields::Person.name>);
+    static_assert(!AcceptsOrderBy<decltype(std::declval<Ordered>().offset(1)), fields::Person.name>);
+    static_assert(!AcceptsOrderBy<decltype(std::declval<Ordered>().to_finalized()), fields::Person.name>);
+}
+
+TYPED_TEST(OrderByTest, SecondOrderByAfterJoinIsRejected) {
+    using Qs      = storm::QuerySet<Message, TypeParam>;
+    using Ordered = decltype(std::declval<Qs>().template order_by<fields::Message.id>());
+
+    static_assert(
+            AcceptsOrderBy<decltype(std::declval<Qs>().template join<fields::Message.sender>()), fields::Message.id>
+    );
+    static_assert(!AcceptsOrderBy<
+                  decltype(std::declval<Ordered>().template join<fields::Message.sender>()),
+                  fields::Message.id>);
+    static_assert(!AcceptsOrderBy<
+                  decltype(std::declval<Ordered>().template left_join<fields::Message.sender>()),
+                  fields::Message.id>);
+}
+
+TYPED_TEST(OrderByTest, SecondOrderByOnQueryIsRejected) {
+    // select() / first() / get() on an already ordered QuerySet keep the flag ...
+    using Qs      = storm::QuerySet<Person, TypeParam>;
+    using Ordered = decltype(std::declval<Qs>().template order_by<fields::Person.age>());
+    static_assert(AcceptsOrderBy<decltype(std::declval<Qs>().select()), fields::Person.age>);
+    static_assert(AcceptsOrderBy<decltype(std::declval<Qs>().first()), fields::Person.age>);
+    static_assert(AcceptsOrderBy<decltype(std::declval<Qs>().get()), fields::Person.age>);
+    static_assert(!AcceptsOrderBy<decltype(std::declval<Ordered>().select()), fields::Person.name>);
+    static_assert(!AcceptsOrderBy<decltype(std::declval<Ordered>().first()), fields::Person.name>);
+    static_assert(!AcceptsOrderBy<decltype(std::declval<Ordered>().get()), fields::Person.name>);
+
+    // ... and so does a chain built on the statement itself.
+    using Query        = decltype(SelectStatement<Person, TypeParam>{}.all());
+    using OrderedQuery = decltype(std::declval<Query>().template order_by<fields::Person.age>());
+    using OrderedFirst = decltype(std::declval<Query>().first().template order_by<fields::Person.age>());
+    using OrderedGet   = decltype(std::declval<Query>().get().template order_by<fields::Person.age>());
+    static_assert(AcceptsOrderBy<Query, fields::Person.age, false, fields::Person.name>);
+    static_assert(!AcceptsOrderBy<OrderedQuery, fields::Person.name>);
+    static_assert(!AcceptsOrderBy<decltype(std::declval<OrderedQuery>().limit(1).offset(1)), fields::Person.name>);
+    static_assert(
+            !AcceptsOrderBy<decltype(std::declval<OrderedQuery>().where(fields::Person.age > 1)), fields::Person.name>
+    );
+    static_assert(!AcceptsOrderBy<decltype(std::declval<OrderedQuery>().first()), fields::Person.name>);
+    static_assert(!AcceptsOrderBy<decltype(std::declval<OrderedQuery>().get()), fields::Person.name>);
+    static_assert(!AcceptsOrderBy<OrderedFirst, fields::Person.name>);
+    static_assert(!AcceptsOrderBy<decltype(std::declval<OrderedFirst>().offset(1)), fields::Person.name>);
+    static_assert(!AcceptsOrderBy<OrderedGet, fields::Person.name>);
+}
+
+TYPED_TEST(OrderByTest, SecondOrderByOnSetOperationIsRejected) {
+    using Qs      = storm::QuerySet<Person, TypeParam>;
+    using SetOp   = decltype(std::declval<Qs>().union_(std::declval<const Qs&>()));
+    using Ordered = std::remove_cvref_t<decltype(std::declval<SetOp>().template order_by<fields::Person.age>())>;
+    using Operand = decltype(std::declval<Qs>().capture_operand());
+
+    static_assert(AcceptsOrderBy<SetOp, fields::Person.age, false, fields::Person.name>);
+    static_assert(!AcceptsOrderBy<Ordered, fields::Person.name>);
+    static_assert(!AcceptsOrderBy<decltype(std::declval<Ordered>().limit(1)), fields::Person.name>);
+    static_assert(!AcceptsOrderBy<decltype(std::declval<Ordered>().offset(1)), fields::Person.name>);
+    static_assert(
+            !AcceptsOrderBy<decltype(std::declval<Ordered>().union_all(std::declval<Operand>())), fields::Person.name>
+    );
+}
+
+// order_by() on a set operation returns another type, so the operands, LIMIT and OFFSET set before
+// it must be carried over, and a named builder must stay usable afterwards.
+TYPED_TEST(OrderByTest, SetOperationOrderByKeepsEarlierState) {
+    storm::QuerySet<Person, TypeParam> qs;
+
+    auto       builder  = qs.where(fields::Person.age < 30).union_(qs.where(fields::Person.age >= 30));
+    const auto unsorted = builder.sql();
+    const auto by_age   = builder.template order_by<fields::Person.age>().sql();
+    const auto by_name  = builder.template order_by<fields::Person.name, false>().sql();
+    EXPECT_EQ(builder.sql(), unsorted);
+    EXPECT_TRUE(by_age.starts_with(unsorted)) << by_age;
+    EXPECT_TRUE(by_age.contains(R"(ORDER BY "age" ASC)")) << by_age;
+    EXPECT_TRUE(by_name.contains(R"(ORDER BY "name" DESC)")) << by_name;
+    EXPECT_FALSE(by_name.contains(R"("age" ASC)")) << by_name;
+
+    auto window = std::move(builder).limit(3).offset(2).template order_by<fields::Person.id>().execute();
+    ASSERT_TRUE(window.has_value()) << window.error().message();
+    auto all = qs.template order_by<fields::Person.id>().limit(3).offset(2).select().execute();
+    ASSERT_TRUE(all.has_value()) << all.error().message();
+    ASSERT_EQ(window->size(), 3U);
+    EXPECT_TRUE(std::ranges::equal(*window, *all, {}, &Person::id, &Person::id));
+}
+
+// limit() / offset() return the named builder itself, as an rvalue reference: order_by() must not
+// move its connection and operands away.
+TYPED_TEST(OrderByTest, SetOperationOrderByAfterLimitKeepsNamedBuilderUsable) {
+    storm::QuerySet<Person, TypeParam> qs;
+
+    auto builder = qs.where(fields::Person.age < 30).union_(qs.where(fields::Person.age >= 30));
+    auto ordered = builder.limit(3).template order_by<fields::Person.id>();
+    auto sorted  = ordered.execute();
+    ASSERT_TRUE(sorted.has_value()) << sorted.error().message();
+    EXPECT_EQ(sorted->size(), 3U);
+
+    ASSERT_TRUE(builder.sql().contains(" UNION ")) << "order_by() emptied the named builder: " << builder.sql();
+    auto again = builder.execute();
+    ASSERT_TRUE(again.has_value()) << again.error().message();
+    EXPECT_EQ(again->size(), 3U);
+}
+
+// The position of order_by() relative to limit() / offset() does not change the SQL; a joined
+// leftmost operand also needs its alias flag carried over (SQLite qualifies ORDER BY with t1).
+TYPED_TEST(OrderByTest, SetOperationOrderByPositionDoesNotChangeSql) {
+    storm::QuerySet<Message, TypeParam> qs;
+    const auto                          joined_union = [&qs] {
+        return qs.template join<fields::Message.sender>().where(fields::Message.id > 1).union_(qs);
+    };
+
+    const auto last  = joined_union().limit(3).offset(2).template order_by<fields::Message.id>().sql();
+    const auto first = joined_union().template order_by<fields::Message.id>().limit(3).offset(2).sql();
+    EXPECT_EQ(last, first);
+
+    constexpr std::string_view tail = storm::db::SupportsPgDialect<TypeParam>
+                                              ? R"( ORDER BY "id" ASC NULLS FIRST LIMIT 3 OFFSET 2)"
+                                              : R"( ORDER BY t1."id" ASC LIMIT 3 OFFSET 2)";
+    EXPECT_EQ(last, joined_union().sql() + std::string(tail));
+}
 
 // ============================================================================
 // Multiple Fields ORDER BY Tests
