@@ -308,7 +308,7 @@ auto by_age_dept = qs.group_by<fields::Person.age, fields::Person.department>()
 |--------|-------------|
 | `where(Condition)` | Filter rows |
 | `join<OtherModel>()` | Add JOIN clause |
-| `order_by<Cols...>()` | Sort results |
+| `order_by<Cols...>()` | Sort results (one call per chain, all terms in it; a second call is a compile error, #909) |
 | `limit(int)` | Restrict result count (value must be `>= 0`) |
 | `offset(int)` | Skip results (value must be `>= 0`) |
 | `group_by<Cols...>()` | Group results |

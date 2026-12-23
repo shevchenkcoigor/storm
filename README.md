@@ -133,6 +133,8 @@ qs.order_by<fields::Person.name>().limit(10).offset(20).select().execute();
 qs.order_by<fields::Person.age, false, fields::Person.name>().select().execute();  // age DESC, name ASC
 ```
 
+Pass every term to one `order_by` call: a second call in the same chain is a compile error.
+
 ### Set operations
 
 ```cpp

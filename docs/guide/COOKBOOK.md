@@ -60,7 +60,16 @@ auto page = qs
     .offset(20)
     .select()
     .execute();
+
+// Several terms go into ONE order_by call: age DESC, then name ASC
+auto sorted = qs.order_by<fields::Person.age, false, fields::Person.name>().select().execute();
 ```
+
+A second `order_by` in one chain is a compile error (#909, **BREAKING**), whatever is called in between and
+also after `select()` / `first()` / `get()`; it used to replace the first call's terms silently. `order_by`
+returns a different `QuerySet` type, so store the result in a new `auto` variable: `qs = qs.order_by<...>()`
+does not compile. `reset()` clears the ordering but cannot change the type. To sort one base query in
+different ways, call `order_by` on the unsorted query each time.
 
 ## WHERE Clauses
 
@@ -281,7 +290,9 @@ auto rows = qs1.join<fields::Student.courses>()
 `order_by` on a set operation accepts only columns of the set operation's own model (its FK
 members included): the operands select no other columns, so
 `join<fields::Message.sender>().union_(...).order_by<fields::Person.name>()` is a compile
-error.
+error. As on a `QuerySet`, a second `order_by` in the chain is a compile error (#909): pass every term to
+one call. `order_by` returns a sorted copy: a set operation kept in a variable stays usable and unsorted, also
+after `ops.limit(3).order_by<...>()` (`limit` / `offset` do change `ops` itself).
 
 ## Transactions
 
