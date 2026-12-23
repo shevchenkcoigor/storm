@@ -11,6 +11,7 @@ using storm::many_to_many;
 using storm::many_to_many_through;
 using storm::primary;
 using storm::orm::statements::ModelM2MJunctionNamesValid;
+using storm::orm::statements::ModelM2MNotSelfReferencing;
 
 // ── #738: ModelM2MJunctionNamesValid<T> ──────────────────────────────────────
 // An auto many_to_many<> junction is named "<owner>_<field>", lowercased. Two auto
@@ -85,7 +86,42 @@ static_assert(base_statement_instantiable<JunctionLenOwner>, "63-byte junction n
 static_assert(!base_statement_instantiable<CaseCollidingFields>, "case-colliding junction names must block statements");
 static_assert(!base_statement_instantiable<JunctionLenOver1>, "a 64-byte junction name must block statements");
 
+// ── #1058: ModelM2MNotSelfReferencing<T> ──────────────────────────────────────
+// Both junction columns are named after the related table, so a self-referencing auto
+// many_to_many<> would create "selfm2m_id" twice.
+
+namespace {
+    struct SelfM2M {
+        [[= primary]] int                         id{};
+        [[= many_to_many<>]] std::vector<SelfM2M> friends;
+    };
+
+    struct SelfM2MPointers {
+        [[= primary]] int                                                  id{};
+        [[= many_to_many<>]] std::vector<JunctionTag>                      tags;
+        [[= many_to_many<>]] std::vector<std::shared_ptr<SelfM2MPointers>> friends;
+    };
+
+    // --- Valid here: a through member has no auto junction (the join itself refuses it) ---
+    struct SelfThroughLink;
+    struct SelfThrough {
+        [[= primary]] int                                                    id{};
+        [[= many_to_many_through<SelfThroughLink>]] std::vector<SelfThrough> friends;
+    };
+
+    static_assert(!ModelM2MNotSelfReferencing<SelfM2M>, "both junction sides are SelfM2M");
+    static_assert(
+            !ModelM2MNotSelfReferencing<SelfM2MPointers>, "smart pointers are unwrapped, every member is checked"
+    );
+    static_assert(ModelM2MNotSelfReferencing<TwoFieldsSameRelated>, "an m2m to another model");
+    static_assert(ModelM2MNotSelfReferencing<SelfThrough>, "a through member creates no auto junction");
+    static_assert(ModelM2MNotSelfReferencing<JunctionTag>, "a model without m2m members");
+} // namespace
+
+static_assert(!base_statement_instantiable<SelfM2M>, "a self-referencing m2m must block statements");
+
 TEST(M2MJunctionNamesTest, ConceptIsEnforcedAtCompileTime) {
     EXPECT_TRUE(ModelM2MJunctionNamesValid<TwoFieldsSameRelated>);
     EXPECT_FALSE(ModelM2MJunctionNamesValid<CaseCollidingFields>);
+    EXPECT_FALSE(ModelM2MNotSelfReferencing<SelfM2M>);
 }

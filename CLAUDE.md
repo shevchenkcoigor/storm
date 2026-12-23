@@ -530,7 +530,8 @@ columns equal in their first 63 bytes, which used to work. Relation containers a
 **Many-to-many (#203)**: `[[= many_to_many<>]]` (auto junction `<Owner>_<field>` — named per m2m member, #738 —
 one junction table per field, even for two fields to the same related type; **BREAKING** (#738): it was
 `<Owner>_<Related>`, so an existing database renames each junction; colliding or >63-byte junction names
-are a compile error, `ModelM2MJunctionNamesValid<T>` on the `BaseStatement` constraint list) or `[[= many_to_many_through<Model>]]` on a container
+are a compile error, `ModelM2MJunctionNamesValid<T>` on the `BaseStatement` constraint list; so is a
+self-referencing `many_to_many<>`, #1058, **BREAKING**, `ModelM2MNotSelfReferencing<T>` on the same list) or `[[= many_to_many_through<Model>]]` on a container
 member (`std::vector<T>`, `plf::hive<T>`, `vector<shared_ptr<T>>`). Not a column — invisible to
 CRUD; eager-loaded via `join<fields::T.field>()`, several relations per call via
 `join<fields::T.a, fields::T.b>()` (#392). The auto-junction `ON DELETE` defaults to CASCADE on both

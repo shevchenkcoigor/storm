@@ -682,6 +682,20 @@ export namespace storm::orm::statements {
         return true;
     }();
 
+    // Concept: no auto many_to_many<> member of T relates T to itself (#1058).
+    //
+    // An auto junction names its columns after the two related tables ("<owner>_id",
+    // "<related>_id"), so a self-reference would create one column twice and CREATE TABLE
+    // would fail at runtime. On the BaseStatement<T> constraint list, because no statement can
+    // use such a relation: the m2m join refuses it too. A self-referencing
+    // many_to_many_through<> creates no junction and is refused by the join alone.
+    template <typename T>
+    concept ModelM2MNotSelfReferencing =
+            std::ranges::none_of(storm::meta::data_members_of_v<T>, [](std::meta::info m) consteval {
+                return meta::is_m2m_auto(m) &&
+                       meta::related_type_from_container(std::meta::type_of(m)) == std::meta::dealias(^^T);
+            });
+
     // True when the quoted identifiers in `names` stay pairwise distinct as PostgreSQL stores
     // them: cut to max_identifier_bytes. Shared by the index and column name checks below.
     consteval auto stored_names_distinct(std::vector<std::string> names) -> bool {

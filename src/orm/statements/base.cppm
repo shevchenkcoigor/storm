@@ -35,7 +35,7 @@ export namespace storm::orm::statements {
         requires storm::meta::Entity<T> && ModelWithPrimaryKey<T> && PrimaryKeyType<T> && ModelStorageAnnotated<T> &&
                  ModelFkPoliciesValid<T> && ModelAnnotationsValid<T> && ModelMaxLengthValid<T> &&
                  ModelPrimaryKeyValid<T> && ModelTimestampPkValid<T> && ModelPrimaryKeyPartLimit<T> &&
-                 ModelM2MJunctionNamesValid<T> && ModelColumnNamesUnique<T>
+                 ModelM2MJunctionNamesValid<T> && ModelM2MNotSelfReferencing<T> && ModelColumnNamesUnique<T>
     class BaseStatement {
       public:
         // Compile-time accessor for table name (used in SQL generation)

@@ -206,6 +206,9 @@ for (const auto& s : *students) {
   The check is per model: a name can still collide across models (owner `A_b` + field
   `c` vs owner `A` + field `b_c`, or a model literally named `Student_courses`), and
   junction column and index names are not length-checked.
+- **BREAKING: a self-referencing `many_to_many<>` is a compile error** (#1058,
+  `ModelM2MNotSelfReferencing`): both sides of the junction would get the same column names. See
+  [Limitations](#limitations) for what to use instead.
 - The m2m container member is **not a column**: plain `select()`, `insert()`,
   `update()` ignore it entirely (zero cost for models without m2m fields).
   Explicitly naming it as a SET target — `update<fields::Student.courses>(proto)`,
@@ -308,7 +311,27 @@ auto members = QuerySet<Member>()
 
 ### Limitations
 
-- Self-referential m2m, duplicate fields in one call, and mixed FK + m2m in one
+- Self-referential m2m is rejected at compile time: `many_to_many<>` as soon as any
+  statement uses the model (#1058), `many_to_many_through<Model>` when it is joined.
+  Two *different* models can still produce equal junction column names, which fails at
+  `CREATE TABLE` (#1066). Declare the link as an ordinary model with two FKs and query
+  that model instead. Unlike an auto junction, this example allows duplicate pairs and
+  its FKs do not cascade on delete:
+
+  ```cpp
+  struct Friendship {
+      [[= primary]] int id{};
+      [[= fk<>]] Member member;
+      [[= fk<>]] Member friend_of;
+  };
+
+  auto friendships = QuerySet<Friendship>()
+          .join<fields::Friendship.member, fields::Friendship.friend_of>()
+          .where(fields::Friendship.member == 1)
+          .select().execute();
+  ```
+
+- Duplicate fields in one call and mixed FK + m2m in one
   call are rejected at compile time. INNER vs LEFT applies to the whole call —
   mixing per relation is not expressible (chaining a second `join()` call
   replaces the first, as for FK joins).

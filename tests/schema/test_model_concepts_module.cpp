@@ -32,10 +32,11 @@ namespace {
     };
 
     template <typename T>
-    concept AllModelConcepts = ModelWithPrimaryKey<T> && PrimaryKeyType<T> && ModelStorageAnnotated<T> &&
-                               ModelFkPoliciesValid<T> && ModelAnnotationsValid<T> && ModelMaxLengthValid<T> &&
-                               ModelPrimaryKeyValid<T> && ModelTimestampPkValid<T> && ModelPrimaryKeyPartLimit<T> &&
-                               ModelM2MJunctionNamesValid<T> && ModelIndexNamesValid<T> && ModelColumnNamesUnique<T>;
+    concept AllModelConcepts =
+            ModelWithPrimaryKey<T> && PrimaryKeyType<T> && ModelStorageAnnotated<T> && ModelFkPoliciesValid<T> &&
+            ModelAnnotationsValid<T> && ModelMaxLengthValid<T> && ModelPrimaryKeyValid<T> && ModelTimestampPkValid<T> &&
+            ModelPrimaryKeyPartLimit<T> && ModelM2MJunctionNamesValid<T> && ModelM2MNotSelfReferencing<T> &&
+            ModelIndexNamesValid<T> && ModelColumnNamesUnique<T>;
 
     static_assert(AllModelConcepts<SinglePk>, "single integer PK must satisfy every model concept");
     static_assert(AllModelConcepts<CompositePk>, "composite PK must satisfy every model concept");
@@ -107,6 +108,12 @@ namespace {
         [[= storm::meta::many_to_many<>]] std::vector<M2MTarget> tags;
     };
     static_assert(!ModelM2MJunctionNamesValid<CaseCollidingM2M>);
+
+    struct SelfReferencingM2M {
+        [[= storm::meta::primary]] int                                    id{};
+        [[= storm::meta::many_to_many<>]] std::vector<SelfReferencingM2M> peers;
+    };
+    static_assert(!ModelM2MNotSelfReferencing<SelfReferencingM2M>);
 
     struct IndexNameTwice {
         [[= storm::meta::primary]] int id{};
