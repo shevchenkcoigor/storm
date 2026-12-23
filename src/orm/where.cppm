@@ -15,7 +15,7 @@ import storm_std_meta;
 import storm_orm_utilities;        // For ConstexprString
 import storm_orm_field_attr;       // ValidFieldInfo — gate the field-selector NTTP (#478)
 import storm_orm_relation_meta;    // is_relation_field — reject m2m/reverse_fk members in Field<M> (#408)
-import storm_orm_where_operand;    // normalize_operand/normalize_column_operand/ColumnIsUuid (#622)
+import storm_orm_where_operand;    // normalize_operand/normalize_column_operand/OperandFitsColumn (#622)
 export import storm_orm_where_ops; // CompOp/LogicalOp + their SQL spellings, with_suffix
 
 export namespace storm::orm::where {
@@ -477,7 +477,7 @@ export namespace storm::orm::where {
     [[nodiscard]] auto make_in_expr(const std::string& field_name, std::string_view owner, Values&&... values) -> Expr {
         using StoredType = decltype(normalize_operand(std::declval<TargetType>()));
         // Also checked HERE, not only in in()'s requires-clause: this function is exported, so a
-        // direct make_in_expr<std::filesystem::path>(...) would otherwise still hard-error below.
+        // direct make_in_expr<std::vector<std::byte>>(...) would otherwise still hard-error below.
         static_assert(
                 std::is_constructible_v<ExpressionVariant, InExpression<StoredType>>,
                 "no InExpression arm exists for this target type — see InStorableTarget"
@@ -512,7 +512,7 @@ export namespace storm::orm::where {
         }
     }
 
-    // in_target_pk_info/HasInTargetType/InTargetType/InOperandFor (#610/#625) and ComparisonColumnType/ColumnIsUuid
+    // in_target_pk_info/HasInTargetType/InTargetType/InOperandFor (#610/#625) and ComparisonColumnType
     // (#622) now live in storm_orm_where_operand — split out to keep this module under its line
     // budget. Same storm::orm::where namespace, so callers below reach them unqualified.
 
@@ -520,33 +520,35 @@ export namespace storm::orm::where {
     // the invariant #578, #610 and #625 each violated differently (a Field/CollatedField body
     // drift, an FK member whose FieldType is the related struct, a nullable column typed
     // std::optional<T>). Naming it makes that failure mode impossible FOR in(): it fails at its
-    // requires-clause, not inside make_shared<ExpressionVariant>. (ComparableOperand and
-    // between() do not yet have an equivalent arm-existence gate.) Declared here rather
+    // requires-clause, not inside make_shared<ExpressionVariant>. (The comparison operators and
+    // between() need no such gate: operand_fits_column accepts only operands that have an arm.)
+    // A path column is held back by name: its operands fold to std::string, which has an arm, but
+    // in() on a path is not offered yet (#657). Declared here rather
     // than in the where_operand leaf, which cannot see ExpressionVariant; a requires-expression
     // rather than a bare decltype so a non-BindableType target substitutes to false instead of
     // hard-erroring on normalize_operand's constraint. Widening the arm set needs no edit here
     // or at either call site.
     template <std::meta::info MemberInfo>
-    concept InStorableTarget = HasInTargetType<MemberInfo> && requires {
-        ExpressionVariant{InExpression<decltype(normalize_operand(std::declval<InTargetType<MemberInfo>>()))>{}};
-    };
+    concept InStorableTarget =
+            HasInTargetType<MemberInfo> && !std::same_as<ColumnValueType<MemberInfo>, std::filesystem::path> &&
+            requires {
+                ExpressionVariant{
+                        InExpression<decltype(normalize_operand(std::declval<InTargetType<MemberInfo>>()))>{}
+                };
+            };
 
     // Shared gate for WHERE's value-comparing operators: one column + an operand normalize_operand
     // can bind. std::optional operands are rejected here (#622): BindableType recurses through
     // is_optional_v, but ExpressionVariant has no ComparisonExpr<std::optional<T>> arm for any T,
     // so one used to pass this constraint and then hard-error deep inside the variant construction
-    // in make_comparison_expr instead of failing cleanly at the call site. A UUID column also
-    // rejects any operand that can't become a storm::UUID (#622) — e.g. `uuid_col == 5` used to
-    // silently bind an int against a UUID/TEXT column instead of failing at the constraint. For
-    // the other column types see OperandFitsColumn (#997); a full_unsigned column narrows that to
-    // an unsigned integer (#924, FullUnsignedOperandFor).
+    // in make_comparison_expr instead of failing cleanly at the call site. Which operand types
+    // each column type takes is OperandFitsColumn's rule (#997, #1049); a full_unsigned column
+    // narrows that to an unsigned integer (#924, FullUnsignedOperandFor).
     template <std::meta::info MemberInfo, typename V>
     concept ComparableOperand =
             storm::meta::SingleColumnMember<MemberInfo> && utilities::BindableType<std::decay_t<V>> &&
-            !utilities::is_optional_v<std::decay_t<V>> &&
-            (!ColumnIsUuid<MemberInfo> || std::is_same_v<std::decay_t<V>, utilities::UUID> ||
-             std::is_constructible_v<utilities::UUID, V>) &&
-            OperandFitsColumn<MemberInfo, V> && FullUnsignedOperandFor<MemberInfo, V>;
+            !utilities::is_optional_v<std::decay_t<V>> && OperandFitsColumn<MemberInfo, V> &&
+            FullUnsignedOperandFor<MemberInfo, V>;
     // Narrows ComparableOperand: storm::UUID is equality/IN only, no ordering (#609/#407). A
     // UUID-typed COLUMN rejects every operand, even one ComparableOperand accepts (#622): before
     // this, a string-spelled `.between("a", "b")` against a UUID column silently worked as a

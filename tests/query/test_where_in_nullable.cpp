@@ -165,9 +165,9 @@ static_assert(
 );
 
 // Still rejected, but now AT THE CONSTRAINT rather than inside the variant construction.
-// ExpressionVariant has no InExpression arm for either, and normalize_operand folds neither to
-// a type that does. Both are documented non-filterable in WHERE_CLAUSES.md; path is an
-// accidental gap tracked separately, BLOB needs cross-backend comparison semantics first.
+// ExpressionVariant has no InExpression arm for BLOB, which needs cross-backend comparison
+// semantics first (#863). A path folds to std::string, which has one, so InStorableTarget
+// excludes path by name until in() on it is offered (#657).
 template <typename V>
 concept CanInRawData = requires(V v) { fields::ExtendedTypes.raw_data.in(v); };
 static_assert(!CanInRawData<std::vector<std::byte>>, ".in() on a BLOB column must be rejected cleanly");
@@ -274,7 +274,7 @@ TYPED_TEST(InNullableTest, InOnNullableUuidWithMalformedTextIsRejected) {
 }
 
 // Pins the comparison side too: comparison_column_info now returns an UNWRAPPED type for this
-// member, so ColumnIsUuid must still resolve it as a UUID column.
+// member, so OperandFitsColumn must still resolve it as a UUID column.
 TYPED_TEST(InNullableTest, EqualsOnNullableUuidWithEmptyUuidIsRejected) {
     storm::QuerySet<InNullableRow, TypeParam> qs;
     auto result = qs.where(fields::InNullableRow.opt_uuid == storm::UUID{}).select().execute();

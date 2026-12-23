@@ -95,13 +95,13 @@ namespace {
     static_assert(BuildableOn<Ext, kFloatSmall>);
     static_assert(!BuildableOn<Ext, kFloatInexact>, "16777217 rounds to 16777216 in a float");
 
-    // duration: ExpressionVariant has no ComparisonExpr<duration> arm, so a WHERE on a duration column cannot
-    // be built; the constraint says so at the use site (#853). The value rule below still gates
+    // duration: a YAML WHERE on a duration column is not supported (#863); the constraint says so at the use
+    // site (#853). The value rule below still gates
     // expected.first, which reads the member itself.
     constexpr auto kDurSmall = where_case("duration_field", "==", "5");
     constexpr auto kDurBig   = where_case("duration_field", "==", "5000000000");
     constexpr auto kDurIn    = where_case("duration_field", "IN", "1,5000000000");
-    static_assert(!BuildableOn<Ext, kDurSmall>, "no duration comparison exists in ExpressionVariant");
+    static_assert(!BuildableOn<Ext, kDurSmall>, "a YAML WHERE does not cover duration columns");
     static_assert(!BuildableOn<Ext, kDurBig>);
     static_assert(!BuildableOn<Ext, kDurIn>);
 

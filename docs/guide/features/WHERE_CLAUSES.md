@@ -92,8 +92,8 @@ of hard-erroring inside the variant construction, and adding an arm needs no cha
 | `std::chrono::system_clock::time_point` | ✅ | all 6, `BETWEEN`, `IN` | Compared as `"YYYY-MM-DD HH:MM:SS"` TEXT |
 | `storm::UUID` | ✅ | `==`, `!=`, `IN` | Equality/IN only — ordering/`BETWEEN` rejected at compile time (#609/#407), including a string-spelled operand against a UUID column (#622, **BREAKING**: this used to compile as a plain TEXT compare). Applies to a direct column or a single-column FK to a UUID-PK model alike. An unset (empty) `==`/`!=`/`IN` comparison value is rejected at bind time rather than silently matching nothing, and a non-empty value is validated as RFC-4122 text. For `==`/`!=` (not yet `IN`/`BETWEEN` via the YAML/JSON query builder), a plain string/string_view operand is accepted and converted to `storm::UUID` before that same validation (#622); a non-UUID-constructible operand (e.g. `== 5`) is rejected at compile time |
 | `std::optional<T>` | ✅ | `is_null()`, `is_not_null()`, `== nullopt`, `!= nullopt` | Plus any operator `T` itself supports — including `IN`, which before #625 hard-errored on a nullable NON-FK column (nullable FK columns already worked). A NULL row never matches `IN`: `NULL IN (…)` is NULL, not TRUE, so `WHERE` excludes it on both backends. To include NULL rows, compose `f.col.is_null() \|\| f.col.in(…)`. `.in(std::nullopt)` is rejected at compile time — SQL's `IN (1, NULL)` cannot match NULL rows, so it could only ever be a query that silently matches nothing |
-| `std::chrono::duration` | ❌ | — | Persistable/readable, not yet filterable |
-| `std::filesystem::path` | ❌ | — | Persistable/readable, not yet filterable. An accidental gap rather than a decision: `normalize_operand`'s text fold tests `is_convertible_v<D, string_view>`, which `path` fails only because that conversion needs two user-defined steps — everything else already treats it as text. Tracked in #657 |
+| `std::chrono::duration` | ✅ | all 6, `BETWEEN` | Compared as the stored count, in the column's unit (#1049). No `IN` yet (#863) |
+| `std::filesystem::path` | ✅ | all 6, `BETWEEN`, `LIKE`, `ILIKE` | Compared as text (#1049). No `IN` yet (#657) |
 | BLOB (`std::vector<uint8_t>` / `std::vector<std::byte>`) | ❌ | — | Persistable/readable; byte-blob comparison is not exposed — it needs cross-backend semantics settled first (SQLite blob vs PG `bytea`) |
 
 Temporal comparisons sort correctly because both serializations are zero-padded and
@@ -136,13 +136,22 @@ for the comparison operators, `in()` and `between()`, in `where()` and `having()
 | `std::optional<T>` | what `T` accepts |
 | foreign key | what the related model's key accepts |
 | `[[= storm::full_unsigned]]`, `storm::UUID` | see the table above |
-| date/time, `duration`, `path`, BLOB | not checked by the comparison operators and `between()`, see below |
+| `std::chrono::year_month_day` | `year_month_day` |
+| `std::chrono::system_clock::time_point` | `system_clock::time_point` |
+| `std::chrono::duration` | a `duration` that converts to the column's type without loss: `2min` for a `seconds` column, not `500ms` |
+| `std::filesystem::path` | `std::filesystem::path`, string literal, `std::string`, `std::string_view` |
+| BLOB | none; `is_null()` / `is_not_null()` on a nullable column |
 
 ```cpp
 qs.where(fields::Person.name > 30);       // ❌ compile error: text column, integer operand
 qs.where(fields::Person.age == "old");    // ❌ compile error: integer column, text operand
 qs.where(fields::Person.age > 24.5);      // ❌ compile error: integer column, floating operand
 qs.where(fields::Person.salary > 50000);  // ✅ floating column, integer operand
+
+qs.where(fields::Job.elapsed > 2min);     // ✅ seconds column: compared with 120
+qs.where(fields::Job.elapsed > 500ms);    // ❌ compile error: not a whole number of seconds
+qs.where(fields::Job.elapsed > 5);        // ❌ compile error: the unit is not stated
+qs.where(fields::Job.log == "/var/log");  // ✅ path column, text operand
 ```
 
 **BREAKING** (#997): these mixes used to compile, and the operand was bound as its own type.
@@ -152,19 +161,26 @@ operand against an integer or floating column (`age == true`), an integer agains
 ordering a `bool` column (`is_active > false`). Convert the operand explicitly where the mix was
 intended: `age == static_cast<int>(Level::High)`.
 
-**Unchecked columns.** On a date/time, `std::chrono::duration`, `std::filesystem::path` or BLOB column
-the comparison operators still accept an integer, a floating value, a `bool` or text. `between()` takes
-the same except `bool`, which does not compile there.
-`in()` takes none of them: a date/time column takes its own type there, the other three have no `in()`.
+**BREAKING** (#1049): date/time, `duration`, `path` and BLOB columns used to accept an integer, a floating
+value, a `bool` or text. On a date/time column such an operand failed on PostgreSQL (`invalid input
+syntax for type date: "5"`), while SQLite compared it as text; `blob == "A"` matched the byte `0x41` on
+PostgreSQL and nothing on SQLite. To migrate:
 
-- date/time: text in the stored format works (`on_date == "2024-04-01"`). Anything else fails on
-  PostgreSQL (`invalid input syntax for type date: "5"`), while SQLite compares it as text.
-- `duration`: an integer is compared with the stored count (`elapsed == 5`).
-- `path`: text is compared with the stored path (`file == "/a/b"`).
-- BLOB: do not rely on it. `blob == "A"` matches the byte `0x41` on PostgreSQL and nothing on SQLite.
+- text on a date/time column: pass the value (`on_date == year_month_day{…}`, not `== "2024-04-01"`);
+- an integer on a `duration` column: state the unit (`elapsed == 5s`, not `== 5`).
 
-Comparing a `duration`, `path` or BLOB column with a value of its own type does not compile yet; the
-error comes from inside the expression variant, not from a constraint.
+Both bounds of `between()` have the same type: `elapsed.between(1min, 2min)`, not `between(30s, 2min)`.
+
+A `duration` operand whose count in the column's unit does not fit `int64_t` is compared as the nearest
+`int64_t` limit, so `elapsed_ms <= seconds::max()` matches every row.
+
+A `duration` column stores an integer count even when its `rep` is floating, and the operand is cut the
+same way INSERT cuts the value: on a `duration<double>` column `1.5` is stored, and compared, as `1`.
+This affects the ordering operators and `between()` too: a row inserted with `2.5` is stored as `2`, so
+`elapsed > 2.25s` compares `2 > 2` and does not match it.
+
+A count is stored signed even when the `rep` is unsigned: one above `INT64_MAX` is stored negative, so
+keep the values of a `duration<std::uint64_t>` column at or below `INT64_MAX`.
 
 Only the type is checked, not the value. An integer too large for the column still compiles:
 PostgreSQL fails the query (`value "5000000000" is out of range for type integer`), SQLite compares

@@ -27,7 +27,8 @@ export namespace storm::orm::where {
 
     // Normalize a comparison operand to the type stored in ExpressionVariant. The node can
     // outlive the operand source buffer (#352), so string_view/const char*/char[] operands are
-    // copied into an owning std::string. UUID is excluded from that fold (#609) so it keeps
+    // copied into an owning std::string, and a std::filesystem::path as the text INSERT binds for
+    // it (#1049). UUID is excluded from that fold (#609) so it keeps
     // ComparisonExpr<UUID>'s own bind dispatch. Enum -> int, or int64_t when its underlying
     // type's range does not fit int (wider than int, or 32-bit unsigned) — the width rule
     // bind_enum uses for the stored value (utilities::enum_stored_as_int64_v, #923, #973);
@@ -50,15 +51,55 @@ export namespace storm::orm::where {
             return static_cast<int>(value);
         } else if constexpr (PlainText<D> && !std::is_same_v<D, std::string>) {
             return std::string(std::string_view(std::forward<V>(value)));
+        } else if constexpr (std::is_same_v<D, std::filesystem::path>) {
+            return value.string();
         } else {
             return D{std::forward<V>(value)};
+        }
+    }
+
+    // `value` as the int64_t count a Column (a std::chrono::duration) stores, in the column's unit
+    // (#1049). A count outside int64_t becomes the nearest limit: chrono's own conversion overflows
+    // there, so `ms_column <= seconds::max()` compared with -1000. A floating count is cut toward
+    // zero, as bind_chrono cuts the stored one; NaN, which has no order, becomes 0. Every step is
+    // checked before the cast, so no input is undefined behaviour.
+    template <typename Column, typename Rep, typename Period>
+        requires utilities::is_chrono_duration_v<Column>
+    [[nodiscard]] constexpr auto stored_duration_count(std::chrono::duration<Rep, Period> value) -> std::int64_t {
+        using Limits = std::numeric_limits<std::int64_t>;
+        if constexpr (std::chrono::treat_as_floating_point_v<typename Column::rep>) {
+            using Wide           = std::common_type_t<double, typename Column::rep, Rep>;
+            constexpr Wide past  = 0x1p63; // INT64_MAX + 1, exact in a double
+            const Wide     count = std::chrono::duration<Wide, typename Column::period>(value).count();
+            if (count >= -past && count < past) {
+                return static_cast<std::int64_t>(count);
+            }
+            if (count >= past) {
+                return Limits::max();
+            }
+            return count < -past ? Limits::min() : 0; // 0: NaN, which fails every comparison
+        } else {
+            // operand_fits_column admits only a lossless conversion: a whole number of column units per tick.
+            constexpr std::int64_t units = std::ratio_divide<Period, typename Column::period>::num;
+            const auto             count = +value.count(); // + : the std::cmp_* functions reject a char rep
+            if (std::cmp_greater(count, Limits::max() / units)) {
+                return Limits::max();
+            }
+            if (std::cmp_less(count, Limits::min() / units)) {
+                return Limits::min();
+            }
+            return static_cast<std::int64_t>(count) * units;
         }
     }
 
     // Converts a UUID-constructible operand (string/string_view/const char*) to the COLUMN's own
     // type first when that column is a (nullable) storm::UUID, then defers to normalize_operand
     // — closes #622. An operand already spelled as storm::UUID is untouched (falls straight to
-    // normalize_operand, same as before). ColumnType is the column's resolved type (see
+    // normalize_operand, same as before). A duration operand becomes the count in the COLUMN's
+    // unit, which is what the column stores (stored_duration_count, #1049) — an int64_t whatever the
+    // column's rep, so a value too large for a narrow rep is not cut to one that matches another
+    // row, and one too large for int64_t becomes its nearest limit.
+    // ColumnType is the column's resolved type (see
     // ComparisonColumnType below), passed explicitly by callers in where.cppm.
     template <typename ColumnType, typename V>
         requires utilities::BindableType<std::decay_t<V>>
@@ -68,6 +109,8 @@ export namespace storm::orm::where {
         if constexpr (std::is_same_v<Unwrapped, utilities::UUID> && !std::is_same_v<D, utilities::UUID> &&
                       std::is_constructible_v<utilities::UUID, V>) {
             return normalize_operand(utilities::UUID(std::forward<V>(value)));
+        } else if constexpr (utilities::is_chrono_duration_v<Unwrapped> && utilities::is_chrono_duration_v<D>) {
+            return stored_duration_count<Unwrapped>(value);
         } else {
             return normalize_operand(std::forward<V>(value));
         }
@@ -148,7 +191,7 @@ export namespace storm::orm::where {
     //
     // Since #625 the non-FK branch unwraps std::optional, so this now always yields an unwrapped
     // type. That is a no-op for every consumer — normalize_column_operand's `Unwrapped` alias,
-    // ColumnIsUuid and OrderedColumnType each apply optional_inner_type_t themselves, which is
+    // ColumnValueType and OrderedColumnType each apply optional_inner_type_t themselves, which is
     // idempotent — so the comparison path is unchanged. Note the FALLBACK branch below still
     // returns the declared type verbatim; it is reached only when HasInTargetType is false — an FK
     // to a composite or PK-less target, whose declared type may still be std::optional<Model>.
@@ -166,11 +209,6 @@ export namespace storm::orm::where {
     template <std::meta::info MemberInfo>
     using ColumnValueType = utilities::optional_inner_type_t<std::remove_cvref_t<ComparisonColumnType<MemberInfo>>>;
 
-    // True when the column's own type (FK-target-aware) is a (nullable) storm::UUID — a direct
-    // member or a single-column FK to a UUID-PK model alike (#622).
-    template <std::meta::info MemberInfo>
-    concept ColumnIsUuid = std::is_same_v<ColumnValueType<MemberInfo>, utilities::UUID>;
-
     // A column type (nullable or not) that >, >=, <, <= and between() apply to. storm::UUID is
     // equality/IN only (#609/#407), and so is bool (#997). Shared by OrderableOperand and the YAML
     // query builder's ValidOperator, which has only the field's type.
@@ -181,10 +219,11 @@ export namespace storm::orm::where {
 
     // Which operand types a column of type Column takes (#997). The operand is bound as its own
     // type, so a mismatch used to reach the database: `int_col == "old"` matched nothing on SQLite
-    // and failed on PostgreSQL. storm::UUID has its own gate in ComparableOperand. Date/time,
-    // duration, path and BLOB columns are not checked here: hence the final `true`.
+    // and failed on PostgreSQL. A duration must convert to the column's unit implicitly, which chrono
+    // allows only without loss (2min to seconds, not 500ms), and a UUID column takes a UUID or text,
+    // not nullptr (#1049). No other column type has a comparison: a BLOB column takes no operand.
     template <typename Column, typename Operand> consteval auto operand_fits_column() -> bool {
-        if constexpr (std::same_as<Column, bool> || std::is_enum_v<Column>) {
+        if constexpr (std::same_as<Column, bool> || std::is_enum_v<Column> || utilities::is_chrono_text_v<Column>) {
             return std::same_as<Operand, Column>;
         } else if constexpr (utilities::is_integer_source_v<Column>) {
             return IntegerOperand<Operand> || std::same_as<Operand, Column>; // the latter: char against char
@@ -192,8 +231,15 @@ export namespace storm::orm::where {
             return IntegerOperand<Operand> || utilities::is_floating_source_v<Operand>;
         } else if constexpr (PlainText<Column>) {
             return PlainText<Operand>;
+        } else if constexpr (utilities::is_chrono_duration_v<Column>) {
+            return utilities::is_chrono_duration_v<Operand> && std::convertible_to<Operand, Column>;
+        } else if constexpr (std::same_as<Column, std::filesystem::path>) {
+            return std::same_as<Operand, Column> || PlainText<Operand>;
+        } else if constexpr (std::same_as<Column, utilities::UUID>) {
+            return std::same_as<Operand, Column> ||
+                   (PlainText<Operand> && std::constructible_from<utilities::UUID, Operand>);
         } else {
-            return true;
+            return false;
         }
     }
 

@@ -377,7 +377,7 @@ aggregate or field. Names in the YAML are resolved by reflection at compile time
   on a query type that would not read them; the batch counts on a write. A `set:` member the model lacks or a
   value that does not fit it fails `SetSpecFits`; whether a target can be a conflict target and a column can be
   set is the library's own `ConflictTargetUnique` / `UpsertSettable` / `update<>` constraints.
-  **Known limits:** a blob or duration cannot be in `set:` (no WHERE comparison to count the rows with, #863);
+  **Known limits:** a blob or duration cannot be in `set:` (no YAML WHERE comparison to count the rows with, #863);
   a value no seeded row holds must exist for the before-check; no case expects an error (an upsert that
   violates a unique constraint other than its target, `update_where` without a where), these stay C++ tests;
   `typed_value_as` moved from a `QueryBuilder` member to a free function in `query_builder_values.hpp` so the
@@ -545,9 +545,9 @@ so it can never read a member the value did not set (a Double or Bool on an inte
 - **Dataset `extended`** (`model: extended` = `ExtendedTypes`): three rows, `alpha` / `beta` / `gamma`, defined in
   `extended_dataset()` in `test_unified_yaml_body.h` and tabulated in the comment above the `typed_*` cases in
   `typed_values.yaml`. Quote hex and numeric-looking strings (`'0102'`, or YAML reads an int).
-- **A blob or a duration is checked in `expected.first` only** (#853). `ExpressionVariant` has no `ComparisonExpr`
-  arm for either, so a WHERE on such a column cannot be built: the constraint rejects it (`NoWhereComparison`,
-  `where_leaf_fits`) instead of failing deep inside `make_shared`. Engine support is tracked in #863.
+- **A blob or a duration is checked in `expected.first` only** (#853). A YAML WHERE on either is rejected by the
+  constraint (`NoWhereComparison`, `where_leaf_fits`): the engine has no blob comparison, and a duration has the
+  comparison operators and `between()` (#1049) but no `IN`. Tracked in #863.
 - **A joined WHERE** is not checked against the base model by `QueryBuilder`'s class constraint (the WHERE may target
   the related model, whose field of the same name can have another type); `apply_where`'s per-`WhereModel`
   `static_assert` is the check that knows which model it is.

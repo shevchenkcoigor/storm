@@ -679,14 +679,17 @@ method-shape probe (a `noexcept` `last_insert_rowid() -> int64_t`), not a static
 SQLite, false for PG — and picks plain single-row INSERT + rowid read over `RETURNING`.
 Each backend static-asserts these next to its `Connection` definition.
 
-**Operand types in `where()`/`having()` (#997, BREAKING)**: a comparison, `in()` or `between()` operand
+**Operand types in `where()`/`having()` (#997, #1049, BREAKING)**: a comparison, `in()` or `between()` operand
 must fit the column's type, checked by `OperandFitsColumn` (`where_operand.cppm`, shared by
 `ComparableOperand` and `InOperandFor`): integer column — any integer (no floating, `bool`, enum or
 `char`; a `char` column also takes `char`); floating column — floating or integer; text column — text;
 `bool` column — `bool` only, and no ordering/`between()`; enum column — the same enum; an FK member
-follows the related model's key, `std::optional<T>` follows `T`. Date/time, `duration`, `path` and BLOB
-columns are not checked: comparisons there still take an integer, floating, `bool` or text operand;
-`between()` takes the same except `bool` (does not compile), `in()` takes none of them. `OrderedColumnType` (same file) is the one rule for "has no ordering" (UUID, bool).
+follows the related model's key, `std::optional<T>` follows `T`; `year_month_day` and
+`system_clock::time_point` columns — exactly their own type; `duration` column — a duration that converts
+without loss (`2min` into seconds, not `500ms`; no integers), bound as an `int64_t` count in the column's
+unit; `path` column — a path or text; BLOB column — nothing (`is_null()`/`is_not_null()` only); UUID column —
+a UUID or text, not `nullptr`. Any other column type is rejected. `duration` and `path` have no `in()`
+(#863, #657) and use the existing integer/text variant arms. `OrderedColumnType` (same file) is the one rule for "has no ordering" (UUID, bool).
 `like()`/`ilike()` are not covered (any single column). See
 [WHERE_CLAUSES.md](docs/guide/features/WHERE_CLAUSES.md#operand-types).
 
