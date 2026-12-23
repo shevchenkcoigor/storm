@@ -9,6 +9,7 @@
 #include "test_db_helpers.h"
 
 import storm;
+import storm_orm_where_operand;
 import std;
 
 #include "test_fixture.h" // NOSONAR cpp:S954
@@ -53,18 +54,52 @@ namespace {
         std::chrono::system_clock::time_point      created_at;
         std::chrono::year_month_day                on_date;
         [[= storm::fk<>]] std::optional<OtOwner>   maybe_owner;
-        std::chrono::seconds                       elapsed{};
-        std::filesystem::path                      file;
         std::vector<std::byte>                     blob;
+        std::vector<std::uint8_t>                  bytes;
+        std::optional<std::vector<std::byte>>      maybe_blob;
         std::optional<std::chrono::year_month_day> maybe_date;
+        std::chrono::duration<double>              fractional{};
+    };
+
+    // Column types whose operand is stored as another type: a duration as its count, a path as text.
+    struct OtFile {
+        [[= storm::primary]] int             id{};
+        std::string                          name;
+        std::chrono::seconds                 elapsed{};
+        std::optional<std::chrono::minutes>  pause;
+        std::chrono::duration<short>         brief{};
+        std::chrono::milliseconds            precise{};
+        std::chrono::duration<double>        fractional{};
+        std::filesystem::path                file;
+        std::optional<std::filesystem::path> backup;
+    };
+
+    // Compile-time only: no statement accepts a model with such a key (PrimaryKeyType), but the selector of an FK
+    // to it can be named, and it follows the key's rule.
+    struct OtDateKey {
+        [[= storm::primary]] std::chrono::year_month_day id;
+    };
+    struct OtSpanKey {
+        [[= storm::primary]] std::chrono::seconds id{};
+    };
+    struct OtPathKey {
+        [[= storm::primary]] std::filesystem::path id;
+    };
+    struct OtKeyRefs {
+        [[= storm::primary]] int                   id{};
+        [[= storm::fk<>]] OtDateKey                date;
+        [[= storm::fk<>]] std::optional<OtSpanKey> span;
+        [[= storm::fk<>]] OtPathKey                path;
     };
 
 } // namespace
 
 namespace fields {
 
-    inline constexpr auto OtRow   = storm::fields_of<::OtRow>;
-    inline constexpr auto OtOther = storm::fields_of<::OtOther>;
+    inline constexpr auto OtRow     = storm::fields_of<::OtRow>;
+    inline constexpr auto OtOther   = storm::fields_of<::OtOther>;
+    inline constexpr auto OtFile    = storm::fields_of<::OtFile>;
+    inline constexpr auto OtKeyRefs = storm::fields_of<::OtKeyRefs>;
 
 } // namespace fields
 
@@ -177,27 +212,115 @@ static_assert(AcceptsOrderedOperand<fields::OtOther.created_at, std::chrono::sys
 static_assert(AcceptsOrderedOperand<fields::OtOther.on_date, std::chrono::year_month_day>);
 static_assert(CanCompareEqual<fields::OtRow.score, std::nullopt_t>, "== nullopt is IS NULL, not a value");
 
-// Date/time, duration, path and BLOB columns do not check a comparison operand: an integer, a floating
-// value, a bool and text all compile, and so does between() except with bool. Pinned so that a change here is a
-// decision, not a side effect. in() is stricter: the operand must convert to the column's type, and only date/time has
-// an IN at all.
-template <auto Column, typename V>
-concept ComparesUnchecked =
-        CanCompareEqual<Column, V> && CanCompareNotEqual<Column, V> && CanOrder<Column, V> && !CanIn<Column, V>;
+// uuid_column.in(nullptr) would build a std::string from a null pointer (#1049).
+static_assert(RejectsOperand<fields::OtOther.uuid, std::nullptr_t>);
+static_assert(AcceptsOperand<fields::OtOther.uuid, const char*>);
+static_assert(AcceptsOperand<fields::OtOther.uuid, std::string_view>);
+
+// ── Date/time, duration, path and BLOB columns (#1049) ─────────────────────────────────────────
+using OtTimePoint = std::chrono::system_clock::time_point;
+using OtDate      = std::chrono::year_month_day;
+using OtPath      = std::filesystem::path;
+
+// None of the operands these columns used to take without a check.
 template <auto Column>
-concept UncheckedColumn =
-        ComparesUnchecked<Column, int> && ComparesUnchecked<Column, double> && ComparesUnchecked<Column, bool> &&
-        ComparesUnchecked<Column, const char*> && CanOrderAndBetween<Column, int> &&
-        CanOrderAndBetween<Column, double> && CanOrderAndBetween<Column, const char*>;
-static_assert(UncheckedColumn<fields::OtOther.created_at>);
-static_assert(UncheckedColumn<fields::OtOther.on_date>);
-static_assert(UncheckedColumn<fields::OtOther.maybe_date>);
-static_assert(UncheckedColumn<fields::OtOther.elapsed>);
-static_assert(UncheckedColumn<fields::OtOther.file>);
-static_assert(UncheckedColumn<fields::OtOther.blob>);
-static_assert(!CanIn<fields::OtOther.elapsed, std::chrono::seconds>);
-static_assert(!CanIn<fields::OtOther.file, std::filesystem::path>);
-static_assert(!CanIn<fields::OtOther.blob, std::vector<std::byte>>);
+concept RejectsPlainValues =
+        RejectsOperand<Column, int> && RejectsOperand<Column, std::int64_t> && RejectsOperand<Column, double> &&
+        RejectsOperand<Column, bool> && RejectsOperand<Column, OtColor> && RejectsOperand<Column, storm::UUID> &&
+        RejectsOperand<Column, std::nullptr_t>;
+template <auto Column>
+concept RejectsText = RejectsOperand<Column, const char*> && RejectsOperand<Column, const char (&)[4]> &&
+                      RejectsOperand<Column, std::string> && RejectsOperand<Column, std::string_view>;
+// duration and path columns have no in().
+template <auto Column, typename V>
+concept ComparesWithoutIn =
+        CanCompareEqual<Column, V> && CanCompareNotEqual<Column, V> && CanOrderAndBetween<Column, V> &&
+        CanCompareCollated<Column, V> && !CanIn<Column, V> && !CanInCollated<Column, V>;
+
+static_assert(RejectsPlainValues<fields::OtOther.created_at> && RejectsText<fields::OtOther.created_at>);
+static_assert(RejectsOperand<fields::OtOther.created_at, OtDate>);
+static_assert(RejectsOperand<fields::OtOther.created_at, std::chrono::seconds>);
+
+static_assert(RejectsPlainValues<fields::OtOther.on_date> && RejectsText<fields::OtOther.on_date>);
+static_assert(RejectsOperand<fields::OtOther.on_date, OtTimePoint>);
+static_assert(AcceptsOrderedOperand<fields::OtOther.maybe_date, OtDate>);
+static_assert(RejectsPlainValues<fields::OtOther.maybe_date> && RejectsText<fields::OtOther.maybe_date>);
+static_assert(CanCompareEqual<fields::OtOther.maybe_date, std::nullopt_t>);
+
+static_assert(ComparesWithoutIn<fields::OtFile.elapsed, std::chrono::seconds>);
+static_assert(ComparesWithoutIn<fields::OtFile.elapsed, std::chrono::minutes>, "2min is exactly 120s");
+static_assert(ComparesWithoutIn<fields::OtFile.elapsed, std::chrono::duration<int>>);
+static_assert(ComparesWithoutIn<fields::OtFile.pause, std::chrono::hours>);
+static_assert(RejectsOperand<fields::OtFile.elapsed, std::chrono::milliseconds>, "500ms is not a whole second");
+static_assert(RejectsOperand<fields::OtFile.elapsed, std::chrono::duration<double>>, "1.5s is not a whole second");
+static_assert(RejectsOperand<fields::OtFile.pause, std::chrono::seconds>);
+static_assert(RejectsPlainValues<fields::OtFile.elapsed> && RejectsText<fields::OtFile.elapsed>);
+static_assert(RejectsPlainValues<fields::OtFile.pause> && RejectsText<fields::OtFile.pause>);
+static_assert(RejectsOperand<fields::OtFile.elapsed, OtTimePoint>);
+static_assert(ComparesWithoutIn<fields::OtOther.fractional, std::chrono::milliseconds>);
+
+// The bound count, evaluated at compile time: undefined behaviour in the conversion would not compile.
+using storm::orm::where::stored_duration_count;
+using OtMillis    = std::chrono::milliseconds;
+using OtFloatSecs = std::chrono::duration<double>;
+using OtLimits    = std::numeric_limits<std::int64_t>;
+using OtFloats    = std::numeric_limits<double>;
+static_assert(stored_duration_count<std::chrono::seconds>(std::chrono::minutes{-2}) == -120);
+static_assert(stored_duration_count<std::chrono::seconds>(std::chrono::seconds::max()) == OtLimits::max());
+static_assert(stored_duration_count<std::chrono::seconds>(std::chrono::seconds::min()) == OtLimits::min());
+static_assert(stored_duration_count<OtMillis>(std::chrono::seconds::max()) == OtLimits::max());
+static_assert(stored_duration_count<OtMillis>(std::chrono::seconds::min()) == OtLimits::min());
+static_assert(
+        stored_duration_count<OtMillis>(std::chrono::seconds{9'223'372'036'854'775}) == 9'223'372'036'854'775'000
+);
+static_assert(stored_duration_count<OtMillis>(std::chrono::seconds{9'223'372'036'854'776}) == OtLimits::max());
+static_assert(
+        stored_duration_count<OtMillis>(std::chrono::seconds{-9'223'372'036'854'775}) == -9'223'372'036'854'775'000
+);
+static_assert(stored_duration_count<OtMillis>(std::chrono::seconds{-9'223'372'036'854'776}) == OtLimits::min());
+static_assert(
+        stored_duration_count<std::chrono::seconds>(std::chrono::duration<std::uint64_t>{
+                std::numeric_limits<std::uint64_t>::max()
+        }) == OtLimits::max()
+);
+static_assert(stored_duration_count<std::chrono::seconds>(std::chrono::duration<char>{'a'}) == 97);
+static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{1.5}) == 1);
+static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{-1.5}) == -1);
+static_assert(stored_duration_count<OtFloatSecs>(OtMillis{2500}) == 2);
+static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{1e300}) == OtLimits::max());
+static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{0x1p63}) == OtLimits::max());
+static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{-0x1p63}) == OtLimits::min());
+static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{-OtFloats::infinity()}) == OtLimits::min());
+static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{OtFloats::quiet_NaN()}) == 0);
+static_assert(stored_duration_count<std::chrono::duration<float>>(OtFloatSecs{1e300}) == OtLimits::max());
+
+static_assert(ComparesWithoutIn<fields::OtFile.file, OtPath>);
+static_assert(ComparesWithoutIn<fields::OtFile.file, const char*>);
+static_assert(ComparesWithoutIn<fields::OtFile.file, const char (&)[4]>);
+static_assert(ComparesWithoutIn<fields::OtFile.file, std::string>);
+static_assert(ComparesWithoutIn<fields::OtFile.file, std::string_view>);
+static_assert(ComparesWithoutIn<fields::OtFile.backup, OtPath>);
+static_assert(ComparesWithoutIn<fields::OtFile.backup, const char*>);
+static_assert(RejectsPlainValues<fields::OtFile.file>);
+static_assert(RejectsPlainValues<fields::OtFile.backup>);
+
+template <auto Column>
+concept RejectsEveryOperand =
+        RejectsPlainValues<Column> && RejectsText<Column> && RejectsOperand<Column, std::vector<std::byte>> &&
+        RejectsOperand<Column, std::vector<std::uint8_t>> && RejectsOperand<Column, OtPath>;
+static_assert(RejectsEveryOperand<fields::OtOther.blob>);
+static_assert(RejectsEveryOperand<fields::OtOther.bytes>);
+static_assert(RejectsEveryOperand<fields::OtOther.maybe_blob>);
+static_assert(CanCompareEqual<fields::OtOther.maybe_blob, std::nullopt_t>, "IS NULL stays");
+static_assert(requires { fields::OtOther.maybe_blob.is_not_null(); });
+
+static_assert(AcceptsOrderedOperand<fields::OtKeyRefs.date, OtDate>);
+static_assert(RejectsPlainValues<fields::OtKeyRefs.date> && RejectsText<fields::OtKeyRefs.date>);
+static_assert(ComparesWithoutIn<fields::OtKeyRefs.span, std::chrono::minutes>);
+static_assert(RejectsPlainValues<fields::OtKeyRefs.span>);
+static_assert(RejectsOperand<fields::OtKeyRefs.span, std::chrono::milliseconds>);
+static_assert(ComparesWithoutIn<fields::OtKeyRefs.path, OtPath>);
+static_assert(RejectsPlainValues<fields::OtKeyRefs.path>);
 
 // ── The mixes that stay allowed return the right rows on both backends ─────────────────────────
 template <typename ConnType> class WhereOperandTypeTest : public StormTestFixture<OtRow, ConnType, OtOwner> {
@@ -288,4 +411,152 @@ TYPED_TEST(WhereOperandTypeTest, HavingFollowsTheSameRules) {
     const auto groups = qs.template group_by<fields::OtRow.salary>().having(fields::OtRow.salary > 6).count().execute();
     ASSERT_TRUE(groups.has_value()) << groups.error().message();
     EXPECT_EQ(groups.value().size(), 2U);
+}
+
+// ── Duration and path columns: right rows on both backends (#1049) ─────────────────────────────
+template <typename ConnType> class WhereDurationPathTest : public StormTestFixture<OtFile, ConnType> {
+  public:
+    auto on_after_setup(const std::shared_ptr<ConnType>& /*conn*/) -> void override {
+        using namespace std::chrono_literals;
+        const std::vector<OtFile> rows = {
+                {.name       = "ann",
+                 .elapsed    = 60s,
+                 .pause      = 5min,
+                 .brief      = std::chrono::duration<short>{1},
+                 .precise    = -1500ms,
+                 .fractional = 1.5s,
+                 .file       = "/a/one",
+                 .backup     = "/z/one"},
+                {.name       = "bob",
+                 .elapsed    = 120s,
+                 .pause      = 120min,
+                 .brief      = std::chrono::duration<short>{2},
+                 .precise    = 0ms,
+                 .fractional = 2.0s,
+                 .file       = "/b/two",
+                 .backup     = "/z/two"},
+                {.name       = "cid",
+                 .elapsed    = 5'000'000'000s,
+                 .pause      = std::nullopt,
+                 .brief      = std::chrono::duration<short>{3},
+                 .precise    = 2500ms,
+                 .fractional = 2.5s,
+                 .file       = "/c/three",
+                 .backup     = std::nullopt},
+        };
+        storm::QuerySet<OtFile, ConnType> qs;
+        ASSERT_TRUE(qs.insert(rows).execute().has_value());
+    }
+
+    static auto names(auto expr) -> std::vector<std::string> {
+        const auto result = storm::QuerySet<OtFile, ConnType>{}.where(expr).select().execute();
+        EXPECT_TRUE(result.has_value()) << result.error().message();
+        std::vector<std::string> found;
+        if (result.has_value()) {
+            for (const auto& row : result.value()) {
+                found.push_back(row.name);
+            }
+        }
+        std::ranges::sort(found);
+        return found;
+    }
+};
+
+TYPED_TEST_SUITE(WhereDurationPathTest, DatabaseTypes);
+
+TYPED_TEST(WhereDurationPathTest, DurationComparesInTheUnitOfTheColumn) {
+    using namespace std::chrono_literals;
+    EXPECT_EQ(this->names(fields::OtFile.elapsed == 120s), (OtNames{"bob"}));
+    EXPECT_EQ(this->names(fields::OtFile.elapsed == 2min), (OtNames{"bob"}));
+    EXPECT_EQ(this->names(fields::OtFile.elapsed != 2min), (OtNames{"ann", "cid"}));
+    EXPECT_EQ(this->names(fields::OtFile.elapsed > 1min), (OtNames{"bob", "cid"}));
+    EXPECT_EQ(this->names(fields::OtFile.elapsed >= 1min), (OtNames{"ann", "bob", "cid"}));
+    EXPECT_EQ(this->names(fields::OtFile.elapsed < 2min), (OtNames{"ann"}));
+    EXPECT_EQ(this->names(fields::OtFile.elapsed <= 2min), (OtNames{"ann", "bob"}));
+    EXPECT_EQ(this->names(fields::OtFile.elapsed == 5'000'000'000s), (OtNames{"cid"}));
+}
+
+TYPED_TEST(WhereDurationPathTest, DurationBetween) {
+    using namespace std::chrono_literals;
+    EXPECT_EQ(this->names(fields::OtFile.elapsed.between(1min, 2min)), (OtNames{"ann", "bob"}));
+    EXPECT_EQ(this->names(fields::OtFile.elapsed.between(61s, 120s)), (OtNames{"bob"}));
+}
+
+TYPED_TEST(WhereDurationPathTest, OptionalDurationSkipsNullRow) {
+    using namespace std::chrono_literals;
+    EXPECT_EQ(this->names(fields::OtFile.pause == 2h), (OtNames{"bob"}));
+    EXPECT_EQ(this->names(fields::OtFile.pause != 2h), (OtNames{"ann"}));
+    EXPECT_EQ(this->names(fields::OtFile.pause.between(0min, 10min)), (OtNames{"ann"}));
+    EXPECT_EQ(this->names(fields::OtFile.pause == std::nullopt), (OtNames{"cid"}));
+}
+
+// 65537 cut to the column's 16 bits would be 1, ann's value. SQLite compares the numbers, PostgreSQL
+// reports the value as out of range; neither returns the row.
+TYPED_TEST(WhereDurationPathTest, DurationCountIsNotCutToTheRepOfTheColumn) {
+    const auto result = storm::QuerySet<OtFile, TypeParam>{}
+                                .where(fields::OtFile.brief == std::chrono::duration<int>{65'537})
+                                .select()
+                                .execute();
+    EXPECT_TRUE(!result.has_value() || result.value().empty());
+}
+
+// seconds::max() has no int64_t count of milliseconds. It used to wrap to -1000 and drop rows from `<=`.
+TYPED_TEST(WhereDurationPathTest, CoarseLimitsKeepEveryRowOfAFinerColumn) {
+    using std::chrono::seconds;
+    const OtNames all{"ann", "bob", "cid"};
+    EXPECT_EQ(this->names(fields::OtFile.precise <= seconds::max()), all);
+    EXPECT_EQ(this->names(fields::OtFile.precise >= seconds::min()), all);
+    EXPECT_EQ(this->names(fields::OtFile.precise.between(seconds::min(), seconds::max())), all);
+    EXPECT_EQ(this->names(fields::OtFile.precise > seconds::max()), OtNames{});
+    EXPECT_EQ(this->names(fields::OtFile.precise < seconds::min()), OtNames{});
+}
+
+// A floating rep is stored as a whole count, so 1.5 and 2.5 are stored, and compared, as 1 and 2.
+TYPED_TEST(WhereDurationPathTest, FractionalDurationComparesAsTheStoredWholeCount) {
+    using namespace std::chrono_literals;
+    EXPECT_EQ(this->names(fields::OtFile.fractional == 1.5s), (OtNames{"ann"}));
+    EXPECT_EQ(this->names(fields::OtFile.fractional == 1s), (OtNames{"ann"}));
+    EXPECT_EQ(this->names(fields::OtFile.fractional == 2.5s), (OtNames{"bob", "cid"}));
+    EXPECT_EQ(this->names(fields::OtFile.fractional > 2.25s), OtNames{}) << "2.5s is stored as 2";
+    EXPECT_EQ(this->names(fields::OtFile.fractional > 1500ms), (OtNames{"bob", "cid"}));
+}
+
+TYPED_TEST(WhereDurationPathTest, HavingTakesADuration) {
+    using namespace std::chrono_literals;
+    storm::QuerySet<OtFile, TypeParam> qs;
+    const auto                         groups =
+            qs.template group_by<fields::OtFile.elapsed>().having(fields::OtFile.elapsed >= 2min).count().execute();
+    ASSERT_TRUE(groups.has_value()) << groups.error().message();
+    EXPECT_EQ(groups.value().size(), 2U);
+}
+
+TYPED_TEST(WhereDurationPathTest, PathTakesAPathOrText) {
+    EXPECT_EQ(this->names(fields::OtFile.file == OtPath{"/b/two"}), (OtNames{"bob"}));
+    EXPECT_EQ(this->names(fields::OtFile.file == "/b/two"), (OtNames{"bob"}));
+    EXPECT_EQ(this->names(fields::OtFile.file == std::string{"/b/two"}), (OtNames{"bob"}));
+    EXPECT_EQ(this->names(fields::OtFile.file == std::string_view{"/b/two"}), (OtNames{"bob"}));
+    EXPECT_EQ(this->names(fields::OtFile.file != OtPath{"/b/two"}), (OtNames{"ann", "cid"}));
+}
+
+TYPED_TEST(WhereDurationPathTest, PathOrderingAndBetween) {
+    EXPECT_EQ(this->names(fields::OtFile.file > OtPath{"/a/one"}), (OtNames{"bob", "cid"}));
+    EXPECT_EQ(this->names(fields::OtFile.file >= "/b/two"), (OtNames{"bob", "cid"}));
+    EXPECT_EQ(this->names(fields::OtFile.file < "/b/two"), (OtNames{"ann"}));
+    EXPECT_EQ(this->names(fields::OtFile.file <= OtPath{"/b/two"}), (OtNames{"ann", "bob"}));
+    EXPECT_EQ(this->names(fields::OtFile.file.between(OtPath{"/a/one"}, OtPath{"/b/two"})), (OtNames{"ann", "bob"}));
+}
+
+TYPED_TEST(WhereDurationPathTest, OptionalPathSkipsNullRow) {
+    EXPECT_EQ(this->names(fields::OtFile.backup == OtPath{"/z/two"}), (OtNames{"bob"}));
+    EXPECT_EQ(this->names(fields::OtFile.backup != "/z/two"), (OtNames{"ann"}));
+    EXPECT_EQ(this->names(fields::OtFile.backup.is_null()), (OtNames{"cid"}));
+}
+
+// The expression owns the text: the path it was built from is gone when the query runs.
+TYPED_TEST(WhereDurationPathTest, PathOperandIsCopied) {
+    const auto by_file = [] {
+        const OtPath local{"/b/two"};
+        return fields::OtFile.file == local;
+    };
+    EXPECT_EQ(this->names(by_file()), (OtNames{"bob"}));
 }

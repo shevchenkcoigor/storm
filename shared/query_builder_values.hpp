@@ -215,7 +215,8 @@ namespace storm::orm::query_builder {
     template <typename FieldType, auto tv>
     concept ValueFits = value_fits<FieldType>(tv);
 
-    // A column type the WHERE engine has no comparison for (ExpressionVariant lists no arm for it).
+    // A column type a YAML WHERE does not cover (#863): the engine has no comparison for a blob, and for
+    // a duration only the operators of a C++ duration operand (#1049), no IN.
     template <typename T>
     concept NoWhereComparison = BlobType<T> || DurationType<T>;
 
@@ -229,8 +230,7 @@ namespace storm::orm::query_builder {
             return true;
         } else {
             using FieldType = typename[:std::meta::type_of(dispatch_field<Model>(node.field.view())):];
-            // ExpressionVariant has no ComparisonExpr arm for a blob or a duration: a WHERE on such a column
-            // cannot be built, so the constraint says so here instead of failing deep inside make_shared (#853).
+            // A YAML WHERE on a blob or a duration is not supported; the constraint says so here (#853).
             // Deliberately also rejects `optional<blob> == null` (a NullCheckExpr would build) until #863 lifts it.
             if (NoWhereComparison<orm::utilities::optional_inner_type_t<FieldType>>)
                 return false;
@@ -261,7 +261,7 @@ namespace storm::orm::query_builder {
     // applies it to the base model only for a spec without a join: a joined WHERE may target the related
     // model, and apply_where's per-WhereModel static_assert is the check that knows which (#853). That also
     // means a joined WHERE on a blob or duration column is reported by that static_assert's generic message,
-    // not by NoWhereComparison's (until #863 gives the engine the arms).
+    // not by NoWhereComparison's (until #863 lifts it).
     template <typename Model, auto Spec>
     concept SpecValuesFit = []<std::size_t... Ns>(std::index_sequence<Ns...>) consteval {
         return (where_leaf_fits<Model, Spec.where, Ns>() && ...);
