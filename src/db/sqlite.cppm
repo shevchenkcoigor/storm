@@ -150,8 +150,8 @@ export namespace storm::db::sqlite {
 
         // Issue #215: drop cached entries whose SQL references the given table.
         // Used after targeted DDL (ALTER TABLE persons …) when other tables'
-        // cached statements should be preserved. Matching is word-boundary aware
-        // so clearing "persons" does NOT touch "person_addresses".
+        // cached statements should be preserved. Matching ignores ASCII case (#882)
+        // and is word-boundary aware, so clearing "persons" does NOT touch "person_addresses".
         auto clear_statement_cache(std::string_view table) -> void {
             storm::db::cache_clear_table(cache_, table); // Issue #271
         }

@@ -347,15 +347,22 @@ export namespace storm::db {
         return left_ok && right_ok;
     }
 
-    // Word-boundary table-name match in a SQL string. Identifier characters on
+    [[nodiscard]] constexpr auto ascii_lower(char c) noexcept -> char {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+
+    // Word-boundary table-name match in a SQL string, ignoring ASCII case: Storm
+    // emits "person" for the model Person (#828), while raw user SQL in the same
+    // cache may spell it `Person`. Issue #882. Identifier characters on
     // either side of the match disqualify it, so clearing "persons" does not
     // touch "person_addresses" or "persons_archive". Issue #215.
     [[nodiscard]] inline auto sql_references_table(std::string_view sql, std::string_view table) noexcept -> bool {
         if (table.empty() || sql.size() < table.size()) {
             return false;
         }
-        for (std::size_t pos = 0; (pos = sql.find(table, pos)) != std::string_view::npos; pos += table.size()) {
-            if (is_word_boundary_match(sql, pos, table.size())) {
+        for (std::size_t pos = 0; pos + table.size() <= sql.size(); ++pos) {
+            if (is_word_boundary_match(sql, pos, table.size()) &&
+                std::ranges::equal(sql.substr(pos, table.size()), table, {}, ascii_lower, ascii_lower)) {
                 return true;
             }
         }

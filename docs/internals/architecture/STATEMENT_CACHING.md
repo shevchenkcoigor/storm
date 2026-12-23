@@ -152,6 +152,11 @@ to drop them; Storm does **not** auto-detect DDL (see Issue #215 follow-ups).
 | `Connection::clear_statement_cache()` | Whole connection | After a broad schema rebuild or to free memory |
 | `Connection::clear_statement_cache(table)` | Entries referencing `table` | After targeted DDL — e.g., `ALTER TABLE persons ADD COLUMN …` |
 
+`table` is matched as a whole word, ignoring ASCII case (#882): `"Person"` drops
+both the statements Storm emits for the model (`FROM "person"`, #828) and raw SQL
+written as `FROM Person`, but not entries for `person_addresses`. A keyword or column
+with the same spelling also matches, which only costs a re-prepare.
+
 `QuerySet::reset()` still clears the QuerySet's WHERE/JOIN/LIMIT/OFFSET query
 state when reusing a QuerySet with a fresh filter chain. It no longer touches
 any statement cache, because there is no per-QuerySet statement state to clear.

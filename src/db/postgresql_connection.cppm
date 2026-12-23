@@ -209,7 +209,7 @@ export namespace storm::db::postgresql {
         }
 
         // Issue #215: drop cached entries whose SQL references the given table.
-        // Word-boundary aware so clearing "persons" does NOT touch
+        // Ignores ASCII case (#882); word-boundary aware, so clearing "persons" does NOT touch
         // "person_addresses" or "persons_archive".
         auto clear_statement_cache(std::string_view table) -> void {
             storm::db::cache_clear_table(cache_, table); // Issue #271
