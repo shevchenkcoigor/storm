@@ -23,7 +23,6 @@ export namespace storm::orm::utilities {
         // SELECT-related lengths
         constexpr std::size_t SELECT          = 7;  // "SELECT "
         constexpr std::size_t SELECT_DISTINCT = 16; // "SELECT DISTINCT "
-        constexpr std::size_t DISTINCT        = 9;  // "DISTINCT "
         constexpr std::size_t FROM            = 6;  // " FROM "
 
         // INSERT-related lengths
@@ -38,18 +37,9 @@ export namespace storm::orm::utilities {
         constexpr std::size_t DELETE_FROM = 12; // "DELETE FROM "
 
         // WHERE-related lengths
-        constexpr std::size_t WHERE             = 7;  // " WHERE "
-        constexpr std::size_t IN_OPEN           = 5;  // " IN ("
-        constexpr std::size_t IN_CLAUSE         = 10; // " IN (" + buffer for placeholders base
-        constexpr std::size_t AND               = 5;  // " AND "
-        constexpr std::size_t EQ_PARAM_AND      = 8;  // " = ? AND "
-        constexpr std::size_t LIKE_PATTERN      = 8;  // " LIKE ?"
-        constexpr std::size_t BETWEEN_PATTERN   = 17; // " BETWEEN ? AND ?"
-        constexpr std::size_t IS_NOT_NULL_AND   = 17; // " IS NOT NULL AND "
-        constexpr std::size_t LOGICAL_OP_PARENS = 8;  // "(" + " AND " or " OR " + ")"
-
-        // JOIN-related lengths
-        constexpr std::size_t ON_EQUALS = 5; // " ON " + " = " partial
+        constexpr std::size_t WHERE   = 7; // " WHERE "
+        constexpr std::size_t IN_OPEN = 5; // " IN ("
+        constexpr std::size_t AND     = 5; // " AND "
 
         // Misc lengths
         constexpr std::size_t SMALL_BUFFER  = 10;  // Small buffer/padding
@@ -70,18 +60,8 @@ export namespace storm::orm::utilities {
         // padded with sql_len::SMALL_BUFFER, distinct.cppm and field_names.cppm (+10),
         // and the sites that run a LengthCounter by hand and then declare their own
         // ConstexprString. Use write_exact for a new or touched buffer.
-        constexpr std::size_t CACHE_DEFAULT = 8;  // Default SQL cache size
-        constexpr std::size_t STMT_CACHE    = 32; // Statement cache reserve size
+        constexpr std::size_t CACHE_DEFAULT = 8; // Default SQL cache size
     } // namespace buffer_size
-
-    // ============================================================================
-    // Batch Operation Constants
-    // ============================================================================
-
-    namespace batch {
-        constexpr std::size_t SMALL_THRESHOLD     = 10; // Batch size considered "small"
-        constexpr std::size_t FALLBACK_BATCH_SIZE = 50; // Safe fallback for any field count
-    } // namespace batch
 
     // Numeric constants
     namespace numeric {
@@ -91,14 +71,16 @@ export namespace storm::orm::utilities {
 
         // Number of decimal digits required to render `value` (digits_of(0) == 1).
         // Used by compile-time SQL size estimators to reserve exact alias width.
-        constexpr auto digits_of(std::size_t value) -> std::size_t { // LCOV_EXCL_LINE — compile-time only
-            std::size_t digits = 1;                                  // LCOV_EXCL_LINE
-            while (value > MAX_SINGLE_DIGIT) {                       // LCOV_EXCL_LINE
-                value /= 10;                                         // LCOV_EXCL_LINE
-                ++digits;                                            // LCOV_EXCL_LINE
-            } // LCOV_EXCL_LINE
-            return digits; // LCOV_EXCL_LINE
-        } // LCOV_EXCL_LINE
+        // LCOV_EXCL_START — compile-time only
+        constexpr auto digits_of(std::size_t value) -> std::size_t {
+            std::size_t digits = 1;
+            while (value > MAX_SINGLE_DIGIT) {
+                value /= 10;
+                ++digits;
+            }
+            return digits;
+        }
+        // LCOV_EXCL_STOP
     } // namespace numeric
 
     // ============================================================================

@@ -188,10 +188,12 @@ export namespace storm {
         auto select() =
                 delete ("select() needs a reverse_fk container on the base model for every reverse-FK join selector");
 
-        // Lazy row-by-row iteration via std::generator — no full materialization
+        // Lazy row-by-row iteration via storm::generator — no full materialization
         // Each iteration yields std::expected<T, Error> — one row at a time from DB
         // Uses a dedicated (non-cached) prepared statement per generator instance
         // Usage: for (auto&& result : qs.where(age > 30).rows()) { ... }
+        // Single pass: call begin() once per returned generator, and never on a moved-from one
+        // (undefined behaviour under NDEBUG). Call rows() again to iterate again.
         [[nodiscard]] auto rows()
             requires Loadable_
         {

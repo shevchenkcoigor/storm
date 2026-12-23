@@ -227,12 +227,9 @@ KNOWN_UNPARSEABLE = frozenset((
 # short-circuit --full/--all and to filter --diff, so clang-tidy --fix never
 # mutates the file.
 #
-# src/orm/generator.cppm is the upstream P2168 std::generator reference
-# implementation (Lewis Baker / Corentin Jabot). clang-tidy's
-# readability-identifier-naming rewrites `_T -> T` and `__manual_lifetime ->
-# _manual_lifetime` on the primary template but misses the reference
-# specialization, producing ill-formed code. Storm does not own this file;
-# treat it as vendored - never lint, never auto-fix.
+# src/orm/generator.cppm mirrors the upstream P2168 std::generator reference
+# implementation (Lewis Baker / Corentin Jabot). Treat it as vendored - never
+# lint, never auto-fix - so it stays comparable to upstream.
 ALWAYS_SKIP = "src/orm/generator.cppm"
 
 

@@ -45,49 +45,32 @@ if (result) {
 
 ### Batch INSERT Strategy
 
-Storm ORM uses smart thresholds based on SQLite's variable limit (999):
+The only cutoff is the 999-parameter limit per statement. The most rows one statement can hold is
+`floor(999 / max(field_count, placeholders per row))` (a composite-FK member counts once per key part, #663).
+For the 3-field `Person` above that is 333 rows. `InsertOptions::batch_size` can lower it, never raise it.
 
-#### Strategy 1: Bulk INSERT (≤50 objects)
-
-For small batches, use a single SQL statement with multiple VALUES:
+#### Up to the limit: one bulk INSERT
 
 ```sql
 INSERT INTO "person" ("name", "age") VALUES (?, ?), (?, ?), (?, ?), ...
 ```
 
-**Benefits**:
-- Single SQL parse
-- Single transaction
-- Minimal overhead
+One statement, so no explicit transaction is opened.
 
-**Limitations**:
-- SQLite has 999-parameter limit
-- Each object with N fields needs N parameters
-- Max objects = floor(999 / max(field_count, placeholders per row)) (a composite-FK member counts once per key part, #663)
+#### Above the limit: chunked bulk INSERT in one transaction
 
-#### Strategy 2: Individual Statements with Transaction (>50 objects)
-
-For large batches, wrap individual statements in a transaction:
+The rows are split into chunks of that size, and each chunk is a bulk INSERT:
 
 ```sql
 BEGIN TRANSACTION;
-INSERT INTO "person" ("name", "age") VALUES (?, ?);
-INSERT INTO "person" ("name", "age") VALUES (?, ?);
+INSERT INTO "person" ("name", "age") VALUES (?, ?), (?, ?), ...;  -- rows 1-333
+INSERT INTO "person" ("name", "age") VALUES (?, ?), (?, ?), ...;  -- rows 334-666
 ...
 COMMIT;
 ```
 
-**Benefits**:
-- No parameter limit
-- Consistent with UPDATE/DELETE strategy
-- Predictable performance
-
-**Why 50?**:
-- For Person (3 fields): floor(999 / 3) = 333 max
-- But 50 provides good balance between:
-  - SQL string generation cost
-  - Statement preparation overhead
-  - Transaction commit frequency
+If a chunk fails, the whole batch is rolled back. Inside a transaction you opened with `storm::begin()`,
+the batch joins it instead of opening its own.
 
 ### Thread-Local SQL Caching
 
@@ -259,45 +242,18 @@ DELETE is simpler than INSERT/UPDATE:
 
 *Single DELETE is faster due to statement caching; batch is still efficient for multiple deletions.
 
-## Smart Threshold Analysis
+## INSERT Parameter Limit
 
-### Why Threshold at 50?
-
-Testing with various thresholds (10,000 row benchmark):
-
-| Threshold | INSERT Performance | Notes |
-|-----------|-------------------|-------|
-| 10 | 2.1M/sec | Too many transactions |
-| 25 | 2.5M/sec | Good but not optimal |
-| **50** | **2.7M/sec** | Optimal balance |
-| 100 | 2.4M/sec | SQL generation overhead |
-| 200 | 2.0M/sec | Diminishing returns |
-
-**Optimal at 50**:
-- Amortizes SQL generation cost
-- Stays well under 999-parameter limit
-- Balances transaction frequency
-- Works for most struct sizes (up to ~19 fields)
-
-### Parameter Limit Calculation
+How `effective_batch_size()` in `insert.cppm` picks the rows per statement:
 
 ```cpp
-static constexpr size_t SQLITE_MAX_PARAMS = 999;
-static constexpr size_t MAX_BULK_SIZE = 50;
-
-// Calculate max safe batch size
-static constexpr auto calc_max_batch() {
-    constexpr auto non_pk_fields = get_non_pk_field_count();
-    constexpr auto max_from_params = SQLITE_MAX_PARAMS / non_pk_fields;
-    return std::min(max_from_params, MAX_BULK_SIZE);
-}
+params_per_row = max(1, max(field_count, placeholders per row));
+max_allowed    = max(1, 999 / params_per_row);
+rows           = clamp(batch_size.value_or(max_allowed), 1, max_allowed);
 ```
 
-**Example**:
-- Person has 2 non-PK fields (name, age)
-- Max from params: 999 / 2 = 499
-- Max from threshold: 50
-- **Actual max**: min(499, 50) = 50
+`field_count` includes the primary key even when the database generates it and it is not bound, so `Person`
+(`id`, `name`, `age`) gets 999 / 3 = 333 rows, not 999 / 2.
 
 ## Optimization Tips
 
