@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "test_db_helpers.h"
 
 // NOLINTBEGIN(cppcoreguidelines-non-private-member-variables-in-classes,misc-non-private-member-variables-in-classes)
 
@@ -6,6 +7,17 @@ import storm_db_sqlite;
 import std;
 import storm_db_sqlite;
 import storm_db_concept;
+import storm_db_default_connection;
+import storm_db_postgresql;
+import storm_defaults;
+import storm_model;
+import storm_orm_indexes;
+import storm_orm_schema;
+import storm_orm_statements_insert;
+import storm_orm_statements_select;
+
+#include "../../shared/models/person.h" // NOSONAR cpp:S954
+#include "test_fixture.h"
 
 using storm::db::sqlite::Connection;
 using Statement = storm::db::sqlite::Connection::Statement;
@@ -116,6 +128,68 @@ namespace {
         conn_.clear_statement_cache(std::string_view{"persons"});
 
         EXPECT_EQ(conn_.cached_statement_count(), 1U) << "person_addresses must survive a clear targeting `persons`";
+    }
+
+    // ------------------------------------------------------------------ #882
+    // SQL identifiers are case-insensitive, and Storm emits them lowercased and
+    // quoted (#828), so the table name matches whatever case either side uses.
+    TEST(SqlReferencesTableCase, IgnoresAsciiCase) {
+        EXPECT_TRUE(storm::db::sql_references_table(R"(SELECT "id" FROM "person")", "Person"));
+        EXPECT_TRUE(storm::db::sql_references_table("SELECT id FROM Person", "person"));
+        EXPECT_TRUE(storm::db::sql_references_table("select id from PERSON where id = 1", "Person"));
+        EXPECT_TRUE(storm::db::sql_references_table("SELECT id FROM Order_2", "oRDER_2"));
+    }
+
+    TEST(SqlReferencesTableCase, KeepsWordBoundaries) {
+        EXPECT_FALSE(storm::db::sql_references_table(R"(SELECT "id" FROM "persons")", "Person"));
+        EXPECT_FALSE(storm::db::sql_references_table(R"(SELECT "id" FROM "person_tags")", "Person"));
+        EXPECT_FALSE(storm::db::sql_references_table("SELECT id FROM SalesPerson", "person"));
+        EXPECT_FALSE(storm::db::sql_references_table("SELECT id FROM PERSON2", "person"));
+        // A rejected occurrence must not hide a later real one.
+        EXPECT_TRUE(storm::db::sql_references_table("SELECT id FROM Persons JOIN PERSON", "person"));
+    }
+
+    // Only letters fold: '[' / '{' and '@' / '`' also differ by 0x20 alone.
+    TEST(SqlReferencesTableCase, FoldsLettersOnly) {
+        EXPECT_FALSE(storm::db::sql_references_table(R"(SELECT id FROM "a[b")", "a{b"));
+        EXPECT_FALSE(storm::db::sql_references_table(R"(SELECT id FROM "a@b")", "a`b"));
+    }
+
+    TEST_F(CacheInvalidationLevel3Test, PerTableClearMatchesRawMixedCaseSql) {
+        ASSERT_TRUE(conn_.execute("CREATE TABLE Person (id INTEGER PRIMARY KEY)").has_value());
+        ASSERT_TRUE(conn_.execute("CREATE TABLE Person_Tags (id INTEGER PRIMARY KEY)").has_value());
+        ASSERT_TRUE(conn_.prepare_cached("SELECT id FROM Person").has_value());
+        ASSERT_TRUE(conn_.prepare_cached("SELECT id FROM Person_Tags").has_value());
+        ASSERT_EQ(conn_.cached_statement_count(), 2U);
+
+        conn_.clear_statement_cache(std::string_view{"person"});
+
+        EXPECT_EQ(conn_.cached_statement_count(), 1U) << "only the Person entry must be dropped";
+    }
+
+    // The statements Storm itself caches for a model are dropped by the model's
+    // name as the user declared it, on both backends.
+    template <typename ConnType> class CacheInvalidationModelTest : public StormTestFixture<Person, ConnType> {};
+    TYPED_TEST_SUITE(CacheInvalidationModelTest, DatabaseTypes);
+
+    TYPED_TEST(CacheInvalidationModelTest, PerTableClearByModelNameDropsStormStatements) {
+        using Insert = storm::orm::statements::InsertStatement<Person, TypeParam>;
+        using Select = storm::orm::statements::SelectStatement<Person, TypeParam>;
+
+        const auto conn = storm::db::DefaultConnection<TypeParam>::get();
+        conn->clear_statement_cache();
+        ASSERT_TRUE(conn->prepare_cached("SELECT 1").has_value()); // unrelated entry
+        ASSERT_TRUE((Insert{}).query(Person{.name = "Ann", .age = 30}).execute().has_value());
+        ASSERT_TRUE((Select{}).all().execute().has_value());
+        ASSERT_EQ(conn->cached_statement_count(), 3U);
+
+        conn->clear_statement_cache(std::string_view{"Person"});
+
+        EXPECT_EQ(conn->cached_statement_count(), 1U) << "INSERT and SELECT on \"person\" must be dropped";
+        const auto rows = (Select{}).all().execute(); // re-prepares
+        ASSERT_TRUE(rows.has_value());
+        EXPECT_EQ(rows->size(), 1U);
+        EXPECT_EQ(conn->cached_statement_count(), 2U);
     }
 
     // ------------------------------------------------------------------ #273
