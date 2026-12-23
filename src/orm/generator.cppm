@@ -242,7 +242,7 @@ export namespace storm {
             iterator(iterator&& other) noexcept
                 : promise_(std::exchange(other.promise_, nullptr)), coro_(std::exchange(other.coro_, {})) {}
 
-            iterator& operator=(iterator&& other) {
+            iterator& operator=(iterator&& other) noexcept {
                 promise_ = std::exchange(other.promise_, nullptr);
                 coro_    = std::exchange(other.coro_, {});
                 return *this;

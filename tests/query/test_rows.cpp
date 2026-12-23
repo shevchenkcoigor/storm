@@ -262,6 +262,7 @@ TYPED_TEST(RowsJoinTest, WithJoinAndWhere) {
 static_assert(std::movable<storm::generator<int>>);
 static_assert(std::ranges::range<storm::generator<int>>);
 static_assert(std::ranges::view<storm::generator<int>>);
+static_assert(std::is_nothrow_move_assignable_v<storm::generator<int>::iterator>);
 
 // Ranges/views compatibility tests
 TYPED_TEST(RowsTest, ViewsFilterTransform) {
