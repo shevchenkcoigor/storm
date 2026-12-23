@@ -294,4 +294,40 @@ TYPED_TEST(RowsTest, ViewsFilterCount) {
     EXPECT_EQ(count, 9);
 }
 
+// An exception thrown in a coroutine body must reach the caller that resumed it (#919):
+// begin() when nothing was yielded yet, operator++ afterwards.
+namespace {
+    struct GeneratorBodyError {};
+
+    // std::string: the yielded value has a non-trivial destructor, so its lifetime is exercised too.
+    auto yield_then_throw(int yields) -> storm::generator<std::string> {
+        for (int i = 0; i < yields; ++i) {
+            co_yield std::format("a string too long for the small buffer {}", i);
+        }
+        throw GeneratorBodyError{};
+    }
+} // namespace
+
+TEST(GeneratorTest, ExceptionBeforeFirstYieldPropagatesFromBegin) {
+    auto gen = yield_then_throw(0);
+    EXPECT_THROW((void)gen.begin(), GeneratorBodyError);
+}
+
+TEST(GeneratorTest, ExceptionAfterYieldPropagatesFromIncrement) {
+    auto                     gen = yield_then_throw(2);
+    std::vector<std::string> seen;
+    auto                     it = gen.begin();
+    seen.push_back(*it);
+    ++it;
+    seen.push_back(*it);
+    EXPECT_THROW(++it, GeneratorBodyError);
+    EXPECT_EQ(
+            seen,
+            (std::vector<std::string>{
+                    "a string too long for the small buffer 0", "a string too long for the small buffer 1"
+            })
+    );
+    EXPECT_TRUE(it == gen.end());
+}
+
 // NOLINTEND(misc-const-correctness)

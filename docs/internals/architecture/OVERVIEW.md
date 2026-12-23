@@ -93,7 +93,7 @@ src/
     ├── model_concepts.cppm         # Model-validation concepts (ModelWithPrimaryKey, PrimaryKeyType, …) + relation/FK helpers (leaf below statements_base)
     ├── indexes.cppm                # Index, UniqueIndex, Indexes<T> trait
     ├── schema.cppm                 # DDL/schema generation
-    ├── generator.cppm              # storm-schema CLI codegen support
+    ├── generator.cppm              # storm::generator, the coroutine generator behind rows()
     ├── transaction.cppm            # TransactionGuard, storm::begin/transaction (#415)
     ├── where.cppm                  # WHERE-clause expression builders
     ├── utilities.cppm              # ConstexprString, SQLCache, sql_len/buffer_size; re-exports value_bind + stitch_key (#671)

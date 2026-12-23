@@ -107,7 +107,7 @@ When tests fail, systematically check:
 - TSAN tests for cache concurrency live in `tests/db/test_statement_cache_threading.cpp`; check for race conditions in multi-threaded tests
 
 ### 5. Common Storm-Specific Issues
-- Batch operation adaptive thresholds (999/field_count for bulk SQL; FALLBACK_BATCH_SIZE=50 is a minimum constant, not the primary cutoff)
+- Batch operation adaptive thresholds (999/field_count for bulk SQL)
 - Upsert (#205/#458) `on_conflict<Target...>().update<Cols...>()`/`.nothing()`: test both DO UPDATE (`std::expected<int64_t, Error>`) and DO NOTHING (`std::expected<std::optional<int64_t>, Error>`, nullopt on existing row); conflict on a `storm::unique` field vs a `UniqueIndex<...>` vs the full composite-PK column set (#503, both resolve to `std::expected<void, Error>` there, and a strict-subset target is a negative-compile assert on `ConflictTargetUnique` directly); insert-new vs conflict paths; unlisted `auto_update` cols still stamped; cross-backend via TYPED_TEST
 - Transaction management in BaseStatement utilities
 - SQL generation with runtime `+=` appends (no `std::format` in `src/` or shared test headers; a test `.cpp` may still use it)

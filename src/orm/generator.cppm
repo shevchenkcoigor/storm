@@ -1,6 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Reference implementation of std::generator proposal P2168.
-// Adapted for C++26 modules from lewissbaker/generator.
+// Adapted for C++26 modules from lewissbaker/generator; reserved identifiers renamed (#919).
 //
 // See https://wg21.link/P2168 for details.
 //
@@ -22,98 +22,102 @@ import std;
 
 export namespace storm {
 
-    template <typename _T> class __manual_lifetime {
+    template <typename T> class manual_lifetime {
       public:
-        __manual_lifetime() noexcept {}
-        ~__manual_lifetime() {}
+        manual_lifetime() noexcept {}
+        ~manual_lifetime() {}
 
-        template <typename... _Args>
-        _T& construct(_Args&&... __args) noexcept(std::is_nothrow_constructible_v<_T, _Args...>) {
-            return *::new (static_cast<void*>(std::addressof(__value_))) _T((_Args&&)__args...); // NOSONAR
-        }
-
-        void destruct() noexcept(std::is_nothrow_destructible_v<_T>) {
-            __value_.~_T();
+        template <typename... Args> T& construct(Args&&... args) noexcept(std::is_nothrow_constructible_v<T, Args...>) {
+            return *::new (static_cast<void*>(std::addressof(value_))) T((Args&&)args...); // NOSONAR
         }
 
-        _T& get() & noexcept {
-            return __value_;
+        void destruct() noexcept(std::is_nothrow_destructible_v<T>) {
+            value_.~T();
         }
-        _T&& get() && noexcept {
-            return static_cast<_T&&>(__value_);
+
+        T& get() & noexcept {
+            return value_;
         }
-        const _T& get() const& noexcept {
-            return __value_;
+        T&& get() && noexcept {
+            return static_cast<T&&>(value_);
         }
-        const _T&& get() const&& noexcept {
-            return static_cast<const _T&&>(__value_);
+        const T& get() const& noexcept {
+            return value_;
+        }
+        const T&& get() const&& noexcept {
+            return static_cast<const T&&>(value_);
         }
 
       private:
         union {
-            std::remove_const_t<_T> __value_;
+            std::remove_const_t<T> value_;
         };
     };
 
-    template <typename _T> class __manual_lifetime<_T&> {
+    template <typename T> class manual_lifetime<T&> {
       public:
-        __manual_lifetime() noexcept : __value_(nullptr) {}
-        ~__manual_lifetime() {}
+        manual_lifetime() noexcept : value_(nullptr) {}
+        ~manual_lifetime() {}
 
-        _T& construct(_T& __value) noexcept {
-            __value_ = std::addressof(__value);
-            return __value;
+        T& construct(T& value) noexcept {
+            value_ = std::addressof(value);
+            return value;
         }
 
         void destruct() noexcept {}
 
-        _T& get() const noexcept {
-            return *__value_;
+        T& get() const noexcept {
+            return *value_;
         }
 
       private:
-        _T* __value_;
+        T* value_;
     };
 
-    template <typename _T> class __manual_lifetime<_T&&> {
+    template <typename T> class manual_lifetime<T&&> {
       public:
-        __manual_lifetime() noexcept : __value_(nullptr) {}
-        ~__manual_lifetime() {}
+        manual_lifetime() noexcept : value_(nullptr) {}
+        ~manual_lifetime() {}
 
-        _T&& construct(_T&& __value) noexcept {
-            __value_ = std::addressof(__value);
-            return static_cast<_T&&>(__value);
+        T&& construct(T&& value) noexcept {
+            value_ = std::addressof(value);
+            return static_cast<T&&>(value);
         }
 
         void destruct() noexcept {}
 
-        _T&& get() const noexcept {
-            return static_cast<_T&&>(*__value_);
+        T&& get() const noexcept {
+            return static_cast<T&&>(*value_);
         }
 
       private:
-        _T* __value_;
+        T* value_;
     };
 
     struct use_allocator_arg {};
 
-    template <typename _Ref, typename _Value = std::remove_cvref_t<_Ref>, typename _Allocator = use_allocator_arg>
+    template <typename Ref, typename Value = std::remove_cvref_t<Ref>, typename Allocator = use_allocator_arg>
     class generator;
 
-    template <typename _Ref> struct __generator_promise_base {
-        template <typename _Ref2, typename _Value, typename _Alloc> friend class generator;
+    template <typename Ref> struct generator_promise_base {
+        template <typename Ref2, typename Value, typename Alloc> friend class generator;
 
-        __generator_promise_base*             __root_;
-        std::coroutine_handle<>               __parentOrLeaf_;
-        __manual_lifetime<std::exception_ptr> __exception_;
-        __manual_lifetime<_Ref>               __value_;
+        // Nested generators are unused here (#919): elements_of / nested yield was not carried over from
+        // the reference implementation, so root_ is always this, and parentOrLeaf_ is always this
+        // coroutine. The root_ != this branches and exception_ are kept on purpose: this file mirrors the
+        // reference std::generator, which our libc++ does not ship yet. Before re-enabling nesting,
+        // construct exception_ first: unhandled_exception() would assign into unconstructed storage.
+        generator_promise_base*             root_;
+        std::coroutine_handle<>             parentOrLeaf_;
+        manual_lifetime<std::exception_ptr> exception_;
+        manual_lifetime<Ref>                value_;
 
-        explicit __generator_promise_base(std::coroutine_handle<> thisCoro) noexcept
-            : __root_(this), __parentOrLeaf_(thisCoro) {}
+        explicit generator_promise_base(std::coroutine_handle<> thisCoro) noexcept
+            : root_(this), parentOrLeaf_(thisCoro) {}
 
-        ~__generator_promise_base() {
-            if (__root_ != this) {
-                __exception_.destruct();
+        ~generator_promise_base() {
+            if (root_ != this) {
+                exception_.destruct();
             }
         }
 
@@ -124,26 +128,26 @@ export namespace storm {
         void return_void() noexcept {}
 
         void unhandled_exception() {
-            if (__root_ != this) {
-                __exception_.get() = std::current_exception();
+            if (root_ != this) {
+                exception_.get() = std::current_exception();
             } else {
                 throw;
             }
         }
 
-        struct __final_awaiter {
+        struct final_awaiter {
             bool await_ready() noexcept {
                 return false;
             }
 
-            template <typename _Promise>
-            std::coroutine_handle<> await_suspend(std::coroutine_handle<_Promise> __h) noexcept {
-                _Promise&                 __promise = __h.promise();
-                __generator_promise_base& __root    = *__promise.__root_;
-                if (&__root != &__promise) {
-                    auto _parent           = __promise.__parentOrLeaf_;
-                    __root.__parentOrLeaf_ = _parent;
-                    return _parent;
+            template <typename Promise>
+            std::coroutine_handle<> await_suspend(std::coroutine_handle<Promise> h) noexcept {
+                Promise&                promise = h.promise();
+                generator_promise_base& root    = *promise.root_;
+                if (&root != &promise) {
+                    auto parent        = promise.parentOrLeaf_;
+                    root.parentOrLeaf_ = parent;
+                    return parent;
                 }
                 return std::noop_coroutine();
             }
@@ -151,63 +155,63 @@ export namespace storm {
             void await_resume() noexcept {}
         };
 
-        __final_awaiter final_suspend() noexcept {
+        final_awaiter final_suspend() noexcept {
             return {};
         }
 
-        std::suspend_always yield_value(_Ref&& __x) noexcept(std::is_nothrow_move_constructible_v<_Ref>) {
-            __root_->__value_.construct((_Ref&&)__x);
+        std::suspend_always yield_value(Ref&& value) noexcept(std::is_nothrow_move_constructible_v<Ref>) {
+            root_->value_.construct((Ref&&)value);
             return {};
         }
 
-        template <typename _T>
-            requires(!std::is_reference_v<_Ref>) && std::is_convertible_v<_T, _Ref>
-        std::suspend_always yield_value(_T&& __x) noexcept(std::is_nothrow_constructible_v<_Ref, _T>) {
-            __root_->__value_.construct((_T&&)__x);
+        template <typename T>
+            requires(!std::is_reference_v<Ref>) && std::is_convertible_v<T, Ref>
+        std::suspend_always yield_value(T&& value) noexcept(std::is_nothrow_constructible_v<Ref, T>) {
+            root_->value_.construct((T&&)value);
             return {};
         }
 
         void resume() {
-            __parentOrLeaf_.resume();
+            parentOrLeaf_.resume();
         }
 
         void await_transform() = delete;
     };
 
-    template <typename _Generator, typename _ByteAllocator, bool _ExplicitAllocator = false> struct __generator_promise;
+    template <typename Generator, typename ByteAllocator, bool ExplicitAllocator = false> struct generator_promise;
 
-    template <typename _Ref, typename _Value, typename _Alloc, typename _ByteAllocator, bool _ExplicitAllocator>
-    struct __generator_promise<generator<_Ref, _Value, _Alloc>, _ByteAllocator, _ExplicitAllocator> final
-        : public __generator_promise_base<_Ref> {
-        __generator_promise() noexcept
-            : __generator_promise_base<_Ref>(std::coroutine_handle<__generator_promise>::from_promise(*this)) {}
+    template <typename Ref, typename Value, typename Alloc, typename ByteAllocator, bool ExplicitAllocator>
+    struct generator_promise<generator<Ref, Value, Alloc>, ByteAllocator, ExplicitAllocator> final
+        : public generator_promise_base<Ref> {
+        generator_promise() noexcept
+            : generator_promise_base<Ref>(std::coroutine_handle<generator_promise>::from_promise(*this)) {}
 
-        generator<_Ref, _Value, _Alloc> get_return_object() noexcept {
-            return generator<_Ref, _Value, _Alloc>{std::coroutine_handle<__generator_promise>::from_promise(*this)};
+        generator<Ref, Value, Alloc> get_return_object() noexcept {
+            return generator<Ref, Value, Alloc>{std::coroutine_handle<generator_promise>::from_promise(*this)};
         }
 
-        using __generator_promise_base<_Ref>::yield_value;
+        using generator_promise_base<Ref>::yield_value;
     };
 
     // Type-erased allocator specialisation (default)
-    template <typename _Ref, typename _Value>
-    class generator<_Ref, _Value, use_allocator_arg> : public std::ranges::view_base {
-        using __promise_base = __generator_promise_base<_Ref>;
+    template <typename Ref, typename Value>
+    class generator<Ref, Value, use_allocator_arg> : public std::ranges::view_base {
+        using promise_base = generator_promise_base<Ref>;
 
       public:
-        generator() noexcept : __promise_(nullptr), __coro_(), __started_(false) {}
+        generator() noexcept : promise_(nullptr), coro_(), started_(false) {}
 
-        generator(generator&& __other) noexcept
-            : __promise_(std::exchange(__other.__promise_, nullptr))
-            , __coro_(std::exchange(__other.__coro_, {}))
-            , __started_(std::exchange(__other.__started_, false)) {}
+        generator(generator&& other) noexcept
+            : promise_(std::exchange(other.promise_, nullptr))
+            , coro_(std::exchange(other.coro_, {}))
+            , started_(std::exchange(other.started_, false)) {}
 
         ~generator() noexcept {
-            if (__coro_) {
-                if (__started_ && !__coro_.done()) {
-                    __promise_->__value_.destruct();
+            if (coro_) {
+                if (started_ && !coro_.done()) {
+                    promise_->value_.destruct();
                 }
-                __coro_.destroy();
+                coro_.destroy();
             }
         }
 
@@ -216,10 +220,10 @@ export namespace storm {
             return *this;
         }
 
-        void swap(generator& __other) noexcept {
-            std::swap(__promise_, __other.__promise_);
-            std::swap(__coro_, __other.__coro_);
-            std::swap(__started_, __other.__started_);
+        void swap(generator& other) noexcept {
+            std::swap(promise_, other.promise_);
+            std::swap(coro_, other.coro_);
+            std::swap(started_, other.started_);
         }
 
         struct sentinel {};
@@ -228,31 +232,31 @@ export namespace storm {
           public:
             using iterator_category = std::input_iterator_tag;
             using difference_type   = std::ptrdiff_t;
-            using value_type        = _Value;
-            using reference         = _Ref;
-            using pointer           = std::add_pointer_t<_Ref>;
+            using value_type        = Value;
+            using reference         = Ref;
+            using pointer           = std::add_pointer_t<Ref>;
 
             iterator() noexcept       = default;
             iterator(const iterator&) = delete;
 
-            iterator(iterator&& __other) noexcept
-                : __promise_(std::exchange(__other.__promise_, nullptr)), __coro_(std::exchange(__other.__coro_, {})) {}
+            iterator(iterator&& other) noexcept
+                : promise_(std::exchange(other.promise_, nullptr)), coro_(std::exchange(other.coro_, {})) {}
 
-            iterator& operator=(iterator&& __other) {
-                __promise_ = std::exchange(__other.__promise_, nullptr);
-                __coro_    = std::exchange(__other.__coro_, {});
+            iterator& operator=(iterator&& other) {
+                promise_ = std::exchange(other.promise_, nullptr);
+                coro_    = std::exchange(other.coro_, {});
                 return *this;
             }
 
             ~iterator() = default;
 
             friend bool operator==(const iterator& it, sentinel) noexcept {
-                return it.__coro_.done();
+                return it.coro_.done();
             }
 
             iterator& operator++() {
-                __promise_->__value_.destruct();
-                __promise_->resume();
+                promise_->value_.destruct();
+                promise_->resume();
                 return *this;
             }
 
@@ -261,25 +265,28 @@ export namespace storm {
             }
 
             reference operator*() const noexcept {
-                return static_cast<reference>(__promise_->__value_.get());
+                return static_cast<reference>(promise_->value_.get());
             }
 
           private:
             friend generator;
 
-            explicit iterator(__promise_base* __promise, std::coroutine_handle<> __coro) noexcept
-                : __promise_(__promise), __coro_(__coro) {}
+            explicit iterator(promise_base* promise, std::coroutine_handle<> coro) noexcept
+                : promise_(promise), coro_(coro) {}
 
-            __promise_base*         __promise_;
-            std::coroutine_handle<> __coro_;
+            promise_base*           promise_;
+            std::coroutine_handle<> coro_;
         };
 
+        // Preconditions, checked by assert only (undefined behaviour under NDEBUG):
+        //   - call it once per generator: this is a single-pass range;
+        //   - not on a moved-from or default-constructed generator, which has no coroutine.
         iterator begin() {
-            assert(__coro_);
-            assert(!__started_);
-            __started_ = true;
-            __coro_.resume();
-            return iterator{__promise_, __coro_};
+            assert(coro_);
+            assert(!started_);
+            started_ = true;
+            coro_.resume();
+            return iterator{promise_, coro_};
         }
 
         sentinel end() noexcept {
@@ -287,16 +294,15 @@ export namespace storm {
         }
 
       private:
-        template <typename _Generator, typename _ByteAllocator, bool _ExplicitAllocator>
-        friend struct __generator_promise;
+        template <typename Generator, typename ByteAllocator, bool ExplicitAllocator> friend struct generator_promise;
 
-        template <typename _Promise>
-        explicit generator(std::coroutine_handle<_Promise> __coro) noexcept
-            : __promise_(std::addressof(__coro.promise())), __coro_(__coro) {}
+        template <typename Promise>
+        explicit generator(std::coroutine_handle<Promise> coro) noexcept
+            : promise_(std::addressof(coro.promise())), coro_(coro) {}
 
-        __promise_base*         __promise_;
-        std::coroutine_handle<> __coro_;
-        bool                    __started_ = false;
+        promise_base*           promise_;
+        std::coroutine_handle<> coro_;
+        bool                    started_ = false;
     };
 
 } // namespace storm
@@ -304,14 +310,14 @@ export namespace storm {
 // Specialisations in namespace std — must be outside storm namespace
 namespace std {
 
-    template <typename _Ref, typename _Value, typename... _Args>
-    struct coroutine_traits<storm::generator<_Ref, _Value>, _Args...> {
-        using promise_type = storm::__generator_promise<storm::generator<_Ref, _Value>, std::allocator<std::byte>>;
+    template <typename Ref, typename Value, typename... Args>
+    struct coroutine_traits<storm::generator<Ref, Value>, Args...> {
+        using promise_type = storm::generator_promise<storm::generator<Ref, Value>, std::allocator<std::byte>>;
     };
 
     namespace ranges {
-        template <typename _T, typename _U, typename _Alloc>
-        constexpr inline bool enable_view<storm::generator<_T, _U, _Alloc>> = true;
+        template <typename T, typename U, typename Alloc>
+        constexpr inline bool enable_view<storm::generator<T, U, Alloc>> = true;
     } // namespace ranges
 
 } // namespace std

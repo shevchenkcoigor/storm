@@ -426,11 +426,18 @@ See [CRUD Operations](CRUD_OPERATIONS.md) for complete type mapping.
 
 ```cpp
 // Instead of loading all rows at once
-auto result = queryset.select();  // Loads all rows into memory
+auto result = queryset.select().execute();  // Loads all rows into memory
 
-// Consider streaming results (future feature)
-// for (auto& person : queryset.stream()) { ... }
+// Stream them one at a time with rows()
+for (auto&& row : queryset.rows()) {
+    if (!row) { break; }  // each item is std::expected<Person, Error>
+    // use row.value()
+}
 ```
+
+`rows()` is single pass: iterate each returned generator once, and call `rows()` again to start over. With a
+many-to-many or reverse-FK `join<>()` it loads all rows first
+([JOIN operations](JOIN_OPERATIONS.md#execution-strategy-391)).
 
 ## Testing
 
@@ -488,14 +495,6 @@ struct PersonView {
     std::string_view name;  // Points to SQLite's internal buffer
     int age;
 };
-```
-
-### 5. Streaming Results
-Iterator-based interface for large result sets:
-```cpp
-for (auto& person : queryset.stream()) {
-    // Process one at a time, no vector allocation
-}
 ```
 
 ## Key Benefits

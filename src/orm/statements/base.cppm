@@ -756,41 +756,6 @@ export namespace storm::orm::statements {
         static constexpr std::size_t MAX_DB_VARIABLES = 999;
 
       protected:
-        // Adaptive threshold calculation based on batch size and field count
-        // Returns the optimal threshold for deciding between bulk SQL and individual inserts
-        static constexpr auto calculate_adaptive_threshold(std::size_t batch_size, std::size_t max_bulk_size)
-                -> std::size_t {
-            using utilities::batch::FALLBACK_BATCH_SIZE;
-            using utilities::batch::SMALL_THRESHOLD;
-
-            // For very small batches, always use bulk SQL up to the SQLite limit
-            if (batch_size <= SMALL_THRESHOLD) {
-                return max_bulk_size;
-            }
-
-            // Calculate safe thresholds based on max_bulk_size (which already accounts for field count)
-            // max_bulk_size = 999 / field_count, so we scale our thresholds accordingly
-
-            // For small-medium batches, use bulk SQL if safe
-            // Use 50% of max_bulk_size as the sweet spot for bulk operations
-            const std::size_t bulk_sweet_spot = std::max(FALLBACK_BATCH_SIZE, max_bulk_size / 2);
-
-            if (batch_size <= bulk_sweet_spot) {
-                return bulk_sweet_spot; // Use bulk SQL - most efficient
-            }
-
-            // For medium batches, try to use bulk if within 80% of SQLite limit
-            const std::size_t bulk_max_safe = (max_bulk_size * 4) / 5; // 80% of max
-
-            if (batch_size <= bulk_max_safe) {
-                return bulk_max_safe; // Push bulk SQL to near SQLite limit
-            }
-
-            // For large batches (>80% of SQLite limit), use individual inserts with transaction
-            // Avoids hitting SQLite variable limits and better memory usage
-            return FALLBACK_BATCH_SIZE; // Force individual insert path - safe for any field count
-        }
-
         // Common binding utilities for different types
         // Delegates to unified bind_parameter_value in utilities
         template <typename ConnType>

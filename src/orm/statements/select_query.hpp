@@ -168,7 +168,8 @@ template <bool Ordered_> struct BasicQuery : QueryBase {
         return GetQuery<Ordered_>{{std::move(self)}};
     }
 
-    // Lazy row-by-row iteration — no full materialization.
+    // Lazy row-by-row iteration — no full materialization. Single pass: call begin() once per
+    // returned generator, and never on a moved-from one (undefined behaviour under NDEBUG).
     [[nodiscard]] auto rows() {
         return this->stmt.rows_generator(
                 this->stmt.conn_,
