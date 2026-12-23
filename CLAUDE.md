@@ -341,6 +341,7 @@ src/
 ├── storm.cppm                  # Umbrella: export-imports the public surface only; internals are plain imports (MODULE_SYSTEM.md Step 5)
 ├── storm_defaults.cppm         # The ONLY default-backend binding: QuerySet<T>/…Statement<T>/DefaultConnection<> aliases
 ├── storm_std_meta.cppm         # The ONE textual <meta> include; re-exports the std::meta names modules use (#756)
+├── storm_plf_hive.cppm         # The ONE textual plf_hive.h include in src/; exports plf::hive, re-exported by `import storm;` (#1032)
 ├── storm_model.cppm            # Model-declaration vocabulary: annotations (primary, fk<>, …) + selector machinery (#671)
 ├── db/
 │   ├── concept.cppm            # Database concepts

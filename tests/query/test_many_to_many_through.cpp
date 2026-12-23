@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 #include "test_db_helpers.h"
-#include "plf_hive/plf_hive.h"
 
 // NOLINTBEGIN(misc-const-correctness)
 
@@ -9,6 +8,7 @@ import storm_db_default_connection;
 import storm_db_postgresql;
 import storm_db_sqlite;
 import storm_model;
+import storm_plf_hive;
 import storm_orm_schema;
 import storm_orm_statements_insert;
 import storm_orm_statements_select;

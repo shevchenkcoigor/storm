@@ -15,7 +15,6 @@ module;
 // `sqlite3` typedef must be textually visible — `storm_benchmark_base` exports
 // `get_db<Model>() -> sqlite3*` but the typedef is hidden behind its BMI.
 #include <sqlite3.h>
-#include <plf_hive/plf_hive.h>
 
 // `<tuple>` is needed by models.hpp (Person::storm_indexes) before
 // reflection-annotated structs are visible. Annotations are blind across BMI

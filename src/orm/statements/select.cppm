@@ -5,12 +5,15 @@ module;
 // coroutine step-loop).
 
 #include <cassert>
-#include <plf_hive/plf_hive.h>
+#ifdef STORM_CLANG_TIDY
+#include <meta> // clang-tidy segfaults on a TU without a textual <meta> (#756); the real build never defines this
+#endif
 
 export module storm_orm_statements_select;
 
 import std;
 import storm_std_meta;
+import storm_plf_hive;
 
 import storm_orm_generator;
 import storm_orm_statements_aggregate;

@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 #include <meta>
-#include <plf_hive/plf_hive.h>
 
 import std;
 import storm_db_sqlite;
@@ -10,6 +9,7 @@ import storm_orm_statements_aggregate;
 import storm_orm_statements_base;
 import storm_orm_statements_select;
 import storm_orm_utilities;
+import storm_plf_hive;
 // The aggregate SQL-text grammar and the m2m stitch-key helpers are #include fragments of
 // storm_orm_statements_aggregate / _select (#671): a file split, not a module split. This TU
 // pins what they emit and compute — SQL text, result types and stitch keys — plus the

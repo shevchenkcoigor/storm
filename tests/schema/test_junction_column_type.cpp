@@ -2,7 +2,6 @@
 #include <meta>
 
 #include "test_db_helpers.h"
-#include "plf_hive/plf_hive.h"
 
 // NOLINTBEGIN(misc-const-correctness)
 

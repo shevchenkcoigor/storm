@@ -75,6 +75,7 @@ Extensive use of compile-time features:
 src/
 ├── storm.cppm                      # Main module
 ├── storm_std_meta.cppm             # The one textual <meta> include; re-exports the std::meta names modules use (#756)
+├── storm_plf_hive.cppm             # The one textual plf_hive.h include; exports plf::hive (#1032)
 ├── db/
 │   ├── concept.cppm                # Database concepts (incl. dialect-support concepts, #477)
 │   ├── pool.cppm                   # PoolConfig, connection pooling
@@ -128,6 +129,7 @@ src/
 ```
 storm (main module)
 ├── storm_std_meta                    (the one textual <meta>; every module that uses std::meta imports it, #756)
+├── storm_plf_hive                    (the one textual plf_hive.h; imported by select, setop, aggregate, distinct; re-exported, #1032)
 ├── storm_db_concept
 ├── storm_db_pool
 ├── storm_db_sqlite

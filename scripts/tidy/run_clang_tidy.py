@@ -61,7 +61,7 @@ CLANG_TIDY_CONFIG = ".clang-tidy"
 # (any Renamer-based or whole-TU check, e.g. bugprone-reserved-identifier, misc-no-recursion),
 # and no other small header avoids it. The real build never defines it, so the BMIs stay lean.
 # A module needs the `#ifdef STORM_CLANG_TIDY` block only if it crashes without it; the others
-# (field_attr, indexes, select, ...) lint fine, and a future crash fails loudly, never as clean.
+# (indexes, relation_meta, transaction, ...) lint fine, and a future crash fails loudly, never as clean.
 TIDY_DEFINE_ARG = "-extra-arg=-DSTORM_CLANG_TIDY"
 
 # Timeout 240s (issue #326): some TUs run a heavy consteval pass under `import std;`

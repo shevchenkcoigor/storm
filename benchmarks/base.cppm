@@ -4,19 +4,17 @@
 // Select). Wraps the QuerySet / plf_hive / SQLite-binding plumbing shared by
 // all operation benchmarks.
 //
-// Living in a module keeps `<plf_hive/plf_hive.h>` (which transitively pulls
-// `<cassert>` → `<__config>`) inside this module's compile context. That
-// preprocessor state never leaks into main.cpp, sidestepping the
-// `_LIBCPP_HAS_THREAD_API_PTHREAD` macro-redefinition + PCM-corruption trap
-// that fires when the same chain is textually included into a TU that also
-// imports the std module.
+// Living in a module keeps the textual `<meta>` (which transitively pulls
+// `<__config>`) inside this module's compile context. That preprocessor state
+// never leaks into main.cpp, sidestepping the `_LIBCPP_HAS_THREAD_API_PTHREAD`
+// macro-redefinition + PCM-corruption trap that fires when libc++ headers are
+// textually included into a TU that also imports the std module.
 
 module;
 
 // sqlite3.h provides the `sqlite3` and `sqlite3_stmt` typedefs used in this
 // module's purview signatures.
 #include <sqlite3.h>
-#include <plf_hive/plf_hive.h>
 
 // std::meta::identifier_of is used in this module's purview; import std; does not
 // export std::meta:: (issue #326 Finding A), so the reflection header must be

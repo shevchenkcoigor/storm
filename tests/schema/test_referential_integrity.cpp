@@ -184,9 +184,8 @@ TYPED_TEST(FkPolicyTest, RestrictBlocksParentDelete) {
     EXPECT_FALSE(del.has_value()) << "RESTRICT must block deleting a referenced parent";
 }
 
-// Junction-table FOREIGN KEY tests (#412) live in tests/query/test_many_to_many.cpp,
-// where the Student/Course m2m models already compile (they pull in plf_hive, which
-// cannot be included in an `import std;` TU like this one).
+// Junction-table FOREIGN KEY tests (#412) live in tests/query/test_many_to_many_sqlite.cpp (SQL text)
+// and tests/query/test_many_to_many_body.h (both backends).
 
 // ============================================================================
 // Referential Integrity — parent tables created first (#412)
