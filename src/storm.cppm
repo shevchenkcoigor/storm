@@ -22,6 +22,7 @@ export import storm_orm_fields;            // field_specs_for, FieldRef / Relati
 export import storm_orm_queryset;          // BasicQuerySet
 export import storm_orm_indexes;           // Index / UniqueIndex / Indexes
 export import storm_orm_schema;            // SchemaStatement
+export import storm_plf_hive;              // plf::hive, the container query results come in
 
 // Implementation modules: reachable (so the types the public API returns stay
 // usable) but NOT re-exported. Code that names their internals — statement

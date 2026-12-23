@@ -14,14 +14,13 @@
 #error "test_many_to_many_body.h: define STORM_SPLIT_TYPES/STORM_SPLIT_TYPE_NAMES before including"
 #endif
 
-#include "plf_hive/plf_hive.h"
-
 // NOLINTBEGIN(misc-const-correctness)
 
 import storm_defaults;
 import storm_db_default_connection;
 import storm_db_sqlite;
 import storm_model;
+import storm_plf_hive;
 import storm_orm_schema;
 import storm_orm_statements_erase;
 import storm_orm_statements_insert;

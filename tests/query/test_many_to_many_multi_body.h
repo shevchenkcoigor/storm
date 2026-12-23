@@ -14,8 +14,6 @@
 #error "test_many_to_many_multi_body.h: define STORM_SPLIT_TYPES/STORM_SPLIT_TYPE_NAMES before including"
 #endif
 
-#include "plf_hive/plf_hive.h"
-
 // NOLINTBEGIN(misc-const-correctness)
 
 import storm;

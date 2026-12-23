@@ -5,14 +5,11 @@
 // [[= many_to_many*]] annotations need the storm module, and
 // model structs stay textual because clang-p2996 loses annotations across
 // BMI boundaries (#262).
-//
-// IMPORTANT: the including .cpp must `#include "plf_hive/plf_hive.h"` BEFORE
-// `import std;` (fresh textual libc++ headers after the import clash with the
-// std module — see COMPILER_ISSUES.md). The includes below are then no-ops.
+// The models name plf::hive: a TU that imports individual modules instead of
+// `storm` also needs `import storm_plf_hive;`.
 
 #include <memory>
 #include <meta>
-#include <plf_hive/plf_hive.h>
 #include <string>
 #include <vector>
 using storm::field_specs_for;

@@ -434,14 +434,14 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn(half.name, done.stderr)
 
-    def test_real_query_member_hoists_plf_hive_above_the_first_member_include(self):
-        member = QUERY / "test_aggregateable_concept.cpp"
-        self.assertIn("#include <plf_hive/plf_hive.h>", member.read_text())
+    def test_real_query_member_hoists_meta_above_the_first_member_include(self):
+        member = QUERY / "test_composite_fk_join.cpp"
+        self.assertIn("#include <meta>", member.read_text())
         out = self.tmp / "group.cpp"
         done = self.run_script(out, member)
         self.assertEqual(done.returncode, 0, done.stderr)
         lines = out.read_text().splitlines()
-        self.assertLess(lines.index("#include <plf_hive/plf_hive.h>"),
+        self.assertLess(lines.index("#include <meta>"),
                         lines.index('#include "%s"' % member))
 
 

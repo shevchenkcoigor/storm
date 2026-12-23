@@ -1188,6 +1188,41 @@ tried separately on develop, took the full-header TU from 2.49 to 2.16 s (its ow
 machine state than the table above), but only with the `std` module built without it; it was not
 combined with this change.
 
+### One shared `plf_hive` module (#1032)
+
+The same shape as #756, one header later: `#include <plf_hive/plf_hive.h>` sat in the global fragment of
+five modules (`queryset`, `select`, `setop`, `aggregate`, `distinct`), so each of their BMIs carried its own
+copy of `plf::hive` and of the libc++ headers it pulls. `src/storm_plf_hive.cppm` now holds the one textual
+include in `src/`, and `import storm;` re-exports `plf::hive`, so the tests and benchmark modules dropped
+theirs too (`anchors_raw.cpp`, which imports no Storm module, keeps it).
+
+Measured on WSL2 (32 cores, 14 GB), debug preset, `STORM_TEST_GROUP_SIZE=0` in both trees, develop `000129e0`
+and the change interleaved, no other compiler running. `.pcm` total under `CMakeFiles/storm.dir`: 115 MB -> 65 MB.
+
+Per TU, the real compile command replayed, median of 5:
+
+| TU | develop | #1032 | delta |
+|---|---:|---:|---:|
+| `query/test_where.cpp` | 4.001 s | 3.809 s | -5% |
+| `query/test_values.cpp` (also dropped its own include) | 4.520 s | 4.180 s | -8% |
+| `crud/test_select.cpp` | 2.920 s | 2.785 s | -5% |
+| `schema/test_orm_schema.cpp` | 3.362 s | 3.190 s | -5% |
+| `query/test_distinct.cpp` (also dropped its own include) | 6.382 s | 6.194 s | -3% |
+
+That is 0.135 to 0.340 s per TU. The spread (max - min) within an arm was 0.04 to 0.26 s, with one outlier
+arm at 0.46 s (`test_where.cpp` on develop).
+
+Clean `storm_tests` build (`clean`, then the `storm_tests` target) at `-j 3`, median of 3:
+
+| | develop | #1032 | delta |
+|---|---:|---:|---:|
+| wall | 238.2 s | 225.8 s | -5.2% |
+| user CPU | 617.8 s | 580.5 s | -6.0% |
+
+Every run of the change was faster than every develop run (wall 224.9-230.1 s against 235.3-241.2 s). `-j 3`
+is not the default job count, so the wall figure does not carry over to a wider build. Release build
+time was not measured.
+
 ### No `std::format` in modules or shared test headers
 
 A cumulative probe ladder (the exact command of `tests/query/test_where.cpp`, gtest PCH, min of 4)

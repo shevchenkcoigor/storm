@@ -1,5 +1,4 @@
 #include <gtest/gtest.h>
-#include <plf_hive/plf_hive.h>
 #include "test_db_helpers.h"
 
 import storm;

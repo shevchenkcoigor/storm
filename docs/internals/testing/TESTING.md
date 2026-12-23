@@ -688,7 +688,7 @@ rebuild gets slower (measured in [COMPILE_TIME.md](../performance/COMPILE_TIME.m
   header. Which names meet depends on the chunk: a new file can shift the chunks, so a clash can first appear
   when a file is added, and only the size-8 build shows it.
 - **A textual `#include` after another member's `import storm;`** can fail: a libc++ header included textually
-  after `import storm;` (`plf_hive.h` pulls in `<ranges>`) gives "redefinition of concept `__zip_is_common`". The
+  after `import storm;` (`<ranges>`, or a header that pulls it in) gives "redefinition of concept `__zip_is_common`". The
   generator hoists a member's includes that precede its first `import` to the top of the group, in member order.
   An include after that first `import` stays in its member, so it is not hoisted.
 - **The `_pg` / `_sqlite` halves** (`#define STORM_SPLIT_TYPES`) stay one TU each: both include one `#pragma once`

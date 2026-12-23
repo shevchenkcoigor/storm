@@ -201,7 +201,7 @@ works, so derive the template from one: `template_of(dealias(^^std::optional<int
 (`field_attr`, `model_concepts`) — a textual include of the std header would put its
 declarations back into that BMI (3.6 MB vs 0.4 MB for `field_attr`); (2) clang-tidy segfaults
 walking some module TUs that have no textual `<meta>`, whatever the check set, and which ones
-follows the import graph rather than whether the module names `std::meta` (20 modules today),
+follows the import graph rather than whether the module names `std::meta` (28 modules today),
 so a module it crashes on carries `#ifdef STORM_CLANG_TIDY` / `#include <meta>` in the GMF and
 `scripts/tidy/run_clang_tidy.py` defines the macro for every lint pass.
 Non-module TUs (tests, benchmarks, fuzz, Python bindings) are unchanged — with one trap, which is
@@ -253,7 +253,8 @@ reconfigured — `CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` is a before-`project()` gat
 | `<cassert>` | **KEEP** — `assert` is a macro; modules cannot export macros |
 | `<meta>` | **KEEP** — `std::meta::` not re-exported (Finding A) |
 | POSIX (`<csignal>`, `<sys/*.h>`, `<unistd.h>`, `<termios.h>`, `<poll.h>`) | **KEEP** — not part of `import std;` |
-| third-party (`<sqlite3.h>`, `<plf_hive/…>`, `<libpq-fe.h>`, `<uuid.h>`) | **KEEP** — not std |
+| third-party (`<sqlite3.h>`, `<libpq-fe.h>`, `<uuid.h>`) | **KEEP** — not std |
+| `<plf_hive/…>` | **KEEP** only in `src/storm_plf_hive.cppm` (and the storm-free `anchors_raw.cpp`); elsewhere `import storm_plf_hive;` or `import storm;` (#1032) |
 | pure-library (`<vector>`, `<string>`, `<format>`, `<utility>`, …) | **FOLD where context allows** (see below) |
 
 Folding a pure-library header is only safe per location:

@@ -22,7 +22,6 @@
 
 #include <memory>
 #include <meta>
-#include <plf_hive/plf_hive.h>
 #include <string>
 #include <vector>
 using storm::field_specs_for;

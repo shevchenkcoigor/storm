@@ -11,7 +11,7 @@ so that cost is paid once per group. The members stay the source of truth: the g
 
 Textual includes are the hazard. A member's #includes that come BEFORE its first `import` are
 hoisted to the top of the group TU, in member order and without duplicates: a textual include of
-a libc++ header (plf_hive/plf_hive.h -> <ranges>) placed after an earlier member's `import storm;`
+a libc++ header (<ranges>, or a header that pulls it in) placed after an earlier member's `import storm;`
 fails with "redefinition of concept __zip_is_common". Hoisting stops at the first `import` in any
 spelling (model headers after it stay in their member) and at the first #pragma. A #define, #undef
 or conditional before the first import (a #pragma before it changes nothing) makes the member unsafe

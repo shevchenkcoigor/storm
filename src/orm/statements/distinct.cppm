@@ -3,12 +3,15 @@ module;
 // `duplicate` removed in #277 Phase 3 (build_field_list_with_prefix consteval helper shared by JOIN/non-JOIN field-list
 // builders).
 
-#include <plf_hive/plf_hive.h>
+#ifdef STORM_CLANG_TIDY
+#include <meta> // clang-tidy segfaults on a TU without a textual <meta> (#756); the real build never defines this
+#endif
 
 export module storm_orm_statements_projection;
 
 import std;
 import storm_std_meta;
+import storm_plf_hive;
 
 import storm_db_concept;
 import storm_orm_field_attr; // storm::meta::has_full_unsigned_attr (#600 projection classification)

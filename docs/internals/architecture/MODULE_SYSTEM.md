@@ -266,8 +266,8 @@ by `commit.sh` and CI's `script-guards` job) fails if `src/orm/**`,
 `src/storm.cppm` splits its imports in two. Modules that make up the public surface (re-exported whole) are
 `export import`ed: `storm_model`, `storm_defaults`, `storm_db_default_connection`,
 `storm_orm_transaction`, `storm_db_concept`, `storm_db_sqlite`, `storm_db_postgresql`,
-`storm_db_pool`, `storm_orm_where`, `storm_orm_fields`, `storm_orm_queryset`, `storm_orm_indexes`
-and `storm_orm_schema`. The implementation modules — `storm_orm_generator`,
+`storm_db_pool`, `storm_orm_where`, `storm_orm_fields`, `storm_orm_queryset`, `storm_orm_indexes`,
+`storm_orm_schema` and `storm_plf_hive` (`plf::hive`, the container query results come in). The implementation modules — `storm_orm_generator`,
 `storm_orm_utilities`, `storm_orm_statements_base` (and with it `storm_orm_model_concepts`),
 `_insert`, `_upsert_grammar`, `_select`, `_projection`, `_join`, `_setop`, `_orderby` — are
 plain `import`s: their declarations stay **reachable** (the `BasicInsertStatement` that
@@ -346,6 +346,17 @@ The ~1% difference from direct calls is acceptable for full database abstraction
    `#endif` in its global fragment (`run_clang_tidy.py` defines the macro). Which modules crash
    follows the import graph, not whether they name `std::meta`; add the block when
    `run_clang_tidy.py --diff` crashes on one — a crash fails the run, it never reads as clean
+9. **Reach `plf::hive` through `import storm_plf_hive;`** (#1032), never `#include
+   <plf_hive/plf_hive.h>` in another `src/` module, for the same reason as rule 8: each textual
+   include put ~11 MB (the header and the libc++ headers it pulls) into that module's BMI.
+   `import storm;` re-exports the name, so tests, benchmark modules and user code need no include;
+   a TU that imports individual modules and names `plf::hive` adds `import storm_plf_hive;`.
+   `benchmarks/anchors_raw.cpp` keeps the textual include: it is the raw-SQLite side and imports
+   no Storm module. Only `plf::hive` is exported; a new `plf::` name goes into
+   `src/storm_plf_hive.cppm`. The header's `std::` overloads are not: `std::erase_if` and `std::erase`
+   on a hive do not compile through the module, while `std::swap` and `std::distance` do.
+   `std::next`, `std::prev` and `std::advance` on a hive iterator are ambiguous, with the textual
+   header as well (checked for `next`): use `++it` or a range-`for`
 
 ### DON'T:
 
