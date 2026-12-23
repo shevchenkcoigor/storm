@@ -138,13 +138,26 @@ FUZZ_JOB = Guard(
 # --- SessionStart hook wiring (#651) ---
 # .claude/hooks/session-start.sh sets core.hooksPath, the only reason commit.sh
 # runs at all in a clone that never configures a build, and .claude/settings.json
-# is what declares it: without that entry the hook never runs.
+# is what declares it: without that entry the hook never runs. Its self-test also
+# reads cmake/git-hooks.cmake, the other writer, for the value they must agree on.
 SESSION_START_HOOK = Guard(
     "SessionStart hook wiring",
-    r"^(\.claude/(hooks/session-start\.sh|settings\.json)|scripts/commit/tests/test_session_start_hook\.py|scripts/lib/testing\.py)$",
+    r"^(\.claude/(hooks/session-start\.sh|settings\.json)|cmake/git-hooks\.cmake|scripts/commit/tests/test_session_start_hook\.py|scripts/lib/testing\.py)$",
     (Step(None, script("scripts/commit/tests/test_session_start_hook.py"),
           "SessionStart hook wiring self-test failed"),),
     "SessionStart hook wiring self-test passed",
+)
+
+# --- CMake core.hooksPath writer (#995) ---
+# cmake/git-hooks.cmake writes core.hooksPath on configure, and only for Storm as the top-level
+# project with its own .git: unguarded, it overwrote a consumer's hooks path and the enclosing
+# repository's. The self-test configures throwaway trees with the real module. Needs cmake and git.
+GIT_HOOKS_CMAKE = Guard(
+    "CMake core.hooksPath writer",
+    r"^(CMakeLists\.txt|cmake/git-hooks\.cmake|scripts/commit/tests/test_git_hooks_cmake\.py|scripts/lib/testing\.py)$",
+    (Step(None, script("scripts/commit/tests/test_git_hooks_cmake.py"),
+          "core.hooksPath writer self-test failed"),),
+    "core.hooksPath writer self-test passed",
 )
 
 # --- self-heal configure (#674) ---
@@ -432,7 +445,7 @@ BENCHMARK_YAML_TO_JSON = Guard(
 GUARDS = (
     AGENT_FRONTMATTER, TIDY_SKIPLIST, SWEEP_WORKFLOW, TIDY_PR_STEP, FUZZ_JOB, SESSION_START_HOOK, SELF_HEAL, CMAKE_FORMAT_TARGET, PYYAML_CHECK,
     CPM_CACHE_CHECK, CPM_VENDORED, CPM_COLD_CACHE, COVERAGE_GATE, SMART_SKIP, ORM_BACKEND_IMPORTS, NO_STD_FORMAT,
-    PRE_COMMIT_GUARDS,
+    PRE_COMMIT_GUARDS, GIT_HOOKS_CMAKE,
     CI_DIGESTS, COVERAGE_PARALLEL, NINJALOG_STATS, RATIO_GATE, TIME_TRACE, SONAR_GATE, SHARED_TEST_HELPERS,
     ATLAS_MIGRATION_CHECK, SPLIT_UNIFIED_CASES, GROUP_TEST_SOURCES, YAML_DUPLICATES, BENCHMARK_YAML_TO_JSON,
 )

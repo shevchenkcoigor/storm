@@ -2,7 +2,7 @@
 # SessionStart hook: wire git's pre-commit hook (issue #651).
 #
 # `core.hooksPath` is local config that a clone never carries, and the only other
-# place that sets it is CMakeLists.txt, as a side effect of a successful cmake
+# place that sets it is cmake/git-hooks.cmake, as a side effect of a successful cmake
 # configure. A session that has not configured a build (a fresh clone or
 # worktree, or a machine with no ../clang-p2996) would therefore commit with
 # commit.sh — format, tests, and the two

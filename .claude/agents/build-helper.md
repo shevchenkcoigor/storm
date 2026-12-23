@@ -23,6 +23,7 @@ You are the CMake build system specialist for the Storm C++26 ORM project.
 CMakeLists.txt               # Root: library target, GLOB, options, includes cmake/*
 cmake/
 ├── libcxx.cmake             # LIBCXX_ROOT validation, apply_clang_flags()
+├── git-hooks.cmake          # configure-time core.hooksPath writer: top-level Storm with its own .git only (#995)
 ├── db.cmake                 # find_package SQLite3 + PostgreSQL, link_sqlite/link_postgresql helpers
 ├── cpm.cmake                # CPM.cmake bootstrap (includes vendored CPM_<version>.cmake; bump via scripts/update_cpm.py, #851)
 ├── cmake-scripts.cmake      # CPM fetch of StableCoder/cmake-scripts
