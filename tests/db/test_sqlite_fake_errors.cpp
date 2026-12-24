@@ -153,16 +153,10 @@ namespace {
                 (... && SchemaStatement<Extra>::template create_table_if_not_exists<FakeConn>().has_value());
         const bool created = base && extras;
         EXPECT_TRUE(created);
-        // Match the removed mock's bring-up: only BEGIN/COMMIT/ROLLBACK cached (set() runs
-        // prepare_common_statements), and prepare_calls already at 3 -- the Nth-prepare
-        // tests below count from there (only the prepare counter is mirrored). DDL above would otherwise leave extra
-        // statements cached.
+        // The DDL above cached nothing a test may rely on: start with an empty cache and
+        // with every call counter at the armed plan's values.
         FakeDefault::get()->clear_statement_cache();
-        FakeSqliteApi::reset();
-        FakeDefault::get()->prepare_common_statements();
-        const int common_prepares = FakeSqliteApi::plan.prepare_calls;
-        FakeSqliteApi::plan       = std::move(armed);
-        FakeSqliteApi::plan.prepare_calls += common_prepares;
+        FakeSqliteApi::plan = std::move(armed);
     }
 
     class ORMMockErrorTest : public ::testing::Test {
@@ -737,17 +731,16 @@ namespace {
     }
 
     // ============================================================================
-    // Transaction Error Tests
+    // Bulk INSERT Error Tests
     // ============================================================================
 
-    TEST_F(ORMMockErrorTest, TransactionBeginFailsOnStepError) {
-        // BEGIN TRANSACTION goes through a cached prepared statement (not exec), so its
-        // step is the first step of the batch.
+    TEST_F(ORMMockErrorTest, BulkInsertFailsOnStepError) {
+        // Two rows go out as one multi-row INSERT with no transaction around it: its
+        // single step fails.
         FakeSqliteConfig::step_fails_on_call(1, SQLITE_BUSY);
 
         QuerySet<MockPerson> qs;
 
-        // Batch insert uses transactions
         std::vector<MockPerson> people = {
                 {.id = 0, .name = "Alice", .age = 30},
                 {.id = 0, .name = "Bob", .age = 25},
@@ -757,7 +750,6 @@ namespace {
 
         ASSERT_FALSE(result.has_value());
         EXPECT_EQ(result.error().code(), SQLITE_BUSY);
-        // Note: If insert succeeds, ORM may use a different mechanism for transactions
     }
 
     // ============================================================================
@@ -1947,8 +1939,7 @@ namespace {
 
     TEST_F(ORMMockErrorTest, BatchUpdateTransactionBeginFailure) {
         // This covers transaction begin failure (lines 157-159)
-        // TransactionGuard::begin() calls conn.execute("BEGIN TRANSACTION")
-        // which uses prepare_cached() then stmt->execute() (which calls step)
+        // TransactionGuard::begin() steps the BEGIN statement open() prepared.
         // For batch update with 2 rows:
         //   step 1: BEGIN TRANSACTION
         //   step 2: UPDATE row 1
@@ -2165,9 +2156,8 @@ namespace {
 
     TEST_F(ORMMockErrorTest, ChunkedRemoveFailsOnMaxBulkPrepareError) {
         // Covers lines 249-250: prepare error for max bulk statement in execute_chunked
-        // SetUp pre-caches 3 statements (BEGIN, COMMIT, ROLLBACK) via prepare_common_statements
-        // So BEGIN is already cached. execute_chunked's prepare_cached(max_bulk_delete_sql) = call 4
-        FakeSqliteConfig::prepare_fails_on_call(4, SQLITE_NOMEM);
+        // Prepare calls: 1=max bulk DELETE (open() already prepared BEGIN/COMMIT/ROLLBACK)
+        FakeSqliteConfig::prepare_fails_on_call(1, SQLITE_NOMEM);
 
         QuerySet<MockPerson>    qs;
         std::vector<MockPerson> large_batch;
@@ -2183,8 +2173,8 @@ namespace {
 
     TEST_F(ORMMockErrorTest, ChunkedRemoveFailsOnRemainderPrepareError) {
         // Covers lines 263-264: prepare error for remainder statement in execute_chunked
-        // Prepare calls: 1-3=pre-cached (BEGIN, COMMIT, ROLLBACK), 4=max bulk DELETE, 5=remainder
-        FakeSqliteConfig::prepare_fails_on_call(5, SQLITE_IOERR);
+        // Prepare calls: 1=max bulk DELETE, 2=remainder
+        FakeSqliteConfig::prepare_fails_on_call(2, SQLITE_IOERR);
 
         QuerySet<MockPerson>    qs;
         std::vector<MockPerson> large_batch;
@@ -2843,46 +2833,120 @@ namespace {
         EXPECT_TRUE(commit_result.has_value());
     }
 
+    // #742: the connection's own transaction commands, one row per method.
+    using TxnCommand = std::expected<void, db::Error> (FakeConn::*)() noexcept;
+    constexpr std::array<std::pair<std::string_view, TxnCommand>, 3> kTxnCommands = {{
+            {"BEGIN TRANSACTION", &FakeConn::begin_transaction},
+            {"COMMIT", &FakeConn::commit_transaction},
+            {"ROLLBACK", &FakeConn::rollback_transaction},
+    }};
+
+    TEST_F(ORMMockErrorTest, TransactionCommandsReturnTheStepError) {
+        for (const auto& [sql, command] : kTxnCommands) {
+            auto conn = FakeConn::open(":memory:");
+            ASSERT_TRUE(conn.has_value());
+            FakeSqliteConfig::reset();
+            FakeSqliteConfig::step_fails_on_call(1, SQLITE_IOERR);
+
+            auto result = ((*conn).*command)();
+
+            ASSERT_FALSE(result.has_value()) << sql;
+            EXPECT_EQ(result.error().code(), SQLITE_IOERR) << sql;
+            EXPECT_EQ(FakeSqliteConfig::get_step_call_count(), 1) << sql;
+        }
+    }
+
+    // The three statements are prepared by open(): a failure of any of them fails open().
+    TEST_F(ORMMockErrorTest, OpenFailsWhenATransactionStatementCannotBePrepared) {
+        for (int call = 1; call <= std::ssize(kTxnCommands); ++call) {
+            FakeSqliteConfig::reset();
+            FakeSqliteConfig::prepare_fails_on_call(call, SQLITE_NOMEM);
+
+            auto conn = FakeConn::open(":memory:");
+
+            ASSERT_FALSE(conn.has_value()) << "prepare call " << call;
+            EXPECT_EQ(conn.error().code(), SQLITE_NOMEM);
+            EXPECT_EQ(FakeSqliteConfig::get_prepare_call_count(), call);
+        }
+    }
+
+    TEST_F(ORMMockErrorTest, TransactionCommandsPrepareNothing) {
+        auto opened = FakeConn::open(":memory:");
+        ASSERT_TRUE(opened.has_value());
+        // Moving the connection and clearing its cache both keep the statements usable.
+        FakeConn conn = std::move(*opened);
+        conn.clear_statement_cache();
+        FakeSqliteConfig::reset();
+        FakeSqliteConfig::prepare_returns(SQLITE_NOMEM);
+
+        for (int round = 0; round < 2; ++round) {
+            EXPECT_TRUE(conn.begin_transaction().has_value()) << "round " << round;
+            EXPECT_TRUE(conn.commit_transaction().has_value()) << "round " << round;
+            EXPECT_TRUE(conn.begin_transaction().has_value()) << "round " << round;
+            EXPECT_TRUE(conn.rollback_transaction().has_value()) << "round " << round;
+        }
+
+        EXPECT_EQ(FakeSqliteConfig::get_prepare_call_count(), 0);
+        EXPECT_EQ(conn.cached_statement_count(), 0U);
+    }
+
+    TEST_F(ORMMockErrorTest, TransactionCommandsOnClosedConnectionFail) {
+        auto conn = FakeConn::open(":memory:");
+        ASSERT_TRUE(conn.has_value());
+        const FakeConn owner = std::move(*conn); // leaves *conn without a handle
+        FakeSqliteConfig::reset();
+
+        for (const auto& [sql, command] : kTxnCommands) {
+            auto result = ((*conn).*command)(); // NOLINT(bugprone-use-after-move)
+
+            ASSERT_FALSE(result.has_value()) << sql;
+            EXPECT_EQ(result.error().code(), SQLITE_MISUSE) << sql;
+        }
+        EXPECT_EQ(FakeSqliteConfig::get_step_call_count(), 0);
+    }
+
     // ============================================================================
-    // #360: noexcept rollback must not let a throwing execute() reach terminate.
+    // #742 (and #360): the guard's noexcept functions must never reach execute().
     //
-    // Connection::execute() is NOT noexcept — it constructs a std::string and
-    // can throw std::bad_alloc under memory pressure (esp. on the cached
-    // "ROLLBACK" path: prepare_cached map insert / make_unique). It is called
-    // from the noexcept rollback_if_needed() (destructor, move-assign) and from
-    // commit()'s best-effort ROLLBACK. A throw escaping a noexcept function calls
-    // std::terminate. These tests drive a connection whose execute("ROLLBACK")
-    // throws and confirm no terminate occurs.
+    // Connection::execute() builds a std::string, so it can throw std::bad_alloc, and a
+    // throw escaping begin(), commit(), operator=(&&) or the destructor (all noexcept)
+    // calls std::terminate. The guard therefore uses only the connection's noexcept
+    // begin_transaction() / commit_transaction() / rollback_transaction().
     // ============================================================================
 
-    // Minimal connection stub satisfying TransactionGuard<ConnType>'s contract:
-    // a nested Error type and execute(string_view) -> expected<void, Error>.
-    // execute("ROLLBACK") throws std::bad_alloc to emulate OOM during unwinding.
-    struct ThrowingRollbackConnection {
+    // execute() always throws, as under memory pressure: any guard path that still
+    // calls it kills the test process.
+    struct ThrowingExecuteConnection {
         using Error = db::Error;
 
-        int  begin_calls        = 0;
-        int  commit_calls       = 0;
-        int  rollback_calls     = 0;
-        bool commit_should_fail = false;
+        int  begin_calls    = 0;
+        int  commit_calls   = 0;
+        int  rollback_calls = 0;
+        bool fail_begin     = false;
+        bool fail_commit    = false;
+        bool fail_rollback  = false;
 
-        [[nodiscard]] auto execute(std::string_view sql) -> std::expected<void, Error> {
-            if (sql == "BEGIN TRANSACTION") {
-                ++begin_calls;
-                return {};
-            }
-            if (sql == "COMMIT") {
-                ++commit_calls;
-                if (commit_should_fail) {
-                    return std::unexpected(Error{SQLITE_BUSY, "commit failed"});
-                }
-                return {};
-            }
-            if (sql == "ROLLBACK") {
-                ++rollback_calls;
-                throw std::bad_alloc{}; // emulates OOM building/caching the ROLLBACK statement
+        [[nodiscard]] static auto execute(std::string_view /*sql*/) -> std::expected<void, Error> {
+            throw std::bad_alloc{};
+        }
+
+        [[nodiscard]] static auto outcome(bool fail, int code) noexcept -> std::expected<void, Error> {
+            if (fail) {
+                return std::unexpected(Error{code, "injected"});
             }
             return {};
+        }
+        [[nodiscard]] auto begin_transaction() noexcept -> std::expected<void, Error> {
+            ++begin_calls;
+            return outcome(fail_begin, SQLITE_BUSY);
+        }
+        [[nodiscard]] auto commit_transaction() noexcept -> std::expected<void, Error> {
+            ++commit_calls;
+            return outcome(fail_commit, SQLITE_BUSY);
+        }
+        [[nodiscard]] auto rollback_transaction() noexcept -> std::expected<void, Error> {
+            ++rollback_calls;
+            return outcome(fail_rollback, SQLITE_IOERR);
         }
 
         // Transaction-nesting hooks (#415) required by TransactionGuard::begin.
@@ -2900,67 +2964,80 @@ namespace {
         }
     };
 
-    TEST_F(ORMMockErrorTest, TransactionGuardDestructorRollbackSwallowsThrow) {
-        // Guard destroyed without commit → rollback_if_needed() runs, execute()
-        // throws. The noexcept destructor must swallow it (no std::terminate).
-        auto conn = std::make_shared<ThrowingRollbackConnection>();
+    using ThrowingTxnGuard = storm::TransactionGuard<ThrowingExecuteConnection>;
 
-        using TxnGuard = storm::TransactionGuard<ThrowingRollbackConnection>;
+    TEST_F(ORMMockErrorTest, TransactionGuardBeginAndCommitDoNotCallExecute) {
+        auto conn = std::make_shared<ThrowingExecuteConnection>();
 
-        {
-            auto txn = TxnGuard::begin(conn);
-            ASSERT_TRUE(txn.has_value());
-            // No commit() → destructor will ROLLBACK, which throws.
-        }
-
-        // Reached here without terminate → throw was swallowed. The attempt happened.
-        EXPECT_EQ(conn->rollback_calls, 1);
-    }
-
-    TEST_F(ORMMockErrorTest, TransactionGuardMoveAssignRollbackSwallowsThrow) {
-        // Move-assigning onto a live (uncommitted) guard triggers
-        // rollback_if_needed() on the target before adopting the source. That
-        // ROLLBACK throws; the noexcept operator=(&&) must swallow it.
-        auto conn = std::make_shared<ThrowingRollbackConnection>();
-
-        using TxnGuard = storm::TransactionGuard<ThrowingRollbackConnection>;
-
-        auto dst_result = TxnGuard::begin(conn); // dst is live, uncommitted
-        ASSERT_TRUE(dst_result.has_value());
-        TxnGuard dst = std::move(*dst_result);
-
-        auto src_result = TxnGuard::begin(conn);
-        ASSERT_TRUE(src_result.has_value());
-        TxnGuard src = std::move(*src_result);
-
-        dst = std::move(src); // dst's pre-existing transaction is rolled back → throws
-
-        // Reached here without terminate → throw swallowed.
-        EXPECT_EQ(conn->rollback_calls, 1);
-
-        // dst now owns src's transaction (uncommitted) → its destructor will
-        // ROLLBACK again (throwing, swallowed) at scope exit.
-    }
-
-    TEST_F(ORMMockErrorTest, TransactionGuardCommitFailureRollbackSwallowsThrow) {
-        // commit() fails on COMMIT, then issues a best-effort ROLLBACK that
-        // throws. commit() is noexcept → the throw must be swallowed.
-        auto conn                = std::make_shared<ThrowingRollbackConnection>();
-        conn->commit_should_fail = true;
-
-        using TxnGuard = storm::TransactionGuard<ThrowingRollbackConnection>;
-
-        auto txn = TxnGuard::begin(conn);
+        auto txn = ThrowingTxnGuard::begin(conn);
         ASSERT_TRUE(txn.has_value());
+        EXPECT_TRUE(conn->in_transaction());
 
-        auto result = txn->commit();
-        ASSERT_FALSE(result.has_value());
-        EXPECT_EQ(result.error().code(), SQLITE_BUSY);
-
-        // commit() attempted the best-effort ROLLBACK (which threw, swallowed),
-        // and marked committed_ so the destructor does not rollback again.
+        EXPECT_TRUE(txn->commit().has_value());
+        EXPECT_FALSE(conn->in_transaction());
+        EXPECT_EQ(conn->begin_calls, 1);
         EXPECT_EQ(conn->commit_calls, 1);
+        EXPECT_EQ(conn->rollback_calls, 0);
+    }
+
+    TEST_F(ORMMockErrorTest, TransactionGuardBeginFailureReturnsError) {
+        auto conn        = std::make_shared<ThrowingExecuteConnection>();
+        conn->fail_begin = true;
+
+        auto txn = ThrowingTxnGuard::begin(conn);
+
+        ASSERT_FALSE(txn.has_value());
+        EXPECT_EQ(txn.error().code(), SQLITE_BUSY);
+        EXPECT_FALSE(conn->in_transaction());
+        EXPECT_EQ(conn->rollback_calls, 0) << "nothing was begun, so nothing to roll back";
+    }
+
+    TEST_F(ORMMockErrorTest, TransactionGuardDestructorIgnoresRollbackError) {
+        auto conn           = std::make_shared<ThrowingExecuteConnection>();
+        conn->fail_rollback = true;
+        {
+            auto txn = ThrowingTxnGuard::begin(conn);
+            ASSERT_TRUE(txn.has_value());
+            // No commit() -> the destructor rolls back; its error has nowhere to go.
+        }
         EXPECT_EQ(conn->rollback_calls, 1);
+        EXPECT_FALSE(conn->in_transaction());
+    }
+
+    TEST_F(ORMMockErrorTest, TransactionGuardMoveAssignRollsBackTarget) {
+        auto dst_conn = std::make_shared<ThrowingExecuteConnection>();
+        auto src_conn = std::make_shared<ThrowingExecuteConnection>();
+
+        auto dst = ThrowingTxnGuard::begin(dst_conn);
+        ASSERT_TRUE(dst.has_value());
+        auto src = ThrowingTxnGuard::begin(src_conn);
+        ASSERT_TRUE(src.has_value());
+
+        *dst = std::move(*src); // rolls back dst's own open transaction first
+
+        EXPECT_EQ(dst_conn->rollback_calls, 1);
+        EXPECT_FALSE(dst_conn->in_transaction());
+        EXPECT_EQ(src_conn->rollback_calls, 0);
+
+        EXPECT_TRUE(dst->commit().has_value());
+        EXPECT_EQ(src_conn->commit_calls, 1);
+    }
+
+    TEST_F(ORMMockErrorTest, TransactionGuardCommitFailureRollsBackOnce) {
+        auto conn           = std::make_shared<ThrowingExecuteConnection>();
+        conn->fail_commit   = true;
+        conn->fail_rollback = true; // the ROLLBACK error must not replace the COMMIT one
+        {
+            auto txn = ThrowingTxnGuard::begin(conn);
+            ASSERT_TRUE(txn.has_value());
+
+            auto result = txn->commit();
+            ASSERT_FALSE(result.has_value());
+            EXPECT_EQ(result.error().code(), SQLITE_BUSY);
+            EXPECT_FALSE(conn->in_transaction());
+        }
+        EXPECT_EQ(conn->commit_calls, 1);
+        EXPECT_EQ(conn->rollback_calls, 1) << "the destructor must not roll back again";
     }
 
     // ============================================================================
@@ -3282,8 +3359,8 @@ namespace {
     // ============================================================================
 
     TEST_F(ORMMockErrorTest, ChunkedInsertTransactionBeginFails) {
-        // BEGIN TRANSACTION is executed via sqlite3_step (cached prepared statement path),
-        // so step_fails_on_call(1, ...) intercepts it — exec_returns has no effect here
+        // BEGIN TRANSACTION steps a statement open() prepared, so it is step call 1;
+        // exec_returns has no effect here
         FakeSqliteConfig::step_fails_on_call(1, SQLITE_BUSY);
 
         QuerySet<MockPerson>    qs;
@@ -3319,7 +3396,7 @@ namespace {
     }
 
     TEST_F(ORMMockErrorTest, ChunkedInsertSuccessCommits) {
-        // All operations succeed — verify that exec() was called for BEGIN and COMMIT
+        // All operations succeed — verify that BEGIN and COMMIT ran
         QuerySet<MockPerson>    qs;
         std::vector<MockPerson> people = {
                 {.id = 0, .name = "Alice", .age = 30},
@@ -3331,7 +3408,7 @@ namespace {
         auto result = qs.insert(std::span<const MockPerson>(people), InsertOptions{.batch_size = 1}).execute();
 
         ASSERT_TRUE(result.has_value());
-        // BEGIN TRANSACTION + COMMIT go through sqlite3_step (cached prepared statement path).
+        // BEGIN TRANSACTION + COMMIT step statements open() prepared.
         // With batch_size=1 and 3 rows: step(BEGIN) + step(INSERT)*3 + step(COMMIT) = 5 minimum
         EXPECT_GE(FakeSqliteConfig::get_step_call_count(), 5);
     }
@@ -3914,8 +3991,8 @@ namespace {
     }
 
     // #391 — the two-query eager load wraps Q1+Q2 in a transaction for snapshot
-    // consistency. TransactionGuard::begin() issues "BEGIN TRANSACTION" (a cached
-    // statement that steps), so it is the FIRST step call. Failing only that step
+    // consistency. TransactionGuard::begin() steps the "BEGIN TRANSACTION" statement
+    // open() prepared, so it is the FIRST step call. Failing only that step
     // proves the transaction is opened BEFORE Q1/Q2 run: the BEGIN error surfaces
     // and no rows come back.
     TEST_F(ORMMockErrorTest, M2MSelectOpensTransactionBeforeQueries) {
@@ -3930,15 +4007,13 @@ namespace {
         EXPECT_EQ(rows.error().code(), SQLITE_BUSY);
     }
 
-    // #391 — prepare-call sequence for an m2m select. SetUp resets the counter,
-    // then the connection bring-up + this query prepare statements in a fixed
-    // order: calls 1-3 = connection/BEGIN bring-up, 4 = Q1 (base subquery),
-    // 5 = Q2 (junction⋈related). Failing each exercises the distinct prepare error
+    // #391 — prepare-call sequence for an m2m select: 1 = Q1 (base subquery),
+    // 2 = Q2 (junction⋈related). Failing each exercises the distinct prepare error
     // branch in run_q1 / run_q2_stitch (via prepare_clause_sql).
     TEST_F(ORMMockErrorTest, M2MSelectFailsOnQ1PrepareError) {
         FakeSqliteConfig::reset();
         fresh_db<MockStudent>();
-        FakeSqliteConfig::prepare_fails_on_call(4, SQLITE_NOMEM); // Q1 prepare
+        FakeSqliteConfig::prepare_fails_on_call(1, SQLITE_NOMEM); // Q1 prepare
 
         QuerySet<MockStudent> qs;
         auto                  rows = qs.join<fields::MockStudent.courses>().select().execute();
@@ -3950,7 +4025,7 @@ namespace {
     TEST_F(ORMMockErrorTest, M2MSelectFailsOnQ2PrepareError) {
         FakeSqliteConfig::reset();
         fresh_db<MockStudent>();
-        FakeSqliteConfig::prepare_fails_on_call(5, SQLITE_IOERR); // Q2 prepare
+        FakeSqliteConfig::prepare_fails_on_call(2, SQLITE_IOERR); // Q2 prepare
 
         QuerySet<MockStudent> qs;
         auto                  rows = qs.join<fields::MockStudent.courses>().select().execute();
@@ -4022,13 +4097,12 @@ namespace {
         inline constexpr auto MockMember = storm::fields_of<::MockMember>;
     } // namespace fields
 
-    // Prepare order: calls 1-3 = connection/BEGIN bring-up, 4 = Q1, 5 = Q2a
-    // (courses), 6 = Q2b (clubs). Failing call 6 exercises the per-relation Q2
-    // loop's error branch for a relation after the first.
+    // Prepare order: 1 = Q1, 2 = Q2a (courses), 3 = Q2b (clubs). Failing call 3
+    // exercises the per-relation Q2 loop's error branch for a relation after the first.
     TEST_F(ORMMockErrorTest, MultiM2MSelectFailsOnSecondQ2PrepareError) {
         FakeSqliteConfig::reset();
         fresh_db<MockMember>();
-        FakeSqliteConfig::prepare_fails_on_call(6, SQLITE_IOERR);
+        FakeSqliteConfig::prepare_fails_on_call(3, SQLITE_IOERR);
 
         QuerySet<MockMember> qs;
         auto                 rows = qs.join<fields::MockMember.courses, fields::MockMember.clubs>().select().execute();

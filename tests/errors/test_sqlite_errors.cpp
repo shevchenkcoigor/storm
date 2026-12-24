@@ -761,6 +761,37 @@ TEST_F(TransactionErrorTest, NestedBeginTransactions) {
     EXPECT_TRUE(rollback.has_value());
 }
 
+// #742: the connection's own commands report SQLite's message and stay usable after it.
+TEST_F(TransactionErrorTest, TransactionCommandsReportSqliteMessage) {
+    auto commit = conn_.commit_transaction();
+    ASSERT_FALSE(commit.has_value());
+    EXPECT_EQ(commit.error().message(), "cannot commit - no transaction is active");
+    EXPECT_FALSE(conn_.rollback_transaction().has_value());
+
+    ASSERT_TRUE(conn_.begin_transaction().has_value());
+    auto nested = conn_.begin_transaction();
+    ASSERT_FALSE(nested.has_value());
+    EXPECT_EQ(nested.error().message(), "cannot start a transaction within a transaction");
+    ASSERT_TRUE(conn_.commit_transaction().has_value());
+
+    ASSERT_TRUE(conn_.begin_transaction().has_value());
+    EXPECT_TRUE(conn_.rollback_transaction().has_value());
+}
+
+// #742: assigning over an open connection finalizes its own statements, and the
+// adopted ones work.
+TEST_F(TransactionErrorTest, TransactionCommandsSurviveMoveAssignment) {
+    auto other = Connection::open(":memory:");
+    ASSERT_TRUE(other.has_value());
+
+    conn_ = std::move(*other);
+
+    ASSERT_TRUE(conn_.begin_transaction().has_value());
+    ASSERT_TRUE(conn_.execute("CREATE TABLE moved (id INTEGER)").has_value());
+    ASSERT_TRUE(conn_.rollback_transaction().has_value());
+    EXPECT_FALSE(conn_.execute("INSERT INTO moved VALUES (1)").has_value()) << "the CREATE was rolled back";
+}
+
 // ============================================================================
 // Column Extraction Tests
 // ============================================================================

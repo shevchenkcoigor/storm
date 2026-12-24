@@ -98,6 +98,25 @@ TYPED_TEST(PublicTransactionApiTest, GuardTypeIsPublic) {
     EXPECT_TRUE(commit_result.has_value()) << "explicit commit should succeed";
 }
 
+// #742: BEGIN/COMMIT/ROLLBACK bypass the statement cache (its insert can throw).
+TYPED_TEST(PublicTransactionApiTest, GuardDoesNotUseTheStatementCache) {
+    auto       conn   = this->conn();
+    auto const before = conn->cache_stats();
+
+    {
+        auto committed = storm::begin(conn);
+        ASSERT_TRUE(committed.has_value());
+        ASSERT_TRUE(committed->commit().has_value());
+        auto rolled_back = storm::begin(conn);
+        ASSERT_TRUE(rolled_back.has_value());
+    }
+
+    auto const after = conn->cache_stats();
+    EXPECT_EQ(after.hits, before.hits);
+    EXPECT_EQ(after.misses, before.misses);
+    EXPECT_EQ(after.current_size, before.current_size);
+}
+
 // Success path: several QuerySet ops run atomically, commit persists them.
 TYPED_TEST(PublicTransactionApiTest, CommitPersistsMultipleOps) {
     EXPECT_EQ(this->countPersons(), 0);

@@ -268,10 +268,7 @@ export namespace storm::orm::statements {
                 return execute_single_row(*prepared, objects[0]);
             }
 
-            // Multiple objects - use RAII transaction guard. BEGIN first (#748): on
-            // SQLite it goes through prepare_cached(), which at capacity can evict the
-            // UPDATE entry, so no prepare_cached() may run between taking `stmt` and
-            // its last use. commit() (or the guard's ROLLBACK) comes after the loop.
+            // Multiple objects - use RAII transaction guard
             auto txn = TransactionGuard<ConnType>::begin(conn_);
             if (!txn) {
                 return std::unexpected(txn.error());
