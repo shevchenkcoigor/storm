@@ -213,6 +213,17 @@ PYYAML_CHECK = Guard(
     "PyYAML configure check self-test passed",
 )
 
+# --- Sonar status commands (#781) ---
+# `sonar list issues` reports a clean result for a project or PR that does not exist, so the
+# slash commands must ask for the quality gate first and stop when that call fails.
+SONAR_STATUS_COMMANDS = Guard(
+    "Sonar status commands",
+    r"^(\.claude/commands/sonarcloud-(status|branch)\.md|scripts/ci/tests/test_sonar_status_commands\.py|scripts/lib/testing\.py)$",
+    (Step(None, script("scripts/ci/tests/test_sonar_status_commands.py"),
+          "Sonar status commands self-test failed"),),
+    "Sonar status commands self-test passed",
+)
+
 # --- CPM broken-checkout configure check (#705) ---
 # cmake/cpm-cache.cmake turns a CPM cache entry left empty by an interrupted clone into a
 # configure-time error naming the directory to delete. Needs plain cmake only.
@@ -444,7 +455,7 @@ BENCHMARK_YAML_TO_JSON = Guard(
 
 GUARDS = (
     AGENT_FRONTMATTER, TIDY_SKIPLIST, SWEEP_WORKFLOW, TIDY_PR_STEP, FUZZ_JOB, SESSION_START_HOOK, SELF_HEAL, CMAKE_FORMAT_TARGET, PYYAML_CHECK,
-    CPM_CACHE_CHECK, CPM_VENDORED, CPM_COLD_CACHE, COVERAGE_GATE, SMART_SKIP, ORM_BACKEND_IMPORTS, NO_STD_FORMAT,
+    CPM_CACHE_CHECK, SONAR_STATUS_COMMANDS, CPM_VENDORED, CPM_COLD_CACHE, COVERAGE_GATE, SMART_SKIP, ORM_BACKEND_IMPORTS, NO_STD_FORMAT,
     PRE_COMMIT_GUARDS, GIT_HOOKS_CMAKE,
     CI_DIGESTS, COVERAGE_PARALLEL, NINJALOG_STATS, RATIO_GATE, TIME_TRACE, SONAR_GATE, SHARED_TEST_HELPERS,
     ATLAS_MIGRATION_CHECK, SPLIT_UNIFIED_CASES, GROUP_TEST_SOURCES, YAML_DUPLICATES, BENCHMARK_YAML_TO_JSON,
