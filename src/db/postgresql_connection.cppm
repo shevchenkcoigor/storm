@@ -95,12 +95,6 @@ export namespace storm::db::postgresql {
         // Issue #273: per-Connection cache configuration (capacity 0 = unbounded).
         using Config = storm::db::StatementCacheConfig;
 
-        // Pre-populate statement cache with common operations (stub for PostgreSQL)
-        auto prepare_common_statements() -> void {
-            // PostgreSQL doesn't need pre-populated common statements
-            // Transaction management uses direct PQexec
-        }
-
         // Factory method with error handling
         [[nodiscard]] static auto open(std::string_view conninfo, Config config = {})
                 -> std::expected<BasicConnection, Error> {
@@ -226,26 +220,21 @@ export namespace storm::db::postgresql {
 
         // Execute SQL directly (simple queries without parameters)
         [[nodiscard]] auto execute(std::string_view sql) -> std::expected<void, Error> {
-            if (!conn_) {
-                return std::unexpected(Error{-1, "Connection not open"});
-            }
-
             const std::string sql_str(sql); // Ensure null-termination
-            PGresult*         res = Api::exec(conn_.get(), sql_str.c_str());
+            return run_command(sql_str.c_str());
+        }
 
-            if (res == nullptr) {
-                return std::unexpected(Error{-1, Api::error_message(conn_.get())});
-            }
-
-            const ExecStatusType status = PQresultStatus(res);
-            if (status != PGRES_COMMAND_OK && status != PGRES_TUPLES_OK) {
-                const std::string msg = Api::error_message(conn_.get());
-                PQclear(res);
-                return std::unexpected(Error{static_cast<int>(status), msg});
-            }
-
-            PQclear(res);
-            return {};
+        // Transaction control for the noexcept TransactionGuard (#742). execute() can throw
+        // std::bad_alloc (it copies the SQL into a std::string); these pass a literal straight
+        // to PQexec and allocate nothing on the C++ side.
+        [[nodiscard]] auto begin_transaction() noexcept -> std::expected<void, Error> {
+            return run_command("BEGIN TRANSACTION");
+        }
+        [[nodiscard]] auto commit_transaction() noexcept -> std::expected<void, Error> {
+            return run_command("COMMIT");
+        }
+        [[nodiscard]] auto rollback_transaction() noexcept -> std::expected<void, Error> {
+            return run_command("ROLLBACK");
         }
 
         [[nodiscard]] auto get() const noexcept -> PGconn* {
@@ -272,6 +261,26 @@ export namespace storm::db::postgresql {
         explicit BasicConnection(PGconnPtr conn_ptr, Config config) : conn_(std::move(conn_ptr)) {
             cache_.capacity = config.statement_cache_capacity; // Issue #273
             cache_.map.reserve(STMT_CACHE_RESERVE);
+        }
+
+        // Single source of truth for PQexec + error wrapping. Error stores its message
+        // inline, so nothing here allocates through C++; it is built before PQclear.
+        [[nodiscard]] auto run_command(const char* sql) noexcept -> std::expected<void, Error> {
+            if (!conn_) {
+                return std::unexpected(Error{-1, "Connection not open"});
+            }
+            PGresult* res = Api::exec(conn_.get(), sql);
+            if (res == nullptr) {
+                return std::unexpected(Error{-1, Api::error_message(conn_.get())});
+            }
+            const ExecStatusType status = PQresultStatus(res);
+            if (status != PGRES_COMMAND_OK && status != PGRES_TUPLES_OK) {
+                const Error error{static_cast<int>(status), Api::error_message(conn_.get())};
+                PQclear(res);
+                return std::unexpected(error);
+            }
+            PQclear(res);
+            return {};
         }
 
         // A `?` opening one of these literal/comment regions is copied verbatim

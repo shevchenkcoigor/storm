@@ -98,6 +98,25 @@ TYPED_TEST(PublicTransactionApiTest, GuardTypeIsPublic) {
     EXPECT_TRUE(commit_result.has_value()) << "explicit commit should succeed";
 }
 
+// #742: BEGIN/COMMIT/ROLLBACK bypass the statement cache (its insert can throw).
+TYPED_TEST(PublicTransactionApiTest, GuardDoesNotUseTheStatementCache) {
+    auto       conn   = this->conn();
+    auto const before = conn->cache_stats();
+
+    {
+        auto committed = storm::begin(conn);
+        ASSERT_TRUE(committed.has_value());
+        ASSERT_TRUE(committed->commit().has_value());
+        auto rolled_back = storm::begin(conn);
+        ASSERT_TRUE(rolled_back.has_value());
+    }
+
+    auto const after = conn->cache_stats();
+    EXPECT_EQ(after.hits, before.hits);
+    EXPECT_EQ(after.misses, before.misses);
+    EXPECT_EQ(after.current_size, before.current_size);
+}
+
 // Success path: several QuerySet ops run atomically, commit persists them.
 TYPED_TEST(PublicTransactionApiTest, CommitPersistsMultipleOps) {
     EXPECT_EQ(this->countPersons(), 0);
@@ -127,6 +146,26 @@ TYPED_TEST(PublicTransactionApiTest, ScopeExitWithoutCommitRollsBack) {
     }
 
     EXPECT_EQ(this->countPersons(), 0) << "insert must be rolled back on scope exit";
+}
+
+// A nested (passive) guard dropped without commit() must not end the outer transaction:
+// the work before and after it is committed by the outer guard.
+TYPED_TEST(PublicTransactionApiTest, NestedGuardDroppedWithoutCommitKeepsOuterAlive) {
+    auto conn  = this->conn();
+    auto outer = storm::begin(conn);
+    ASSERT_TRUE(outer.has_value());
+    Person const alice{.name = "Alice", .age = 30};
+    ASSERT_TRUE((InsertStatement<Person, TypeParam>{}).query(alice).execute().has_value());
+    {
+        auto inner = storm::begin(conn);
+        ASSERT_TRUE(inner.has_value());
+    }
+    EXPECT_TRUE(conn->in_transaction());
+
+    Person const bob{.name = "Bob", .age = 25};
+    ASSERT_TRUE((InsertStatement<Person, TypeParam>{}).query(bob).execute().has_value());
+    ASSERT_TRUE(outer->commit().has_value());
+    EXPECT_EQ(this->countPersons(), 2) << "a rollback by the nested guard would lose Alice";
 }
 
 // #9 fix: a CHUNKED batch insert issues its own inner BEGIN/COMMIT. Forcing a

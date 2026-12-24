@@ -673,8 +673,10 @@ SQLite/PG dialect switch — true for PG, false for SQLite — used at `schema.c
 enum) and `base.cppm` (`append_order_by` NULLS FIRST/LAST). `SupportsLimitAll<ConnType>` is an
 EXISTENCE probe true for BOTH backends; `append_limit_offset` still reads the bool VALUE to pick
 `LIMIT ALL` (PG) vs `LIMIT -1` (SQLite). `TransactionCapable<ConnType>` names the
-`in_transaction()`/`enter_transaction()`/`leave_transaction()`/`execute()`/`Error` surface that
-`TransactionGuard` (#415) calls, and now constrains `TransactionGuard` + `storm::begin`/`storm::transaction`,
+`in_transaction()`/`enter_transaction()`/`leave_transaction()`/`Error` surface plus the
+`begin_transaction()`/`commit_transaction()`/`rollback_transaction()` commands that
+`TransactionGuard` (#415) calls (all six methods must be `noexcept`, because the guard is; the commands use no C++ allocation, no
+statement cache, never `execute()`, #742), and now constrains `TransactionGuard` + `storm::begin`/`storm::transaction`,
 so a mis-typed connection fails at the `begin()` call site. NOT added: `SupportsRightJoin`
 (`right_join()` was removed in #397 — no call site) and `SupportsReturning`/`SupportsStrictTables`
 (declared on the connections but never read). `SupportsLastInsertRowid<ConnType>` (#968) is a
