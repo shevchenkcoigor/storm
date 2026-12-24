@@ -86,6 +86,17 @@ template <typename ConnType> class PublicTransactionApiTest : public StormTestFi
         }
         return rows;
     }
+
+    // #1075: does a failed statement abort the whole transaction?
+    static constexpr bool kAbortsOnError = storm::test::is_postgresql<ConnType>();
+
+    static auto expect_commit_after_failure(const auto& committed) -> void {
+        ASSERT_EQ(committed.has_value(), !kAbortsOnError);
+        if (!committed.has_value()) {
+            EXPECT_TRUE(std::string_view{committed.error().message()}.contains("COMMIT refused"))
+                    << committed.error().message();
+        }
+    }
 };
 
 TYPED_TEST_SUITE(PublicTransactionApiTest, DatabaseTypes);
@@ -200,6 +211,70 @@ TYPED_TEST(PublicTransactionApiTest, OuterRollbackDiscardsNestedChunkedBatch) {
     }
 
     EXPECT_EQ(this->countPersons(), 0) << "nested chunked batch must not have self-committed";
+}
+
+// ── commit() after a failed statement (#1075) ──────────────────────────────────
+// PostgreSQL aborts the transaction at the first failed statement and answers COMMIT
+// with PGRES_COMMAND_OK and the tag ROLLBACK, so nothing is stored: commit() must fail.
+// SQLite undoes only the failed statement and commits the rest.
+
+TYPED_TEST(PublicTransactionApiTest, CommitAfterFailedStatementReportsTheLostTransaction) {
+    Person const alice{.name = "Alice", .age = 30};
+    auto         insert_alice = [&] { return (InsertStatement<Person, TypeParam>{}).query(alice).execute(); };
+
+    {
+        auto txn = storm::begin(this->conn());
+        ASSERT_TRUE(txn.has_value());
+        ASSERT_TRUE(insert_alice().has_value());
+        ASSERT_FALSE(insert_alice().has_value()) << "the duplicate name must violate the unique constraint";
+
+        auto committed = txn->commit();
+        this->expect_commit_after_failure(committed);
+        EXPECT_FALSE(this->conn()->in_transaction()) << "a failed commit() must not leak the nesting depth";
+        EXPECT_TRUE(txn->commit().has_value()) << "the guard is retired, a second commit() is a no-op";
+    }
+    EXPECT_EQ(this->countPersons(), this->kAbortsOnError ? 0 : 1);
+
+    // The connection is out of the aborted transaction: the next one works.
+    auto retry = storm::begin(this->conn());
+    ASSERT_TRUE(retry.has_value());
+    ASSERT_TRUE((InsertStatement<Person, TypeParam>{}).query(Person{.name = "Bob", .age = 25}).execute().has_value());
+    ASSERT_TRUE(retry->commit().has_value());
+    EXPECT_EQ(this->countPersons(), this->kAbortsOnError ? 1 : 2);
+}
+
+// The batch op's own guard is passive here, so only the outer commit() can report the loss.
+TYPED_TEST(PublicTransactionApiTest, CommitAfterFailedNestedBatchReportsTheLostTransaction) {
+    auto const batch = this->make_people(5); // chunks: {0, 1}, {2, 3}, {4}
+
+    auto txn = storm::begin(this->conn());
+    ASSERT_TRUE(txn.has_value());
+    ASSERT_TRUE((InsertStatement<Person, TypeParam>{}).query(batch[3]).execute().has_value());
+    ASSERT_FALSE(
+            (InsertStatement<Person, TypeParam>{})
+                    .query(std::span<const Person>(batch), this->chunked_opts())
+                    .execute()
+                    .has_value()
+    ) << "the second chunk repeats a stored name";
+
+    this->expect_commit_after_failure(txn->commit());
+    EXPECT_FALSE(this->conn()->in_transaction());
+    EXPECT_EQ(this->countPersons(), this->kAbortsOnError ? 0 : 3) << "SQLite keeps the first row and the first chunk";
+}
+
+// A body that swallows the failure and returns a value must not see it as committed.
+TYPED_TEST(PublicTransactionApiTest, TransactionScopeReportsTheLostTransaction) {
+    using Error = typename TypeParam::Error;
+    Person const alice{.name = "Alice", .age = 30};
+
+    auto result = storm::transaction(this->conn(), [&](auto& /*txn*/) -> std::expected<int, Error> {
+        EXPECT_TRUE((InsertStatement<Person, TypeParam>{}).query(alice).execute().has_value());
+        EXPECT_FALSE((InsertStatement<Person, TypeParam>{}).query(alice).execute().has_value());
+        return 42;
+    });
+
+    this->expect_commit_after_failure(result);
+    EXPECT_EQ(this->countPersons(), this->kAbortsOnError ? 0 : 1);
 }
 
 // ── storm::transaction(conn, body) scope helper ────────────────────────────────

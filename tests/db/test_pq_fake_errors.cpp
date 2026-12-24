@@ -1051,6 +1051,41 @@ namespace {
         EXPECT_FALSE(conn->in_transaction());
     }
 
+    // #1075: the server would answer these COMMITs with PGRES_COMMAND_OK and roll back: a failed
+    // statement aborted the transaction, or PQexec would abort it by ending an open COPY FROM.
+    // Nothing is faked: the errors and the transaction state are the server's own.
+    TEST_F(PgConnectionAccessorTest, TransactionGuardCommitOfAbortedTransactionFails) {
+        auto opened = open_test_conn();
+        ASSERT_TRUE(opened.has_value());
+        auto conn = std::make_shared<FakeConn>(std::move(*opened));
+
+        for (const std::string_view broken : {"SELECT 1 / 0", "COPY test FROM STDIN"}) {
+            SCOPED_TRACE(broken);
+            const int calls_before = FakePqConfig::get_exec_call_count();
+            {
+                auto txn = storm::begin(conn);
+                ASSERT_TRUE(txn.has_value());
+                ASSERT_TRUE(conn->execute("INSERT INTO test (id) VALUES (1)").has_value());
+                ASSERT_FALSE(conn->execute(broken).has_value());
+
+                auto result = txn->commit();
+                EXPECT_FALSE(result.has_value());
+                if (!result.has_value()) {
+                    EXPECT_EQ(result.error().code(), PGRES_FATAL_ERROR);
+                    EXPECT_TRUE(result.error().message().contains("COMMIT refused")) << result.error().message();
+                }
+                EXPECT_EQ(FakePqConfig::get_last_exec_query(), "ROLLBACK");
+            }
+            // BEGIN, INSERT, the broken statement, ROLLBACK: one command ends the transaction,
+            // neither commit() nor the destructor sends another.
+            EXPECT_EQ(FakePqConfig::get_exec_call_count() - calls_before, 4);
+            EXPECT_EQ(PQtransactionStatus(conn->get()), PQTRANS_IDLE);
+            EXPECT_FALSE(conn->in_transaction());
+            // Usable again, and the INSERT was discarded: the division fails if a row is left.
+            EXPECT_TRUE(conn->execute("SELECT 1 / (CASE WHEN count(*) = 0 THEN 1 ELSE 0 END) FROM test").has_value());
+        }
+    }
+
     TEST_F(PgConnectionAccessorTest, TransactionGuardBeginFailureReturnsError) {
         auto opened = open_test_conn();
         ASSERT_TRUE(opened.has_value());
