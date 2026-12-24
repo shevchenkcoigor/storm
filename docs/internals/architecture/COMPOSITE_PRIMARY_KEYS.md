@@ -163,8 +163,10 @@ single-column PK and for a composite key of plain columns; they diverge exactly 
 itself an FK — the canonical association-table shape, which nothing in-tree exercised. `join_grammar.cppm`'s
 `append_junction_side_col`/`_list` now take a `JunctionNaming` enum (`Auto`/`Through`) derived from
 the same `Through` alias that picks the table and column base names, so the three cannot disagree
-about which junction is addressed; the single-PK branch stays SHARED (both rules emit exactly
-`<side>_id` there), which is what keeps all pre-#536 junction SQL byte-identical.
+about which junction is addressed; for a single-column PK both rules emit exactly `<side>_id`,
+which is what keeps all pre-#536 junction SQL byte-identical. The `Auto` rule is written once, in
+`storm::meta::append_auto_junction_column_name` (#1066), called by the junction DDL, the join SQL and
+`ModelM2MJunctionColumnsUnique<T>`.
 
 Fixing the naming alone was not enough — the FK-part shape was unreachable, broken in three more
 places that #504 left on the "does not occur in the current fixtures" path, all the same

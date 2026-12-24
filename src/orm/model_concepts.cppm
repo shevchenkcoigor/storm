@@ -742,6 +742,49 @@ export namespace storm::orm::statements {
     template <typename T>
     concept ModelIndexNamesValid = index_names_distinct_v<T>;
 
+    // Appends the auto-junction column names of the side `Side`, one per primary-key member.
+    template <typename Side> consteval void append_junction_side_names(std::vector<std::string>& names) {
+        for (const std::meta::info m : storm::meta::data_members_of_v<Side>) {
+            if (meta::is_primary_member(m)) {
+                storm::meta::append_auto_junction_column_name(
+                        names.emplace_back(), std::meta::identifier_of(^^Side), m
+                );
+            }
+        }
+    }
+
+    // True when member I of T creates no auto junction, or one whose columns all have their
+    // own name.
+    template <typename T, std::size_t I> consteval auto junction_columns_distinct() -> bool {
+        constexpr std::meta::info member = storm::meta::data_members_of_v<T>[I];
+        if constexpr (meta::is_m2m_auto(member)) {
+            constexpr std::meta::info related = meta::related_type_from_container(std::meta::type_of(member));
+            std::vector<std::string>  names;
+            append_junction_side_names<T>(names);
+            append_junction_side_names<typename[:related:]>(names);
+            return stored_names_distinct(std::move(names));
+        }
+        return true;
+    }
+
+    // Evaluated once per T (#686): clang does not memoise consteval calls.
+    template <typename T>
+    inline constexpr bool m2m_junction_columns_distinct_v =
+            []<std::size_t... Is>(std::index_sequence<Is...> /*unused*/) consteval {
+                return (junction_columns_distinct<T, Is>() && ...);
+            }(std::make_index_sequence<storm::meta::data_members_of_v<T>.size()>{});
+
+    // Concept: every auto many_to_many<> junction of T has pairwise distinct columns (#1066).
+    //
+    // The columns are named after the two models, so different models can still meet, and
+    // CREATE TABLE fails at runtime with a duplicate column name:
+    //   * a composite key: Order{region, item_id} and Order_item both give "order_item_id";
+    //   * one class name in two namespaces, or two names differing only in case;
+    //   * names equal up to PostgreSQL's 63-byte cut, checked on SQLite too.
+    // A relation of T to itself is ModelM2MNotSelfReferencing, which blocks every statement.
+    template <typename T>
+    concept ModelM2MJunctionColumnsUnique = m2m_junction_columns_distinct_v<T>;
+
     // A whole-row UPDATE needs at least one column to SET (#744). Every primary-key part is
     // excluded from the SET list (#501) and relation containers are not columns (#485), so a
     // model whose every column is a key part would emit "UPDATE t SET  WHERE ..." — a syntax

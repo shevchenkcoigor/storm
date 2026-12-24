@@ -3,6 +3,7 @@
 
 import storm_model;
 import storm_orm_model_concepts;
+import storm_orm_schema;
 import storm_orm_statements_base;
 import std;
 
@@ -10,6 +11,8 @@ import std;
 using storm::many_to_many;
 using storm::many_to_many_through;
 using storm::primary;
+using storm::primary_part;
+using storm::orm::statements::ModelM2MJunctionColumnsUnique;
 using storm::orm::statements::ModelM2MJunctionNamesValid;
 using storm::orm::statements::ModelM2MNotSelfReferencing;
 
@@ -120,8 +123,110 @@ namespace {
 
 static_assert(!base_statement_instantiable<SelfM2M>, "a self-referencing m2m must block statements");
 
+// ── #1066: ModelM2MJunctionColumnsUnique<T> ───────────────────────────────────
+// The junction columns are "<table>_id", or "<table>_<part>" per part of a composite key.
+// Two different models can produce the same name twice, and CREATE TABLE then fails.
+
+namespace {
+    namespace junction_columns {
+        namespace other {
+            struct Tag {
+                [[= primary]] int id{};
+            };
+            struct labelled {
+                [[= primary]] int id{};
+            };
+        } // namespace other
+
+        // --- Invalid: "order" + "item_id" and "order_item" + "id" ---
+        struct Order_item {
+            [[= primary]] int id{};
+        };
+        struct Order {
+            [[= primary_part]] int                       region{};
+            [[= primary_part]] int                       item_id{};
+            [[= many_to_many<>]] std::vector<Order_item> extras;
+        };
+
+        // --- Invalid: the same, with the "_id" coming from an FK key part ---
+        struct Cart_tag {
+            [[= primary]] int id{};
+        };
+        struct Cart {
+            [[= primary_part]] int                                      region{};
+            [[= primary_part]][[= storm::fk<>]] other::Tag              tag;
+            [[= many_to_many<>]] std::vector<std::shared_ptr<Cart_tag>> tags;
+        };
+
+        // --- Invalid: one class name in two namespaces ---
+        struct Tag {
+            [[= primary]] int                            id{};
+            [[= many_to_many<>]] std::vector<other::Tag> tags;
+        };
+
+        // --- Invalid: class names differing only in case; the second relation is the bad one ---
+        struct Labelled {
+            [[= primary]] int                                 id{};
+            [[= many_to_many<>]] std::vector<other::Tag>      tags;
+            [[= many_to_many<>]] std::vector<other::labelled> labels;
+        };
+
+        // --- Invalid: "cutowner_" (9) + 55-byte parts that differ only in byte 64 ---
+        struct CutOwner {
+            [[= primary_part]] int                       key_part_whose_junction_column_differs_only_in_byte_64a{};
+            [[= primary_part]] int                       key_part_whose_junction_column_differs_only_in_byte_64b{};
+            [[= many_to_many<>]] std::vector<other::Tag> tags;
+        };
+
+        // --- Boundary: one byte shorter, so the differing byte is kept ---
+        struct FitOwner {
+            [[= primary_part]] int                       key_part_whose_junction_column_differs_in_the_byte_63a{};
+            [[= primary_part]] int                       key_part_whose_junction_column_differs_in_the_byte_63b{};
+            [[= many_to_many<>]] std::vector<other::Tag> tags;
+        };
+
+        // --- Valid: a composite key next to a related model whose columns do not meet it ---
+        struct Shipment {
+            [[= primary_part]] int                       region{};
+            [[= primary_part]] int                       item_id{};
+            [[= many_to_many<>]] std::vector<Order_item> extras;
+            [[= many_to_many<>]] std::vector<Order>      orders;
+        };
+
+        // --- Valid here: a through member has no auto junction ---
+        struct ThroughLink;
+        struct labelled {
+            [[= primary]] int                                                    id{};
+            [[= many_to_many_through<ThroughLink>]] std::vector<other::labelled> labels;
+        };
+    } // namespace junction_columns
+
+    static_assert(!ModelM2MJunctionColumnsUnique<junction_columns::Order>, "order_item_id twice");
+    static_assert(!ModelM2MJunctionColumnsUnique<junction_columns::Cart>, "cart_tag_id twice, from an FK key part");
+    static_assert(!ModelM2MJunctionColumnsUnique<junction_columns::Tag>, "tag_id twice");
+    static_assert(!ModelM2MJunctionColumnsUnique<junction_columns::Labelled>, "labelled_id twice after lowercasing");
+    static_assert(!ModelM2MJunctionColumnsUnique<junction_columns::CutOwner>, "equal within PostgreSQL's 63 bytes");
+
+    static_assert(ModelM2MJunctionColumnsUnique<junction_columns::FitOwner>, "63-byte names, last byte differs");
+    static_assert(ModelM2MJunctionColumnsUnique<junction_columns::Shipment>, "columns of the two sides differ");
+    static_assert(ModelM2MJunctionColumnsUnique<junction_columns::labelled>, "a through member is not checked");
+    static_assert(ModelM2MJunctionColumnsUnique<TwoFieldsSameRelated>, "each field has its own junction table");
+    static_assert(ModelM2MJunctionColumnsUnique<JunctionTag>, "a model without m2m members");
+
+    // The gate is on SchemaStatement, the only place that emits junction DDL: a model whose
+    // table Storm does not create stays usable. A variable template keeps the failed
+    // constraint a soft false.
+    template <class T>
+    constexpr bool junction_schema_instantiable = requires { typename storm::orm::schema::SchemaStatement<T>; };
+    static_assert(junction_schema_instantiable<junction_columns::Shipment>);
+    static_assert(!junction_schema_instantiable<junction_columns::Order>);
+    static_assert(!junction_schema_instantiable<junction_columns::Tag>);
+    static_assert(base_statement_instantiable<junction_columns::Order>);
+} // namespace
+
 TEST(M2MJunctionNamesTest, ConceptIsEnforcedAtCompileTime) {
     EXPECT_TRUE(ModelM2MJunctionNamesValid<TwoFieldsSameRelated>);
     EXPECT_FALSE(ModelM2MJunctionNamesValid<CaseCollidingFields>);
     EXPECT_FALSE(ModelM2MNotSelfReferencing<SelfM2M>);
+    EXPECT_FALSE(ModelM2MJunctionColumnsUnique<junction_columns::Order>);
 }

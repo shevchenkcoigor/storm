@@ -496,6 +496,23 @@ export namespace storm::meta {
         }
     }
 
+    // The column an auto many_to_many<> junction holds for the primary-key member `key` of its
+    // side `side_name` (that model's class name), quoted: "<side>_<part>" for a composite-key
+    // part (an FK part keeps its "_id", #422), else "<side>_id" whatever the key is called.
+    // The ONE place this rule is written: the junction DDL, the m2m join SQL and
+    // ModelM2MJunctionColumnsUnique all call it.
+    consteval void append_auto_junction_column_name(auto& buf, std::string_view side_name, std::meta::info key) {
+        buf.append(identifier_quote);
+        append_identifier_text(buf, side_name);
+        if (is_primary_part_member(key)) {
+            buf.append("_");
+            append_unquoted_column_name(buf, key);
+        } else {
+            buf.append("_id");
+        }
+        buf.append(identifier_quote);
+    }
+
     // Canonical column-name writer (#422): a member's SQL column is its identifier, plus
     // the "_id" suffix when the member is an FK (`User sender` → "sender_id"), quoted and
     // lowercased as one identifier (#828). This logic was open-coded in every SQL builder
