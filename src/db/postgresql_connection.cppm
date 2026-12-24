@@ -25,7 +25,7 @@ export namespace storm::db::postgresql {
     // or fake (mirrors sqlite's RealApi, #760). Every member is a static forwarder, so
     // BasicConnection<RealApi>/BasicStatement<RealApi> compile to the same direct PQ*
     // calls as before (no virtual, no std::function). Calls that cannot meaningfully
-    // fail on a live handle (PQresultStatus, PQntuples, PQclear, PQfinish) and the
+    // fail on a live handle (PQresultStatus, PQtransactionStatus, PQntuples, PQclear, PQfinish) and the
     // per-column reads (PQgetvalue, PQgetlength, PQgetisnull) stay direct.
     // The per-execute member is `template <typename = void>` on purpose: a non-template
     // function defined in a named module is not inlined into importing TUs even with
@@ -231,6 +231,19 @@ export namespace storm::db::postgresql {
             return run_command("BEGIN TRANSACTION");
         }
         [[nodiscard]] auto commit_transaction() noexcept -> std::expected<void, Error> {
+            // #1075: PQexec("COMMIT") can return PGRES_COMMAND_OK for a transaction the server rolled
+            // back (tag ROLLBACK): when a failed statement aborted it (INERROR), or when a raw COPY
+            // FROM is still open (ACTIVE), because PQexec ends that COPY with an error first. So do
+            // not send it; the transaction stays open until the caller's ROLLBACK, which
+            // TransactionGuard sends. ACTIVE also refuses an open COPY TO, which could commit.
+            // Reads libpq's local state, no round trip (PQTRANS_UNKNOWN without a connection).
+            const PGTransactionStatusType state = PQtransactionStatus(conn_.get());
+            if (state == PQTRANS_INERROR || state == PQTRANS_ACTIVE) {
+                return std::unexpected(
+                        Error{PGRES_FATAL_ERROR,
+                              "COMMIT refused: a statement in the transaction failed or did not finish, roll it back"}
+                );
+            }
             return run_command("COMMIT");
         }
         [[nodiscard]] auto rollback_transaction() noexcept -> std::expected<void, Error> {
