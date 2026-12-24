@@ -478,4 +478,26 @@ export namespace storm::db {
         };
     }
 
+    // prepare_cached() for noexcept callers (#1076). On a cache miss prepare_cached()
+    // allocates (the Statement, the key, the map node) and can throw std::bad_alloc, which
+    // would leave the caller through std::terminate; here it comes back as an Error instead.
+    // `sql` is the text, or a callable returning it: a caller that also builds its SQL inside
+    // a noexcept function passes the callable, so that allocation is covered too.
+    // A std::system_error from the cache mutex is reported under the same text.
+    template <CachedDatabaseConnection ConnType, typename Sql>
+        requires std::convertible_to<const Sql&, std::string_view> || std::invocable<const Sql&>
+    [[nodiscard]] __attribute__((always_inline)) inline auto
+    prepare_cached_noexcept(ConnType& conn, const Sql& sql) noexcept
+            -> std::expected<typename ConnType::Statement*, typename ConnType::Error> {
+        try {
+            if constexpr (std::invocable<const Sql&>) {
+                return conn.prepare_cached(sql());
+            } else {
+                return conn.prepare_cached(sql);
+            }
+        } catch (...) {
+            return std::unexpected(typename ConnType::Error{-1, "out of memory preparing statement"});
+        }
+    }
+
 } // namespace storm::db

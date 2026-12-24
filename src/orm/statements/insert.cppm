@@ -656,7 +656,7 @@ export namespace storm::orm::statements {
         // so the prepare + bind + error-check sequence lives in one place.
         [[nodiscard]] __attribute__((always_inline)) auto
         prepare_and_bind(const std::string& sql, const T& obj) noexcept -> std::expected<Statement*, Error> {
-            auto stmt_result = conn_->prepare_cached(sql);
+            auto stmt_result = storm::db::prepare_cached_noexcept(*conn_, sql);
             if (!stmt_result) [[unlikely]] {
                 return std::unexpected(stmt_result.error());
             }

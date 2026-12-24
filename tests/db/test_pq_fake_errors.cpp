@@ -1428,6 +1428,32 @@ namespace {
         EXPECT_EQ(results->size(), 2U);
     }
 
+    // #1076: prepare_cached() allocates on a cache miss. A std::bad_alloc from it must come
+    // back as an Error, not terminate the process, on every noexcept statement path.
+    TEST_F(PgOrmInsertReturningTest, PrepareOomReturnsErrorOnNoexceptPaths) {
+        PgQuerySet                      qs;
+        std::vector<MockPgPerson> const people = {
+                {.id = 1, .name = "Alice", .age = 30},
+                {.id = 2, .name = "Bob", .age = 25},
+        };
+        const auto expect_oom_is_error = [](std::string_view path, const auto& run) {
+            FakePqConfig::prepare_throws_after(1);
+            auto failed = run();
+            ASSERT_FALSE(failed.has_value()) << path;
+            EXPECT_EQ(failed.error().message(), "out of memory preparing statement") << path;
+            EXPECT_FALSE(FakeDefault::get()->in_transaction()) << path;
+            // The server's own view: anything else means the BEGIN was never rolled back.
+            EXPECT_EQ(PQtransactionStatus(FakeDefault::get()->get()), PQTRANS_IDLE) << path;
+
+            auto retried = run();
+            EXPECT_TRUE(retried.has_value()) << path << ": " << retried.error().message();
+        };
+
+        expect_oom_is_error("insert", [&] { return qs.insert(people[0]).execute(); });
+        expect_oom_is_error("batch update", [&] { return qs.update(std::span{people}).execute(); });
+        expect_oom_is_error("erase", [&] { return qs.erase(people[0]).execute(); });
+    }
+
     // QuerySet::reset(): clearing query state must leave the QuerySet usable.
     TEST_F(PgOrmInsertReturningTest, ResetInvalidatesSelectCache) {
         PgQuerySet qs;

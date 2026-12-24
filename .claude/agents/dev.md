@@ -49,6 +49,7 @@ When implementing features:
 - Inherit from `BaseStatement<T>`
 - Implement `execute(const T&)` and `execute(std::span<const T>)` where applicable
 - Cache SQL generation in static methods
+- In a `noexcept` function prepare through `storm::db::prepare_cached_noexcept(*conn_, sql)`, never `conn_->prepare_cached()`: a cache miss allocates, and a `std::bad_alloc` there would call `std::terminate` (#1076)
 - Stay within 999 parameters per statement; split larger batches into chunks inside one transaction
 
 **Architectural Constraints**:
