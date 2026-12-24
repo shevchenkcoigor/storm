@@ -747,28 +747,23 @@ export namespace storm::orm::statements {
     template <typename T>
     concept ModelIndexNamesValid = index_names_distinct_v<T>;
 
-    // A table the schema creates: its stored name, and the declaration it comes from.
-    struct SchemaTable {
-        std::string name;
-        std::string source;
-
-        auto operator<=>(const SchemaTable&) const = default;
-    };
+    // A table the schema creates. first: its stored name; second: the declaration it comes from.
+    using SchemaTable = std::pair<std::string, std::string>;
 
     // Appends the tables T's DDL creates: its own, and one per auto many_to_many<> member.
     template <typename T> consteval void append_schema_tables(std::vector<SchemaTable>& tables) {
         const std::string_view model = std::meta::identifier_of(^^T);
 
         SchemaTable& own = tables.emplace_back();
-        own.name.append(storm::meta::quoted_identifier_view<^^T>);
-        own.source.append("model ").append(model);
+        own.first.append(storm::meta::quoted_identifier_view<^^T>);
+        own.second.append("model ").append(model);
 
         for (const std::meta::info m : storm::meta::data_members_of_v<T>) {
             if (meta::is_m2m_auto(m)) {
                 SchemaTable& junction = tables.emplace_back();
-                storm::meta::append_auto_junction_name<T>(junction.name, m);
-                junction.source.append("many_to_many<> member ").append(model).append("::");
-                junction.source.append(std::meta::identifier_of(m));
+                storm::meta::append_auto_junction_name<T>(junction.first, m);
+                junction.second.append("many_to_many<> member ").append(model).append("::");
+                junction.second.append(std::meta::identifier_of(m));
             }
         }
     }
@@ -783,16 +778,16 @@ export namespace storm::orm::statements {
         std::vector<SchemaTable> tables;
         (append_schema_tables<Models>(tables), ...);
         for (SchemaTable& table : tables) {
-            cut_to_stored_name(table.name);
+            cut_to_stored_name(table.first);
         }
         std::ranges::sort(tables);
 
         std::string message;
-        const auto  first = std::ranges::adjacent_find(tables, {}, &SchemaTable::name);
-        if (first != tables.end()) {
-            const auto second = std::next(first);
-            message.append("table ").append(first->name).append(" is created by both ");
-            message.append(first->source).append(" and ").append(second->source);
+        const auto  table = std::ranges::adjacent_find(tables, {}, &SchemaTable::first);
+        if (table != tables.end()) {
+            const auto other = std::next(table);
+            message.append("table ").append(table->first).append(" is created by both ");
+            message.append(table->second).append(" and ").append(other->second);
         }
         return message;
     }
