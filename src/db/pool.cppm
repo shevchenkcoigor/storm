@@ -243,6 +243,11 @@ export namespace storm::db {
                 return nullptr;
             }
 
+            // Called under lock.
+            [[nodiscard]] auto at_max() const -> bool {
+                return static_cast<int>(entries_.size()) >= config_.max_connections;
+            }
+
             // Try to add a new connection to the pool. Releases `lock` while opening
             // (which can be slow) and re-acquires it before returning.
             //
@@ -252,7 +257,7 @@ export namespace storm::db {
             //                            (pool was already at max when called, or
             //                             reached max via another thread during open())
             auto try_grow(std::unique_lock<std::mutex>& lock) -> std::optional<std::expected<ConnType*, Error>> {
-                if (static_cast<int>(entries_.size()) >= config_.max_connections) {
+                if (at_max()) {
                     return std::nullopt;
                 }
                 lock.unlock();
@@ -267,21 +272,26 @@ export namespace storm::db {
                 }
                 // Re-check: another thread may have grown the pool while we were unlocked.
                 //
-                // Both arms are race-only, reachable solely when another thread reaches
+                // All arms are race-only, reachable solely when another thread reaches
                 // max_connections during the open() window above. The find_idle() arm is
                 // covered deterministically by MockPoolTest.Checkout_RaceMaxReachedWithIdle
                 // (#544) — before that test existed it was hit only incidentally, by the
                 // 10-thread scramble in Checkout_RaceConditionMaxReached, which made the CI
-                // 100%-line-coverage gate flake at 99.9% on exactly these two lines. If they
-                // ever show up uncovered again, suspect that test, not a real coverage gap.
-                if (static_cast<int>(entries_.size()) >= config_.max_connections) {
+                // 100%-line-coverage gate flake at 99.9%. The stale-idle arm (#734) is covered by
+                // MockPoolTest.Checkout_RaceMaxReachedWithStaleIdle. If an arm ever shows up
+                // uncovered again, suspect its test, not a real coverage gap.
+                if (at_max()) {
                     if (auto* idle = find_idle(); idle != nullptr) {
                         return std::expected<ConnType*, Error>{idle};
                     }
                     // Race-only fall-through: pool hit max during unlock + all slots in
                     // use. Covered by MockPoolTest.Checkout_RaceMaxReachedNoIdle (#544);
                     // was LCOV_EXCL_LINE until that test made it deterministic.
-                    return std::nullopt;
+                    // Issue #734: at_max() is checked again because find_idle() may have erased
+                    // stale entries; below max, the connection just opened is kept.
+                    if (at_max()) {
+                        return std::nullopt;
+                    }
                 }
                 auto now = Clock::now();
                 entries_.emplace_back(std::make_unique<ConnType>(std::move(result.value())), true, now, now);
@@ -289,7 +299,9 @@ export namespace storm::db {
                 return std::expected<ConnType*, Error>{entries_.back().conn.get()};
             }
 
-            // Block on cv_ until an idle entry is available, deadline hits, or shutdown.
+            // Block on cv_ until an idle entry is available, a slot is free to grow into,
+            // deadline hits, or shutdown. The deadline bounds the wait, not an open() already
+            // started, same as the first try_grow() in checkout().
             auto wait_for_idle(std::unique_lock<std::mutex>& lock, TimePoint deadline)
                     -> std::expected<ConnType*, Error> {
                 while (true) {
@@ -302,6 +314,14 @@ export namespace storm::db {
                     evict_expired();
                     if (auto* found = find_idle(); found != nullptr) {
                         return found;
+                    }
+                    // Issue #734: the returned connection may have been erased above as expired
+                    // or stale, leaving a free slot nobody will notify about.
+                    if (auto grown = try_grow(lock); grown.has_value()) {
+                        if (!grown->has_value()) {
+                            cv_.notify_one(); // the slot is still free: let the next waiter try it
+                        }
+                        return *grown;
                     }
                 }
             }
