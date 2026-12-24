@@ -3023,6 +3023,52 @@ namespace {
         EXPECT_EQ(src_conn->commit_calls, 1);
     }
 
+    // #9: a nested guard is passive. Dropped without commit(), it must leave the outer
+    // transaction open and roll nothing back; only the outer guard rolls back, once.
+    TEST_F(ORMMockErrorTest, PassiveGuardDroppedWithoutCommitLeavesOuterOpen) {
+        auto conn = std::make_shared<ThrowingExecuteConnection>();
+        {
+            auto outer = ThrowingTxnGuard::begin(conn);
+            ASSERT_TRUE(outer.has_value());
+            {
+                auto inner = ThrowingTxnGuard::begin(conn);
+                ASSERT_TRUE(inner.has_value());
+            }
+            EXPECT_EQ(conn->begin_calls, 1) << "the nested begin() must issue no BEGIN";
+            EXPECT_EQ(conn->rollback_calls, 0) << "the passive guard must not roll back";
+            EXPECT_TRUE(conn->in_transaction());
+        }
+        EXPECT_EQ(conn->rollback_calls, 1);
+        EXPECT_EQ(conn->commit_calls, 0);
+        EXPECT_FALSE(conn->in_transaction());
+    }
+
+    // The same through a real batch: an UPDATE that fails inside an outer transaction.
+    TEST_F(ORMMockErrorTest, FailedNestedBatchLeavesOuterTransactionOpen) {
+        auto conn = FakeDefault::get();
+        {
+            auto outer = storm::begin(conn); // step 1 = BEGIN
+            ASSERT_TRUE(outer.has_value());
+            FakeSqliteConfig::step_fails_on_call(2, SQLITE_IOERR); // step 2 = UPDATE of the first row
+
+            QuerySet<MockPerson>    qs;
+            std::vector<MockPerson> people = {
+                    {.id = 1, .name = "First", .age = 30},
+                    {.id = 2, .name = "Second", .age = 25},
+            };
+            auto result = qs.update(std::span{people}).execute();
+
+            ASSERT_FALSE(result.has_value());
+            EXPECT_EQ(result.error().code(), SQLITE_IOERR);
+            EXPECT_EQ(FakeSqliteConfig::get_step_call_count(), 2) << "no ROLLBACK from the nested guard";
+            EXPECT_TRUE(conn->in_transaction());
+            EXPECT_EQ(sqlite3_get_autocommit(conn->get()), 0) << "SQLite itself is still in the transaction";
+        }
+        EXPECT_EQ(FakeSqliteConfig::get_step_call_count(), 3) << "exactly one ROLLBACK, from the outer guard";
+        EXPECT_FALSE(conn->in_transaction());
+        EXPECT_NE(sqlite3_get_autocommit(conn->get()), 0);
+    }
+
     TEST_F(ORMMockErrorTest, TransactionGuardCommitFailureRollsBackOnce) {
         auto conn           = std::make_shared<ThrowingExecuteConnection>();
         conn->fail_commit   = true;

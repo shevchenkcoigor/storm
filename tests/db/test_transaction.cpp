@@ -148,6 +148,26 @@ TYPED_TEST(PublicTransactionApiTest, ScopeExitWithoutCommitRollsBack) {
     EXPECT_EQ(this->countPersons(), 0) << "insert must be rolled back on scope exit";
 }
 
+// A nested (passive) guard dropped without commit() must not end the outer transaction:
+// the work before and after it is committed by the outer guard.
+TYPED_TEST(PublicTransactionApiTest, NestedGuardDroppedWithoutCommitKeepsOuterAlive) {
+    auto conn  = this->conn();
+    auto outer = storm::begin(conn);
+    ASSERT_TRUE(outer.has_value());
+    Person const alice{.name = "Alice", .age = 30};
+    ASSERT_TRUE((InsertStatement<Person, TypeParam>{}).query(alice).execute().has_value());
+    {
+        auto inner = storm::begin(conn);
+        ASSERT_TRUE(inner.has_value());
+    }
+    EXPECT_TRUE(conn->in_transaction());
+
+    Person const bob{.name = "Bob", .age = 25};
+    ASSERT_TRUE((InsertStatement<Person, TypeParam>{}).query(bob).execute().has_value());
+    ASSERT_TRUE(outer->commit().has_value());
+    EXPECT_EQ(this->countPersons(), 2) << "a rollback by the nested guard would lose Alice";
+}
+
 // #9 fix: a CHUNKED batch insert issues its own inner BEGIN/COMMIT. Forcing a
 // small batch_size (3 chunks of 2 rows) drives that transaction-wrapped path.
 // Inside an outer transaction it must NOT raise a nested-BEGIN error.
