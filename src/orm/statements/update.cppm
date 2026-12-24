@@ -229,7 +229,7 @@ export namespace storm::orm::statements {
         // Prepare (L3-cached) the UPDATE statement. Both execute paths share
         // this so the prepare + error-check sequence lives in one place.
         [[nodiscard]] __attribute__((always_inline)) auto prepare_stmt() noexcept -> std::expected<Statement*, Error> {
-            auto prepare_result = conn_->prepare_cached(get_update_sql());
+            auto prepare_result = storm::db::prepare_cached_noexcept(*conn_, get_update_sql());
             if (!prepare_result) [[unlikely]] {
                 return std::unexpected(prepare_result.error());
             }

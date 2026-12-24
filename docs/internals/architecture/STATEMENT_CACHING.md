@@ -178,6 +178,24 @@ Because statements are per-call temporaries that hold no raw pointers across
 calls, there is nothing else to invalidate: clearing the Connection cache is
 enough, and the next operation re-prepares.
 
+### Out of memory on a cache miss (#1076)
+
+A cache hit allocates nothing, but a miss allocates the `Statement`, the key and the
+map node, so `prepare_cached()` is not `noexcept` and can throw `std::bad_alloc`. A
+`noexcept` function must not call it directly, or the throw ends in `std::terminate`.
+Call `storm::db::prepare_cached_noexcept(conn, sql)` (`storm_db_concept`) there: it
+returns `Error{-1, "out of memory preparing statement"}`.
+
+| Out of memory in the prepare | Paths |
+|---|---|
+| Returns `Error` | single-row INSERT, `on_conflict().nothing()`, UPDATE of objects (single and batch), single-row and conditional DELETE, aggregates with WHERE or HAVING, the two-query relation load |
+| Throws `std::bad_alloc` to the caller | bulk INSERT, `on_conflict().update()`, bulk DELETE, conditional and full-table UPDATE, SELECT / `first()` / `get()` without a relation load, DISTINCT / `values()`, set operations, aggregates with neither WHERE nor HAVING |
+
+Building the SQL text is separate. The helper also accepts a callable that returns the SQL
+and runs it inside the same `try`; the relation load uses that form. A conditional
+DELETE and a filtered aggregate build theirs outside the `noexcept` part, so running out
+of memory there still throws.
+
 ### Pointer stability
 
 The cache stores statements as `unordered_map<string, unique_ptr<Statement>>`

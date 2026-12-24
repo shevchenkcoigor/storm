@@ -408,7 +408,7 @@ export namespace storm::orm::statements {
         // on hot delete paths (#363).
         [[nodiscard]] __attribute__((always_inline)) auto ready_delete_statement(const std::string& sql) noexcept
                 -> std::expected<Statement*, Error> {
-            auto stmt_result = conn_->prepare_cached(sql);
+            auto stmt_result = storm::db::prepare_cached_noexcept(*conn_, sql);
             if (!stmt_result) [[unlikely]] {
                 return std::unexpected(stmt_result.error());
             }

@@ -35,6 +35,7 @@ namespace fake_sqlite {
         // Fail on the Nth call (1-based, counted since the last reset); -1 = never.
         int prepare_fail_on    = -1;
         int prepare_fail_rc    = SQLITE_OK;
+        int prepare_throw_on   = -1; // throw std::bad_alloc (#1076)
         int step_fail_on       = -1;
         int step_fail_rc       = SQLITE_OK;
         int bind_int_fail_on   = -1;
@@ -90,8 +91,13 @@ namespace fake_sqlite {
             }
             return plan.exec_rc;
         }
-        static auto prepare_v2(sqlite3* db, const char* sql, int len, sqlite3_stmt** out) noexcept -> int {
+        // Not noexcept, unlike the real call: the armed throw stands in for the std::bad_alloc
+        // that prepare_cached() itself can raise on a cache miss (#1076).
+        static auto prepare_v2(sqlite3* db, const char* sql, int len, sqlite3_stmt** out) -> int {
             ++plan.prepare_calls;
+            if (plan.prepare_throw_on == plan.prepare_calls) {
+                throw std::bad_alloc{};
+            }
             if (plan.prepare_fail_on == plan.prepare_calls) {
                 *out = nullptr;
                 return plan.prepare_fail_rc;
@@ -223,6 +229,10 @@ namespace fake_sqlite {
         static auto prepare_fails_on_call(int call, int rc) -> void {
             FakeSqliteApi::plan.prepare_fail_on = call;
             FakeSqliteApi::plan.prepare_fail_rc = rc;
+        }
+        // The Nth prepare from now throws std::bad_alloc, once.
+        static auto prepare_throws_after(int calls) -> void {
+            FakeSqliteApi::plan.prepare_throw_on = FakeSqliteApi::plan.prepare_calls + calls;
         }
         static auto step_fails_on_call(int call, int rc) -> void {
             FakeSqliteApi::plan.step_fail_on = call;

@@ -4185,6 +4185,112 @@ namespace {
         EXPECT_EQ(rows.error().code(), SQLITE_FULL);
     }
 
+    // ============================================================================
+    // #1076: the noexcept statement paths must survive a throwing prepare_cached().
+    //
+    // On a cache miss prepare_cached() allocates (the Statement, the key, the map node),
+    // so it can throw std::bad_alloc. A throw that leaves a noexcept function calls
+    // std::terminate, which kills this test process. Each query below is run twice: the
+    // first run gets the throw and must return an Error, the second must succeed, so the
+    // connection stays usable. The throw is injected at the prepare call, before the cache
+    // is touched: a throw from the cache insert itself is not covered here.
+    // ============================================================================
+
+    template <typename Run> auto expect_prepare_oom_is_error(const Run& run, int prepare_call = 1) -> void {
+        FakeSqliteConfig::prepare_throws_after(prepare_call);
+        auto failed = run();
+        ASSERT_FALSE(failed.has_value());
+        EXPECT_EQ(failed.error().code(), -1);
+        EXPECT_EQ(failed.error().message(), "out of memory preparing statement");
+        EXPECT_FALSE(FakeDefault::get()->in_transaction());
+        // SQLite's own view: 0 here would mean the BEGIN was never rolled back.
+        EXPECT_NE(sqlite3_get_autocommit(FakeDefault::get()->get()), 0);
+
+        auto retried = run();
+        EXPECT_TRUE(retried.has_value()) << retried.error().message();
+    }
+
+    TEST_F(ORMMockErrorTest, InsertPrepareOomReturnsError) {
+        QuerySet<MockPerson> qs;
+        MockPerson const     person{.id = 0, .name = "Alice", .age = 30};
+        expect_prepare_oom_is_error([&] { return qs.insert(person).execute(); });
+    }
+
+    TEST_F(ORMMockErrorTest, UpsertNothingPrepareOomReturnsError) {
+        QuerySet<MockPerson> qs;
+        MockPerson const     person{.id = 0, .name = "Alice", .age = 30};
+        expect_prepare_oom_is_error([&] {
+            return qs.insert(person).on_conflict<fields::MockPerson.name>().nothing().execute();
+        });
+    }
+
+    TEST_F(ORMMockErrorTest, UpdatePrepareOomReturnsError) {
+        QuerySet<MockPerson> qs;
+        MockPerson const     person{.id = 1, .name = "Alice", .age = 30};
+        expect_prepare_oom_is_error([&] { return qs.update(person).execute(); });
+    }
+
+    TEST_F(ORMMockErrorTest, SpanOfOneUpdatePrepareOomReturnsError) {
+        QuerySet<MockPerson>          qs;
+        std::vector<MockPerson> const people = {{.id = 1, .name = "Alice", .age = 30}};
+        expect_prepare_oom_is_error([&] { return qs.update(std::span{people}).execute(); });
+    }
+
+    // The UPDATE is prepared after BEGIN, so the guard must also roll back.
+    TEST_F(ORMMockErrorTest, BatchUpdatePrepareOomReturnsErrorAndRollsBack) {
+        QuerySet<MockPerson>          qs;
+        std::vector<MockPerson> const people = {
+                {.id = 1, .name = "First", .age = 30},
+                {.id = 2, .name = "Second", .age = 25},
+        };
+        expect_prepare_oom_is_error([&] { return qs.update(std::span{people}).execute(); });
+    }
+
+    TEST_F(ORMMockErrorTest, ErasePrepareOomReturnsError) {
+        QuerySet<MockPerson> qs;
+        MockPerson const     person{.id = 1, .name = "Alice", .age = 30};
+        expect_prepare_oom_is_error([&] { return qs.erase(person).execute(); });
+    }
+
+    TEST_F(ORMMockErrorTest, ConditionalErasePrepareOomReturnsError) {
+        QuerySet<MockPerson> qs;
+        expect_prepare_oom_is_error([&] { return qs.where(fields::MockPerson.age > 30).erase().execute(); });
+    }
+
+    TEST_F(ORMMockErrorTest, HavingWithoutWherePrepareOomReturnsError) {
+        QuerySet<MockPerson> qs;
+        expect_prepare_oom_is_error([&] {
+            return qs.group_by<fields::MockPerson.age>().having(fields::MockPerson.age > 30).count().execute();
+        });
+    }
+
+    TEST_F(ORMMockErrorTest, AggregateWithWherePrepareOomReturnsError) {
+        QuerySet<MockPerson> qs;
+        expect_prepare_oom_is_error([&] { return qs.where(fields::MockPerson.age > 30).count().execute(); });
+    }
+
+    // The relation load passes its SQL builder to the helper: a throw while the text is being
+    // built must come back the same way, before anything is prepared.
+    TEST_F(ORMMockErrorTest, SqlBuilderInPrepareOomReturnsError) {
+        const int prepares_before = FakeSqliteConfig::get_prepare_call_count();
+        auto failed = db::prepare_cached_noexcept(*FakeDefault::get(), []() -> std::string { throw std::bad_alloc{}; });
+        ASSERT_FALSE(failed.has_value());
+        EXPECT_EQ(failed.error().message(), "out of memory preparing statement");
+        EXPECT_EQ(FakeSqliteConfig::get_prepare_call_count(), prepares_before);
+    }
+
+    // prepare 1 = Q1 (base entities), prepare 2 = Q2 (the relation), inside one transaction.
+    TEST_F(ORMMockErrorTest, M2MSelectPrepareOomReturnsErrorAndRollsBack) {
+        for (const int prepare_call : {1, 2}) {
+            FakeSqliteConfig::reset();
+            fresh_db<MockStudent>();
+            QuerySet<MockStudent> qs;
+            expect_prepare_oom_is_error(
+                    [&] { return qs.join<fields::MockStudent.courses>().select().execute(); }, prepare_call
+            );
+        }
+    }
+
 } // namespace
 
 // NOLINTEND(misc-const-correctness,bugprone-unused-return-value,performance-inefficient-vector-operation) // NOSONAR(cpp:S125)
