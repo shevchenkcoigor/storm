@@ -417,7 +417,7 @@ export namespace storm::orm::statements {
                 -> std::expected<Statement*, Error> {
             auto prepare_result = conn_->prepare_cached(sql);
             if (!prepare_result) [[unlikely]] {
-                return std::unexpected(Error{-1, "Failed to prepare statement"});
+                return std::unexpected(prepare_result.error());
             }
             Statement* stmt = *prepare_result;
             if (where_expr) {
