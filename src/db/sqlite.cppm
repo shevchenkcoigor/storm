@@ -169,7 +169,6 @@ export namespace storm::db::sqlite {
             return storm::db::cache_stats(cache_);
         }
 
-        // Execute SQL without parameters
         [[nodiscard]] auto execute(std::string_view sql) -> std::expected<void, Error> {
             if (!is_open()) {
                 return std::unexpected(Error{SQLITE_MISUSE, "Connection not open"});
