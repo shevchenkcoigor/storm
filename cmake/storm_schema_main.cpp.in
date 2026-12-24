@@ -66,10 +66,26 @@ void emit_one(std::ostream &out, storm::orm::schema::Dialect dialect) {
     out << "\n";
 }
 
+// Junction tables of the model's many_to_many<> members (#1071).
+template <std::meta::info M>
+void emit_junctions(std::ostream &out, storm::orm::schema::Dialect dialect) {
+    using Schema = storm::orm::schema::SchemaStatement<typename [:M:]>;
+    if constexpr (Schema::has_m2m_junction_) {
+        const auto &junctions = dialect == storm::orm::schema::Dialect::PostgreSQL
+                                    ? Schema::template junction_table_sqls<storm::orm::schema::Dialect::PostgreSQL>()
+                                    : Schema::template junction_table_sqls<storm::orm::schema::Dialect::SQLite>();
+        for (const auto &junction_sql : junctions) {
+            out << junction_sql << ";\n\n";
+        }
+    }
+}
+
 template <std::size_t... Is>
 void emit_all(std::ostream &out, storm::orm::schema::Dialect dialect, std::index_sequence<Is...>) {
     constexpr auto models = get_model_infos();
     (emit_one<models[Is]>(out, dialect), ...);
+    // After every model: a junction table references both of its models' tables.
+    (emit_junctions<models[Is]>(out, dialect), ...);
 }
 
 void emit_namespace_schemas(std::ostream &out, storm::orm::schema::Dialect dialect) {

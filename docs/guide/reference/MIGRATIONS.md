@@ -99,8 +99,16 @@ At compile time, the generated schema binary:
 2. Filters to class types only (`is_class_type`) — skips enums, aliases, etc.
 3. Checks each class for a `[[= primary]]` annotation
 4. Emits `CREATE TABLE` + `CREATE INDEX` SQL for each model found
+5. Emits the junction table of every `[[= many_to_many<>]]` member, after all model tables
+   (a `many_to_many_through<Model>` junction is an ordinary model, covered by step 4)
 
 No manual registration, no model list, no macros.
+
+**Migration impact (#1071):** before this fix the junction tables were missing from the generated
+schema. The next `makemigrations` for a model with a `many_to_many<>` member therefore adds a
+`CREATE TABLE "<owner>_<field>"`. If Storm already created that table at run time
+(`create_table_if_not_exists()`), applying the migration to that database fails because the
+table exists; edit the migration to `CREATE TABLE IF NOT EXISTS` and run `migrate-hash`.
 
 ### Column Defaults and `ADD COLUMN` on Populated Tables
 

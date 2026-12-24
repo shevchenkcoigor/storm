@@ -33,8 +33,12 @@ DEV_URL = "sqlite://dev?mode=memory"
 
 # Storm quotes every identifier and lowercases it (#828), so these are the names as they exist
 # in the database.
-SQLITE_TABLES = ("person", "message", "simplerecord", "extendedtypes", "task")
-APPLIED_TABLES = ("person", "simplerecord", "message", "extendedtypes", "task")
+SQLITE_TABLES = ("person", "message", "simplerecord", "extendedtypes", "task", "student", "course")
+APPLIED_TABLES = ("person", "simplerecord", "message", "extendedtypes", "task", "student", "course",
+                  "student_courses")
+# A many_to_many<> member's junction table and the two tables it references (#1071).
+JUNCTION_TABLE = "student_courses"
+JUNCTION_REFERENCES = ("student", "course")
 PERSON_COLUMNS = ("id", "name", "age", "salary", "department")
 INDEXES = ("idx_person_department", "idx_person_department_age", "idx_person_name_department",
            "idx_message_sender_id", "idx_task_assignee_id")
@@ -98,6 +102,20 @@ def atlas_apply(database, schema_file):
                      "--to", "file://%s" % schema_file, "--dev-url", DEV_URL, "--auto-approve"])
 
 
+def create_table_position(sql, table):
+    """Offset of `table`'s CREATE TABLE in `sql`, or -1."""
+    # Anchored on the closing quote and the opening paren so "task" does not also match "tasklog".
+    found = re.search(r'^CREATE TABLE "%s" \(' % re.escape(table), sql, re.MULTILINE)
+    return found.start() if found else -1
+
+
+def junction_follows_references(sql):
+    """True when the junction table and both tables it references are created, it last: PostgreSQL
+    rejects a FOREIGN KEY to a table that does not exist yet."""
+    references = [create_table_position(sql, table) for table in JUNCTION_REFERENCES]
+    return -1 < min(references) and max(references) < create_table_position(sql, JUNCTION_TABLE)
+
+
 def check_schema_export(report, schema_bin, scratch):
     """Returns the SQLite schema path, or None when storm_schema itself failed."""
     report.heading("1. Schema export")
@@ -112,9 +130,10 @@ def check_schema_export(report, schema_bin, scratch):
         texts[label] = path.read_text() if path.is_file() else ""
         report.check(bool(texts[label]), "%s schema file generated" % label)
     for table in SQLITE_TABLES:
-        # Anchored on the closing quote and the opening paren so "task" does not also match "tasklog".
-        found = re.search(r'^CREATE TABLE "%s" \(' % re.escape(table), texts["SQLite"], re.MULTILINE)
-        report.check(found is not None, "SQLite: CREATE TABLE %s" % table)
+        report.check(create_table_position(texts["SQLite"], table) != -1, "SQLite: CREATE TABLE %s" % table)
+    for label, _, _ in files:
+        report.check(junction_follows_references(texts[label]),
+                     "%s: CREATE TABLE %s after the tables it references" % (label, JUNCTION_TABLE))
     report.check(PG_IDENTITY in texts["PostgreSQL"], "PostgreSQL: %s" % PG_IDENTITY)
     return files[0][1]
 
