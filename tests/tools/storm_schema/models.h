@@ -68,6 +68,18 @@ struct Task {
     std::string description;
 };
 
+struct Course {
+    [[= storm::primary]] int id{};
+    std::string title;
+};
+
+// Auto junction table "student_courses" (#1071).
+struct Student {
+    [[= storm::primary]] int id{};
+    std::string name;
+    [[= storm::many_to_many<>]] std::vector<Course> courses;
+};
+
 } // namespace schema
 
 // Composite indexes — must be outside namespace (specializing storm::Indexes)
