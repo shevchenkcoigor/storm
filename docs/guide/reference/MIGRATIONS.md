@@ -110,6 +110,24 @@ schema. The next `makemigrations` for a model with a `many_to_many<>` member the
 (`create_table_if_not_exists()`), applying the migration to that database fails because the
 table exists; edit the migration to `CREATE TABLE IF NOT EXISTS` and run `migrate-hash`.
 
+### Table names must be distinct (#1059)
+
+The schema binary does not compile when two tables of the namespace get the same name:
+
+```cpp
+struct Article      { [[= primary]] int id{}; [[= many_to_many<>]] std::vector<Tag> tags; };
+struct Article_tags { [[= primary]] int id{}; std::string note; };
+// error: static assertion failed: table "article_tags" is created by both
+//        many_to_many<> member Article::tags and model Article_tags
+```
+
+Model tables and automatic junction tables are compared as the database stores them: lowercased
+and cut to 63 bytes (the PostgreSQL limit, applied for SQLite too). Rename the model or the member.
+
+Only the schema binary knows the whole model list, so a project that does not use
+`storm_enable_migrations()` gets no error: `create_table_if_not_exists()` silently skips the
+second table.
+
 ### Column Defaults and `ADD COLUMN` on Populated Tables
 
 A non-nullable scalar/text field with a C++ default member initializer emits a

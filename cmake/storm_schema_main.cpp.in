@@ -8,6 +8,7 @@
 #include <meta>
 
 import storm;
+import storm_orm_model_concepts; // table_name_collision, not re-exported by `storm`
 import std;
 
 // User's model headers — contain struct definitions with storm attributes.
@@ -48,6 +49,16 @@ consteval auto get_model_infos() -> std::array<std::meta::info, count_models()> 
     }
     return result;
 }
+
+// Two tables with one name (#1059): create_table_if_not_exists() would silently skip the second.
+template <std::size_t... Is>
+consteval auto find_table_name_collision(std::index_sequence<Is...>) -> std::string {
+    constexpr auto models = get_model_infos();
+    return storm::orm::statements::table_name_collision<typename [:models[Is]:]...>();
+}
+
+static_assert(find_table_name_collision(std::make_index_sequence<count_models()>{}).empty(),
+              find_table_name_collision(std::make_index_sequence<count_models()>{}));
 
 // ── Schema emission ─────────────────────────────────────────────────────────
 
