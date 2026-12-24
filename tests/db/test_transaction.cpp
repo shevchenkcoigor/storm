@@ -277,6 +277,37 @@ TYPED_TEST(PublicTransactionApiTest, TransactionScopeReportsTheLostTransaction) 
     EXPECT_EQ(this->countPersons(), this->kAbortsOnError ? 0 : 1);
 }
 
+// ── commit() after the transaction was ended behind the guard (#1080) ───────────
+// PostgreSQL answers COMMIT outside a transaction with PGRES_COMMAND_OK and a warning;
+// SQLite returns an error. commit() must fail on both.
+
+TYPED_TEST(PublicTransactionApiTest, CommitAfterRawRollbackReportsTheLostTransaction) {
+    auto conn = this->conn();
+    {
+        auto txn = storm::begin(conn);
+        ASSERT_TRUE(txn.has_value());
+        ASSERT_TRUE((InsertStatement<Person, TypeParam>{}).query(Person{.name = "Alice", .age = 30}).execute());
+        ASSERT_TRUE(conn->execute("ROLLBACK").has_value());
+
+        auto committed = txn->commit();
+        EXPECT_FALSE(committed.has_value()) << "the insert was discarded, commit() must not report success";
+        if (!committed.has_value()) {
+            EXPECT_TRUE(std::string_view{committed.error().message()}.contains("no transaction is active"))
+                    << committed.error().message();
+        }
+        EXPECT_FALSE(conn->in_transaction()) << "a failed commit() must not leak the nesting depth";
+    }
+    EXPECT_EQ(this->countPersons(), 0);
+
+    // The connection is usable: the next guard is not passive and its commit() stores the row.
+    auto retry = storm::begin(conn);
+    ASSERT_TRUE(retry.has_value());
+    ASSERT_TRUE((InsertStatement<Person, TypeParam>{}).query(Person{.name = "Bob", .age = 25}).execute());
+    ASSERT_TRUE(retry->commit().has_value());
+    EXPECT_FALSE(conn->in_transaction());
+    EXPECT_EQ(this->countPersons(), 1);
+}
+
 // ── storm::transaction(conn, body) scope helper ────────────────────────────────
 // Convenience layer over the guard: runs body inside a transaction, COMMITs when
 // body returns a value, ROLLBACKs (and propagates) when body returns unexpected.

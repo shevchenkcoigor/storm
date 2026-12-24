@@ -506,6 +506,11 @@ the rest, while PostgreSQL has aborted the whole transaction, so `commit()` (and
 `storm::transaction()`) returns an error and nothing is stored (#1075). A raw
 `conn->execute("COMMIT")` does not detect this and reports success.
 
+**A transaction ended behind the guard.** If a raw `conn->execute("ROLLBACK")` or
+`conn->execute("COMMIT")` ends the transaction while the guard is live, the guard's `commit()`
+returns an error on both backends (#1080). After a raw `ROLLBACK` the earlier writes are lost;
+after a raw `COMMIT` they are stored although `commit()` fails. Statements run after it, before `commit()`, are stored immediately, outside any transaction. End the transaction only through the guard.
+
 ## Performance Optimization Tips
 
 1. **Use batch operations** for multiple inserts/updates/deletes

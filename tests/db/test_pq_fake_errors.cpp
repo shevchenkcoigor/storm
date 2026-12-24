@@ -990,6 +990,7 @@ namespace {
     TEST_F(PgConnectionAccessorTest, TransactionCommandsReturnTheExecError) {
         auto conn = open_test_conn();
         ASSERT_TRUE(conn.has_value());
+        ASSERT_TRUE(conn->begin_transaction().has_value()); // COMMIT is sent only in a transaction (#1080)
         FakePqConfig::exec_status(PGRES_FATAL_ERROR);
         FakePqConfig::error_message("server closed the connection");
 
@@ -1006,6 +1007,7 @@ namespace {
     TEST_F(PgConnectionAccessorTest, TransactionCommandsReportANullResult) {
         auto conn = open_test_conn();
         ASSERT_TRUE(conn.has_value());
+        ASSERT_TRUE(conn->begin_transaction().has_value()); // COMMIT is sent only in a transaction (#1080)
         FakePqConfig::exec_returns_null();
         FakePqConfig::error_message("out of memory");
 
@@ -1083,6 +1085,37 @@ namespace {
             EXPECT_FALSE(conn->in_transaction());
             // Usable again, and the INSERT was discarded: the division fails if a row is left.
             EXPECT_TRUE(conn->execute("SELECT 1 / (CASE WHEN count(*) = 0 THEN 1 ELSE 0 END) FROM test").has_value());
+        }
+    }
+
+    // #1080: the transaction was ended behind the guard. The server would answer this COMMIT with
+    // PGRES_COMMAND_OK and a warning, so it must not be sent. Nothing is faked.
+    TEST_F(PgConnectionAccessorTest, TransactionGuardCommitOfEndedTransactionFails) {
+        auto opened = open_test_conn();
+        ASSERT_TRUE(opened.has_value());
+        auto conn = std::make_shared<FakeConn>(std::move(*opened));
+
+        for (const std::string_view ending : {"ROLLBACK", "COMMIT"}) {
+            SCOPED_TRACE(ending);
+            const int calls_before = FakePqConfig::get_exec_call_count();
+            {
+                auto txn = storm::begin(conn);
+                ASSERT_TRUE(txn.has_value());
+                ASSERT_TRUE(conn->execute(ending).has_value());
+
+                auto result = txn->commit();
+                EXPECT_FALSE(result.has_value());
+                if (!result.has_value()) {
+                    EXPECT_EQ(result.error().code(), PGRES_FATAL_ERROR);
+                    EXPECT_TRUE(result.error().message().contains("no transaction is active"))
+                            << result.error().message();
+                }
+                EXPECT_EQ(FakePqConfig::get_last_exec_query(), "ROLLBACK");
+            }
+            // BEGIN, the raw command, the guard's one ROLLBACK (a no-op with a warning here).
+            EXPECT_EQ(FakePqConfig::get_exec_call_count() - calls_before, 3);
+            EXPECT_EQ(PQtransactionStatus(conn->get()), PQTRANS_IDLE);
+            EXPECT_FALSE(conn->in_transaction());
         }
     }
 
