@@ -532,7 +532,10 @@ columns equal in their first 63 bytes, which used to work. Relation containers a
 one junction table per field, even for two fields to the same related type; **BREAKING** (#738): it was
 `<Owner>_<Related>`, so an existing database renames each junction; colliding or >63-byte junction names
 are a compile error, `ModelM2MJunctionNamesValid<T>` on the `BaseStatement` constraint list; so is a
-self-referencing `many_to_many<>`, #1058, **BREAKING**, `ModelM2MNotSelfReferencing<T>` on the same list) or `[[= many_to_many_through<Model>]]` on a container
+self-referencing `many_to_many<>`, #1058, **BREAKING**, `ModelM2MNotSelfReferencing<T>` on the same list;
+so are two *different* models whose junction columns get one name — `Order{region, item_id}` + `Order_item`, `n1::Tag` +
+`n2::Tag` — #1066, **BREAKING** for SQLite-only columns equal in their first 63 bytes, `ModelM2MJunctionColumnsUnique<T>` on `SchemaStatement<T>`, the only place that creates a junction;
+the column rule is written only by `storm::meta::append_auto_junction_column_name`) or `[[= many_to_many_through<Model>]]` on a container
 member (`std::vector<T>`, `plf::hive<T>`, `vector<shared_ptr<T>>`). Not a column — invisible to
 CRUD; eager-loaded via `join<fields::T.field>()`, several relations per call via
 `join<fields::T.a, fields::T.b>()` (#392). The auto-junction `ON DELETE` defaults to CASCADE on both

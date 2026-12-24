@@ -205,7 +205,27 @@ for (const auto& s : *students) {
   `many_to_many_through<Model>` members are not checked (their table is the model's).
   The check is per model: a name can still collide across models (owner `A_b` + field
   `c` vs owner `A` + field `b_c`, or a model literally named `Student_courses`), and
-  junction column and index names are not length-checked.
+  a junction column or index name longer than 63 bytes is not rejected by itself.
+- **Junction columns must be distinct** (#1066, `ModelM2MJunctionColumnsUnique`). The columns are
+  named after the two models (`<table>_id`, or `<table>_<part>` per part of a composite key), so
+  two *different* models can produce one name twice, which used to fail at `CREATE TABLE`. It is
+  now a compile error when Storm creates the model's schema (`create_table_if_not_exists()`,
+  `create_table_sql()`, `storm_enable_migrations()`):
+
+  ```cpp
+  struct Order_item { [[= primary]] int id{}; };
+  struct Order {
+      [[= primary_part]] int region{};
+      [[= primary_part]] int item_id{};                     // "order_item_id"
+      [[= many_to_many<>]] std::vector<Order_item> extras;  // "order_item_id" again
+  };
+  ```
+
+  The same happens for one class name in two namespaces (`n1::Tag`, `n2::Tag`), for class names
+  that differ only in case, and for names equal in their first 63 bytes (checked on SQLite too:
+  **BREAKING** for a SQLite-only model whose junction columns differ only after byte 63).
+  Rename a model or a key part. `many_to_many_through<Model>` has no auto junction, so it also
+  avoids the `Order` clash, but not two models with one class name: those share one table too.
 - **BREAKING: a self-referencing `many_to_many<>` is a compile error** (#1058,
   `ModelM2MNotSelfReferencing`): both sides of the junction would get the same column names. See
   [Limitations](#limitations) for what to use instead.
@@ -313,10 +333,9 @@ auto members = QuerySet<Member>()
 
 - Self-referential m2m is rejected at compile time: `many_to_many<>` as soon as any
   statement uses the model (#1058), `many_to_many_through<Model>` when it is joined.
-  Two *different* models can still produce equal junction column names, which fails at
-  `CREATE TABLE` (#1066). Declare the link as an ordinary model with two FKs and query
-  that model instead. Unlike an auto junction, this example allows duplicate pairs and
-  its FKs do not cascade on delete:
+  Declare the link as an ordinary model with two FKs and query that model instead.
+  Unlike an auto junction, this example allows duplicate pairs and its FKs do not cascade
+  on delete:
 
   ```cpp
   struct Friendship {

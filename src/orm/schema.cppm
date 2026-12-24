@@ -746,28 +746,17 @@ export namespace storm::orm::schema {
         // S1448 method ceiling, and these need both sides' own BaseStatement, not
         // SchemaStatement<T>'s.
 
-        // Column-name writer for one junction side, part `Is`. Single-PK sides ignore
-        // `Is` entirely (they have exactly one part, index 0). The composite branch
-        // routes the part through append_unquoted_column_name (#422 — the unquoted form of
-        // append_column_name, since the whole junction column is quoted once), so an FK key part
-        // (`[[= storm::primary_part]][[= storm::fk<>]] Person warehouse` — the canonical
+        // Column-name writer for one junction side, part `Is` (0 for a single-column key).
+        // An FK key part (`[[= storm::primary_part]][[= storm::fk<>]] Person warehouse` — the canonical
         // association-table shape) emits "<Side>_warehouse_id", matching the column
         // append_junction_side_target_list names on the FK clause's target side.
         // Naming the bare member would produce a junction column referencing a column
         // that does not exist on the target.
         template <typename SideType, std::size_t Is, typename SqlT>
         consteval void append_junction_side_column_name(SqlT& sql, std::string_view side_name) {
-            using SideBase = storm::orm::statements::BaseStatement<SideType>;
-            // One identifier (#828): the parts are composed bare and quoted as a whole.
-            sql.append(storm::meta::identifier_quote);
-            storm::meta::append_identifier_text(sql, side_name);
-            if constexpr (SideBase::has_composite_pk_) {
-                sql.append("_");
-                storm::meta::append_unquoted_column_name(sql, SideBase::primary_key_members_[Is]);
-            } else {
-                sql.append("_id");
-            }
-            sql.append(storm::meta::identifier_quote);
+            storm::meta::append_auto_junction_column_name(
+                    sql, side_name, storm::orm::statements::BaseStatement<SideType>::primary_key_members_[Is]
+            );
         }
 
         // "<Side>_<part> <TYPE> NOT NULL" for one junction column. A junction column is
@@ -983,8 +972,10 @@ export namespace storm::orm::schema {
 
     // ModelIndexNamesValid sits here, not on BaseStatement: this class is the only place an
     // index name is emitted, so TUs that only query pay nothing for the check (#1026).
+    // ModelM2MJunctionColumnsUnique likewise: only this class creates a junction table (#1066).
     template <typename T>
-        requires storm::orm::statements::ModelIndexNamesValid<T>
+        requires storm::orm::statements::ModelIndexNamesValid<T> &&
+                 storm::orm::statements::ModelM2MJunctionColumnsUnique<T>
     class SchemaStatement : private storm::orm::statements::BaseStatement<T> {
         using Base = storm::orm::statements::BaseStatement<T>;
 
