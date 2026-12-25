@@ -91,6 +91,13 @@ export namespace storm::orm::statements {
             return t;
         }
 
+        // utilities::duration_rep_fits_column_v for the type of `member`, looking through std::optional<>.
+        consteval auto duration_rep_fits_column(std::meta::info member) -> bool {
+            return std::meta::extract<bool>(std::meta::substitute(
+                    ^^utilities::duration_rep_fits_column_v, {unwrap_optional_type(std::meta::type_of(member))}
+            ));
+        }
+
         // True iff the FK field type `fk_type` refers to an entity that has a primary key.
         // The info-value equivalent of the ValidForeignKey<FieldType> concept: unwrap an
         // optional<Related> to Related structurally (same pattern as fk_member_points_at),
@@ -401,6 +408,16 @@ export namespace storm::orm::statements {
             std::ranges::all_of(storm::meta::data_members_of_v<T>, [](std::meta::info m) consteval {
                 return !storm::meta::is_unsigned64_member(m) || meta::has_signed_storage_attr(m) ||
                        meta::has_full_unsigned_attr(m);
+            });
+
+    // Concept: every std::chrono::duration field of T has a rep whose counts all fit the column
+    // (#1065): double or float, or an integer that fits int64_t. A `long double` rep would lose
+    // precision, an unsigned 64-bit one would store counts above INT64_MAX as negative numbers (the
+    // #436 rule; no storage annotation applies to a duration, a signed rep is the alternative).
+    template <typename T>
+    concept ModelDurationRepValid =
+            std::ranges::all_of(storm::meta::data_members_of_v<T>, [](std::meta::info m) consteval {
+                return meta::duration_rep_fits_column(m);
             });
 
     // Concept: every FK field carrying fk<RefAction::SetNull> must be a nullable FK —

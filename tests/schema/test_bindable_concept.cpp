@@ -47,6 +47,9 @@ static_assert(BindableType<std::chrono::year_month_day>);
 static_assert(BindableType<std::chrono::system_clock::time_point>);
 static_assert(BindableType<std::chrono::seconds>);
 static_assert(BindableType<std::chrono::milliseconds>);
+static_assert(BindableType<std::chrono::duration<double>>);
+static_assert(BindableType<std::chrono::duration<float>>);
+static_assert(BindableType<std::chrono::duration<long double>>); // the type of the literal 1.5s
 
 // BLOB
 static_assert(BindableType<std::vector<std::uint8_t>>);

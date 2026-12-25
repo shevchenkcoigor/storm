@@ -582,7 +582,7 @@ old uniform `BIGINT` for every integer-stored field — SQLite's dynamic-typing 
 unchanged (PG-only). A signed N-byte source needs a same-or-wider signed PG width; an unsigned
 N-byte source needs one width class wider (its top half doesn't fit a same-width signed range), so
 `short`/1-byte types → `SMALLINT`, `int`/`unsigned short` → `INTEGER`, `int64_t`/`long`/`long long`/
-`unsigned int` → `BIGINT`. Enums and `std::chrono::duration` fields follow their underlying/`rep`
+`unsigned int` → `BIGINT`. Enums and integer-`rep` `std::chrono::duration` fields follow their underlying/`rep`
 type (`integer_width_of<T>`, recursive one level). **A DB-generated single-column integer PK is
 exempt** — `append_single_pk_column_def` hardcodes it to `BIGINT` (PG) regardless of the field's
 declared C++ width (every in-tree model spells its PK as plain `int`), so anything that MIRRORS
@@ -615,6 +615,13 @@ and a `where()`/`having()` operand is bound as the same zero-padded text via `no
 (#924) and must be an **unsigned** integer (`> 5U`; `> 5` is a compile error). `sum<>()` on a
 `full_unsigned` field is a compile error (`AllSummable`: its `int64_t` result cannot hold the values the
 annotation exists for); `avg`/`min`/`max` stay allowed, they return `double`.
+
+**Duration storage (#1065, BREAKING)**: a `std::chrono::duration` field is stored as its count in its own unit —
+an integer column for an integer `rep`, `REAL`/`DOUBLE PRECISION` (the column of the `rep` itself) for a `float`/
+`double` one, which used to be an integer column that cut the fraction. `is_integer_duration_v` /
+`is_floating_duration_v` (`value_bind.cppm`) pick the binder, reader, DDL type and `where()` operand. A `rep`
+whose counts might not fit (`long double`, unsigned 64-bit) is a compile error: `ModelDurationRepValid<T>` on
+the `BaseStatement` constraint list. NaN is as in a `double` field: `NULL` on SQLite, stored on PostgreSQL.
 
 **Bounded text length (`max_length<N>`) (#493)**: `[[= storm::max_length<50>]] std::string name` bounds a
 text column's length, **DB-enforced on every write path** — PG emits `VARCHAR(N)`, SQLite emits
@@ -694,10 +701,10 @@ must fit the column's type, checked by `OperandFitsColumn` (`where_operand.cppm`
 `bool` column — `bool` only, and no ordering/`between()`; enum column — the same enum; an FK member
 follows the related model's key, `std::optional<T>` follows `T`; `year_month_day` and
 `system_clock::time_point` columns — exactly their own type; `duration` column — a duration that converts
-without loss (`2min` into seconds, not `500ms`; no integers), bound as an `int64_t` count in the column's
-unit; `path` column — a path or text; BLOB column — nothing (`is_null()`/`is_not_null()` only); UUID column —
+without loss (`2min` into seconds, not `500ms`; no integers), bound as the count in the column's unit, `int64_t`
+or, for a floating `rep`, `double` (#1065); `path` column — a path or text; BLOB column — nothing (`is_null()`/`is_not_null()` only); UUID column —
 a UUID or text, not `nullptr`. Any other column type is rejected. `duration` and `path` have no `in()`
-(#863, #657) and use the existing integer/text variant arms. `OrderedColumnType` (same file) is the one rule for "has no ordering" (UUID, bool).
+(#863, #657) and use the existing integer/floating/text variant arms. `OrderedColumnType` (same file) is the one rule for "has no ordering" (UUID, bool).
 `like()`/`ilike()` are not covered (any single column). See
 [WHERE_CLAUSES.md](docs/guide/features/WHERE_CLAUSES.md#operand-types).
 

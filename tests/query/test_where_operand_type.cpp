@@ -258,6 +258,8 @@ static_assert(RejectsPlainValues<fields::OtFile.elapsed> && RejectsText<fields::
 static_assert(RejectsPlainValues<fields::OtFile.pause> && RejectsText<fields::OtFile.pause>);
 static_assert(RejectsOperand<fields::OtFile.elapsed, OtTimePoint>);
 static_assert(ComparesWithoutIn<fields::OtOther.fractional, std::chrono::milliseconds>);
+static_assert(ComparesWithoutIn<fields::OtOther.fractional, std::chrono::duration<float>>);
+static_assert(ComparesWithoutIn<fields::OtOther.fractional, std::chrono::duration<long double>>, "the literal 1.5s");
 
 // The bound count, evaluated at compile time: undefined behaviour in the conversion would not compile.
 using storm::orm::where::stored_duration_count;
@@ -284,15 +286,14 @@ static_assert(
         }) == OtLimits::max()
 );
 static_assert(stored_duration_count<std::chrono::seconds>(std::chrono::duration<char>{'a'}) == 97);
-static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{1.5}) == 1);
-static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{-1.5}) == -1);
-static_assert(stored_duration_count<OtFloatSecs>(OtMillis{2500}) == 2);
-static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{1e300}) == OtLimits::max());
-static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{0x1p63}) == OtLimits::max());
-static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{-0x1p63}) == OtLimits::min());
-static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{-OtFloats::infinity()}) == OtLimits::min());
-static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{OtFloats::quiet_NaN()}) == 0);
-static_assert(stored_duration_count<std::chrono::duration<float>>(OtFloatSecs{1e300}) == OtLimits::max());
+static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{1.5}) == 1.5);
+static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{-1.5}) == -1.5);
+static_assert(stored_duration_count<OtFloatSecs>(OtMillis{2500}) == 2.5);
+static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{1e300}) == 1e300);
+static_assert(stored_duration_count<OtFloatSecs>(OtFloatSecs{-OtFloats::infinity()}) == -OtFloats::infinity());
+static_assert(stored_duration_count<OtFloatSecs>(std::chrono::duration<long double>{0.1L}) == 0.1);
+static_assert(stored_duration_count<std::chrono::duration<float>>(OtFloatSecs{1e300}) == 1e300);
+static_assert(stored_duration_count<std::chrono::duration<float>>(OtMillis{100}) == static_cast<double>(0.1F));
 
 static_assert(ComparesWithoutIn<fields::OtFile.file, OtPath>);
 static_assert(ComparesWithoutIn<fields::OtFile.file, const char*>);
@@ -511,27 +512,23 @@ TYPED_TEST(WhereDurationPathTest, CoarseLimitsKeepEveryRowOfAFinerColumn) {
     EXPECT_EQ(this->names(fields::OtFile.precise < seconds::min()), OtNames{});
 }
 
-// A floating rep is stored as a whole count, so 1.5 and 2.5 are stored, and compared, as 1 and 2.
-TYPED_TEST(WhereDurationPathTest, FractionalDurationComparesAsTheStoredWholeCount) {
+// A floating rep is stored as a floating count (#1065). It used to be cut to 1 and 2.
+TYPED_TEST(WhereDurationPathTest, FractionalDurationComparesWithItsFraction) {
     using namespace std::chrono_literals;
     EXPECT_EQ(this->names(fields::OtFile.fractional == 1.5s), (OtNames{"ann"}));
-    EXPECT_EQ(this->names(fields::OtFile.fractional == 1s), (OtNames{"ann"}));
-    EXPECT_EQ(this->names(fields::OtFile.fractional == 2.5s), (OtNames{"bob", "cid"}));
-    EXPECT_EQ(this->names(fields::OtFile.fractional > 2.25s), OtNames{}) << "2.5s is stored as 2";
+    EXPECT_EQ(this->names(fields::OtFile.fractional == 1s), OtNames{});
+    EXPECT_EQ(this->names(fields::OtFile.fractional == 2.5s), (OtNames{"cid"}));
+    EXPECT_EQ(this->names(fields::OtFile.fractional > 2.25s), (OtNames{"cid"}));
     EXPECT_EQ(this->names(fields::OtFile.fractional > 1500ms), (OtNames{"bob", "cid"}));
 }
 
-// A floating count outside int64_t binds the nearest limit, and NaN binds 0, which no row here holds.
-TYPED_TEST(WhereDurationPathTest, FractionalDurationOutsideInt64BindsTheNearestLimit) {
+TYPED_TEST(WhereDurationPathTest, FractionalDurationOutsideInt64ComparesAsItIs) {
     const OtNames     all{"ann", "bob", "cid"};
     const OtFloatSecs huge{1e300};
-    const OtFloatSecs not_a_number{OtFloats::quiet_NaN()};
     EXPECT_EQ(this->names(fields::OtFile.fractional <= huge), all);
     EXPECT_EQ(this->names(fields::OtFile.fractional > huge), OtNames{});
     EXPECT_EQ(this->names(fields::OtFile.fractional >= -huge), all);
     EXPECT_EQ(this->names(fields::OtFile.fractional < -huge), OtNames{});
-    EXPECT_EQ(this->names(fields::OtFile.fractional == not_a_number), OtNames{});
-    EXPECT_EQ(this->names(fields::OtFile.fractional != not_a_number), all);
 }
 
 TYPED_TEST(WhereDurationPathTest, HavingTakesADuration) {
