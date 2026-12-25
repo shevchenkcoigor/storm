@@ -365,12 +365,10 @@ export namespace storm::orm::schema {
         // this, `ALTER TABLE ... ADD COLUMN <x> NOT NULL` is rejected on a
         // populated table ("Cannot add a NOT NULL column with default value NULL").
         // True when Owner can be default-constructed in a constant expression —
-        // the prerequisite for recovering a field's default value. Models with a
-        // non-literal member (e.g. an m2m `plf::hive<...>`/`std::vector<...>`
-        // field) are not literal types; their scalar defaults cannot be read at
-        // compile time, so they keep the no-DEFAULT shape (these are the
-        // relationship-bearing models, not the plain scalar tables that ALTER ADD
-        // COLUMN migrations target).
+        // the prerequisite for recovering a field's default value. One member without
+        // a constexpr default constructor (`plf::hive<...>`, `std::filesystem::path`)
+        // makes this false, and then no column of the model gets a DEFAULT. Members
+        // that merely allocate (`std::string`, `std::vector<...>`) are fine.
         template <typename Owner>
         constexpr bool owner_constexpr_constructible = requires { typename std::bool_constant<(Owner{}, true)>; };
 
@@ -392,7 +390,9 @@ export namespace storm::orm::schema {
             if constexpr (!std::meta::has_default_member_initializer(Member) || !owner_constexpr_constructible<Owner>) {
                 return;
             } else {
-                constexpr Owner def{};
+                // Not constexpr: a member that allocates (a string longer than the SSO
+                // buffer, a BLOB) may only live inside this evaluation (#730).
+                const Owner def{};
                 if constexpr (cls == Bool) {
                     append_bool_default<D>(col, def.[:Member:]);
                 } else if constexpr (cls == Integer) {
