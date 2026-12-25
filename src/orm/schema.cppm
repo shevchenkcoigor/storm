@@ -96,7 +96,7 @@ export namespace storm::orm::schema {
                 std::is_same_v<T, unsigned long> || std::is_same_v<T, long long> ||
                 std::is_same_v<T, unsigned long long> || std::is_same_v<T, signed char> ||
                 std::is_same_v<T, unsigned char> || std::is_same_v<T, char> || std::is_enum_v<T> ||
-                utilities::is_chrono_duration_v<T>;
+                utilities::is_integer_duration_v<T>;
 
         template <typename T>
         constexpr bool is_text_source_v = std::is_same_v<T, std::string> || std::is_same_v<T, std::string_view> ||
@@ -115,6 +115,8 @@ export namespace storm::orm::schema {
                 return Bool;
             } else if constexpr (is_integer_source_v<T>) {
                 return Integer;
+            } else if constexpr (utilities::is_floating_duration_v<T>) {
+                return storage_class_of<typename T::rep>(); // a floating count (#1065)
             } else if constexpr (std::is_same_v<T, double>) {
                 return Double;
             } else if constexpr (std::is_same_v<T, float>) {
@@ -365,12 +367,10 @@ export namespace storm::orm::schema {
         // this, `ALTER TABLE ... ADD COLUMN <x> NOT NULL` is rejected on a
         // populated table ("Cannot add a NOT NULL column with default value NULL").
         // True when Owner can be default-constructed in a constant expression —
-        // the prerequisite for recovering a field's default value. Models with a
-        // non-literal member (e.g. an m2m `plf::hive<...>`/`std::vector<...>`
-        // field) are not literal types; their scalar defaults cannot be read at
-        // compile time, so they keep the no-DEFAULT shape (these are the
-        // relationship-bearing models, not the plain scalar tables that ALTER ADD
-        // COLUMN migrations target).
+        // the prerequisite for recovering a field's default value. One member without
+        // a constexpr default constructor (`plf::hive<...>`, `std::filesystem::path`)
+        // makes this false, and then no column of the model gets a DEFAULT. Members
+        // that merely allocate (`std::string`, `std::vector<...>`) are fine.
         template <typename Owner>
         constexpr bool owner_constexpr_constructible = requires { typename std::bool_constant<(Owner{}, true)>; };
 
@@ -384,6 +384,15 @@ export namespace storm::orm::schema {
             }
         }
 
+        // The number a numeric column stores for `value`: the count of a duration, any other value itself.
+        template <typename V> consteval auto stored_number(const V& value) {
+            if constexpr (utilities::is_chrono_duration_v<V>) {
+                return value.count();
+            } else {
+                return value;
+            }
+        }
+
         template <typename Owner, std::meta::info Member, Dialect D, typename SqlT>
         consteval void append_default_clause(SqlT& col) {
             using enum StorageClass;
@@ -392,15 +401,17 @@ export namespace storm::orm::schema {
             if constexpr (!std::meta::has_default_member_initializer(Member) || !owner_constexpr_constructible<Owner>) {
                 return;
             } else {
-                constexpr Owner def{};
+                // Not constexpr: a member that allocates (a string longer than the SSO
+                // buffer, a BLOB) may only live inside this evaluation (#730).
+                const Owner def{};
                 if constexpr (cls == Bool) {
                     append_bool_default<D>(col, def.[:Member:]);
                 } else if constexpr (cls == Integer) {
                     col.append(" DEFAULT ");
-                    append_signed(col, static_cast<std::int64_t>(def.[:Member:]));
+                    append_signed(col, static_cast<std::int64_t>(stored_number(def.[:Member:])));
                 } else if constexpr (cls == Double || cls == Float) {
                     col.append(" DEFAULT ");
-                    append_double(col, static_cast<double>(def.[:Member:]));
+                    append_double(col, static_cast<double>(stored_number(def.[:Member:])));
                 } else if constexpr (cls == Text) {
                     col.append(" DEFAULT ");
                     append_sql_text(col, std::string_view{def.[:Member:]});

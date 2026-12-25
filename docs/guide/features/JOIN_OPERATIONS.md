@@ -204,8 +204,11 @@ for (const auto& s : *students) {
   accepted or rejected the same way on both backends. Rename the member to fix it;
   `many_to_many_through<Model>` members are not checked (their table is the model's).
   The check is per model: a name can still collide across models (owner `A_b` + field
-  `c` vs owner `A` + field `b_c`, or a model literally named `Student_courses`), and
-  a junction column or index name longer than 63 bytes is not rejected by itself.
+  `c` vs owner `A` + field `b_c`, or a model literally named `Student_courses`). Only the
+  schema generator of `storm_enable_migrations()` sees every model, so only there is it a
+  compile error (#1059, see [MIGRATIONS.md](../reference/MIGRATIONS.md#table-names-must-be-distinct-1059)).
+  Without the generator it is not detected: `create_table_if_not_exists()` silently skips
+  the second table. A junction column or index name longer than 63 bytes is not rejected by itself.
 - **Junction columns must be distinct** (#1066, `ModelM2MJunctionColumnsUnique`). The columns are
   named after the two models (`<table>_id`, or `<table>_<part>` per part of a composite key), so
   two *different* models can produce one name twice, which used to fail at `CREATE TABLE`. It is

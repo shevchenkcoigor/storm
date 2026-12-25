@@ -327,8 +327,8 @@ The ~1% difference from direct calls is acceptable for full database abstraction
    only members (no namespace) and is included inside a class template's body, where those members
    used to be written (`select_query.hpp`). All imports stay in the parent, with no `#pragma once` and an entry in
    `scripts/tidy/clang_tidy_skiplist.py` (it cannot parse standalone). Map it to its parent in
-   `FRAGMENT_PARENTS` there too: `run_clang_tidy.py --diff` then lints the fragment's staged lines
-   through the parent's compile command, and `check_orm_backend_imports.py` scans `.hpp` under
+   `FRAGMENT_PARENTS` there too: `run_clang_tidy.py` then lints the fragment through the parent's
+   compile command (`--diff` its changed lines, `--full`/`--all` the whole file), and `check_orm_backend_imports.py` scans `.hpp` under
    `src/orm/` like any `.cppm`. A fragment holds no `#include` and no `import` (in the purview, a
    header would be attached to the named module) and opens with an `#error` guard on a macro the
    parent `#define`s just before including it, so a stray `#include` elsewhere fails with one

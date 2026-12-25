@@ -192,6 +192,10 @@ QuerySet<TimestampedRecord>()
     .execute();          // UPDATE ... SET name=?, updated_at=? WHERE id=?
 ```
 
+Listing the `auto_update` field explicitly changes nothing: it is still written once and
+stamped `now()`, and **the value in the prototype object is ignored** (same for
+`update_all<...>()`).
+
 A **primary-key** member may not carry `auto_create` or `auto_update` (#511) — an
 auto-stamped key would be rewritten by the very statement matching on it. This is a
 compile-time error (`ModelTimestampPkValid`), and it covers composite `primary_part`
@@ -505,6 +509,11 @@ calls `commit()` anyway, the backends differ: SQLite undoes only the failed stat
 the rest, while PostgreSQL has aborted the whole transaction, so `commit()` (and
 `storm::transaction()`) returns an error and nothing is stored (#1075). A raw
 `conn->execute("COMMIT")` does not detect this and reports success.
+
+**A transaction ended behind the guard.** If a raw `conn->execute("ROLLBACK")` or
+`conn->execute("COMMIT")` ends the transaction while the guard is live, the guard's `commit()`
+returns an error on both backends (#1080). After a raw `ROLLBACK` the earlier writes are lost;
+after a raw `COMMIT` they are stored although `commit()` fails. Statements run after it, before `commit()`, are stored immediately, outside any transaction. End the transaction only through the guard.
 
 ## Performance Optimization Tips
 

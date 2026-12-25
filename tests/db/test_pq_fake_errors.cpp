@@ -990,6 +990,7 @@ namespace {
     TEST_F(PgConnectionAccessorTest, TransactionCommandsReturnTheExecError) {
         auto conn = open_test_conn();
         ASSERT_TRUE(conn.has_value());
+        ASSERT_TRUE(conn->begin_transaction().has_value()); // COMMIT is sent only in a transaction (#1080)
         FakePqConfig::exec_status(PGRES_FATAL_ERROR);
         FakePqConfig::error_message("server closed the connection");
 
@@ -1006,6 +1007,7 @@ namespace {
     TEST_F(PgConnectionAccessorTest, TransactionCommandsReportANullResult) {
         auto conn = open_test_conn();
         ASSERT_TRUE(conn.has_value());
+        ASSERT_TRUE(conn->begin_transaction().has_value()); // COMMIT is sent only in a transaction (#1080)
         FakePqConfig::exec_returns_null();
         FakePqConfig::error_message("out of memory");
 
@@ -1083,6 +1085,37 @@ namespace {
             EXPECT_FALSE(conn->in_transaction());
             // Usable again, and the INSERT was discarded: the division fails if a row is left.
             EXPECT_TRUE(conn->execute("SELECT 1 / (CASE WHEN count(*) = 0 THEN 1 ELSE 0 END) FROM test").has_value());
+        }
+    }
+
+    // #1080: the transaction was ended behind the guard. The server would answer this COMMIT with
+    // PGRES_COMMAND_OK and a warning, so it must not be sent. Nothing is faked.
+    TEST_F(PgConnectionAccessorTest, TransactionGuardCommitOfEndedTransactionFails) {
+        auto opened = open_test_conn();
+        ASSERT_TRUE(opened.has_value());
+        auto conn = std::make_shared<FakeConn>(std::move(*opened));
+
+        for (const std::string_view ending : {"ROLLBACK", "COMMIT"}) {
+            SCOPED_TRACE(ending);
+            const int calls_before = FakePqConfig::get_exec_call_count();
+            {
+                auto txn = storm::begin(conn);
+                ASSERT_TRUE(txn.has_value());
+                ASSERT_TRUE(conn->execute(ending).has_value());
+
+                auto result = txn->commit();
+                EXPECT_FALSE(result.has_value());
+                if (!result.has_value()) {
+                    EXPECT_EQ(result.error().code(), PGRES_FATAL_ERROR);
+                    EXPECT_TRUE(result.error().message().contains("no transaction is active"))
+                            << result.error().message();
+                }
+                EXPECT_EQ(FakePqConfig::get_last_exec_query(), "ROLLBACK");
+            }
+            // BEGIN, the raw command, the guard's one ROLLBACK (a no-op with a warning here).
+            EXPECT_EQ(FakePqConfig::get_exec_call_count() - calls_before, 3);
+            EXPECT_EQ(PQtransactionStatus(conn->get()), PQTRANS_IDLE);
+            EXPECT_FALSE(conn->in_transaction());
         }
     }
 
@@ -1426,6 +1459,32 @@ namespace {
         auto results = qs.offset(5).select().execute();
         ASSERT_TRUE(results.has_value());
         EXPECT_EQ(results->size(), 2U);
+    }
+
+    // #1076: prepare_cached() allocates on a cache miss. A std::bad_alloc from it must come
+    // back as an Error, not terminate the process, on every noexcept statement path.
+    TEST_F(PgOrmInsertReturningTest, PrepareOomReturnsErrorOnNoexceptPaths) {
+        PgQuerySet                      qs;
+        std::vector<MockPgPerson> const people = {
+                {.id = 1, .name = "Alice", .age = 30},
+                {.id = 2, .name = "Bob", .age = 25},
+        };
+        const auto expect_oom_is_error = [](std::string_view path, const auto& run) {
+            FakePqConfig::prepare_throws_after(1);
+            auto failed = run();
+            ASSERT_FALSE(failed.has_value()) << path;
+            EXPECT_EQ(failed.error().message(), "out of memory preparing statement") << path;
+            EXPECT_FALSE(FakeDefault::get()->in_transaction()) << path;
+            // The server's own view: anything else means the BEGIN was never rolled back.
+            EXPECT_EQ(PQtransactionStatus(FakeDefault::get()->get()), PQTRANS_IDLE) << path;
+
+            auto retried = run();
+            EXPECT_TRUE(retried.has_value()) << path << ": " << retried.error().message();
+        };
+
+        expect_oom_is_error("insert", [&] { return qs.insert(people[0]).execute(); });
+        expect_oom_is_error("batch update", [&] { return qs.update(std::span{people}).execute(); });
+        expect_oom_is_error("erase", [&] { return qs.erase(people[0]).execute(); });
     }
 
     // QuerySet::reset(): clearing query state must leave the QuerySet usable.

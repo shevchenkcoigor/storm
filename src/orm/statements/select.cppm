@@ -629,8 +629,10 @@ export namespace storm::orm::statements {
         // returned statement.
         [[nodiscard]] auto prepare_clause_sql(M2MClauseSqlFn build_fn, const QueryClauses& c) noexcept
                 -> std::expected<Statement*, Error> {
-            std::string sql  = build_fn(c.where_expr, c.order_by_wrapper, c.limit, c.offset);
-            auto        prep = conn_->prepare_cached(sql);
+            // The SQL is built inside the helper, whose try also covers that allocation (#1076).
+            auto prep = storm::db::prepare_cached_noexcept(*conn_, [&] {
+                return build_fn(c.where_expr, c.order_by_wrapper, c.limit, c.offset);
+            });
             if (!prep) {
                 return std::unexpected(prep.error());
             }

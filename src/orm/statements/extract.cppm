@@ -70,9 +70,10 @@ export namespace storm::orm::statements {
         // very same C++ type as a signed_storage member — see BaseStatement's
         // member_pg_binary_safe.
         //
-        // Enums and chrono durations are SMALLINT/INTEGER/BIGINT on PostgreSQL
-        // (width-matched to their underlying/rep type, #603) and would decode
-        // correctly, but are left out of Phase 1's tested surface.
+        // Enums and chrono durations are stored as their underlying/rep type on
+        // PostgreSQL (SMALLINT/INTEGER/BIGINT, #603, or REAL/DOUBLE PRECISION for a
+        // floating rep, #1065) and would decode correctly, but are left out of
+        // Phase 1's tested surface.
         template <typename FT>
         static constexpr bool is_pg_binary_safe_v =
                 std::is_same_v<FT, bool> || is_int_stored_v<FT> || is_int64_stored_v<FT> || is_floating_stored_v<FT> ||
@@ -213,7 +214,9 @@ export namespace storm::orm::statements {
                 return extract_enum<FieldType>(stmt, col_idx);
             } else if constexpr (is_floating_stored_v<FieldType>) {
                 return extract_floating_like<FieldType>(stmt, col_idx);
-            } else if constexpr (utilities::is_chrono_duration_v<FieldType>) {
+            } else if constexpr (utilities::is_floating_duration_v<FieldType>) {
+                return FieldType{extract_floating_like<typename FieldType::rep>(stmt, col_idx)};
+            } else if constexpr (utilities::is_integer_duration_v<FieldType>) {
                 return FieldType{static_cast<typename FieldType::rep>(stmt->extract_int64(col_idx))};
             } else if constexpr (is_text_stored_v<FieldType>) {
                 return extract_text_like<FieldType>(stmt, col_idx);

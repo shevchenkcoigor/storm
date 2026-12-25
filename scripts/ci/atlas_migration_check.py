@@ -127,7 +127,8 @@ def foreign_key_problems(sql):
     created = []
     keys = set()
     problems = []
-    for table, parent in re.findall(r'^CREATE TABLE "([^"]+)" \(| REFERENCES "([^"]+)"\(', sql, re.MULTILINE):
+    pattern = r'(?:^CREATE TABLE "([^"]+)" \()|(?: REFERENCES "([^"]+)"\()'
+    for table, parent in re.findall(pattern, sql, re.MULTILINE):
         if table:
             created.append(table)
             continue

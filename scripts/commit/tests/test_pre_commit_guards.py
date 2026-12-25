@@ -162,9 +162,10 @@ class TriggerTest(unittest.TestCase):
 
     def test_workflow_edit_triggers_the_digest_check_and_the_tidy_pr_step_check(self):
         # ci.yml pins the storm-ci image AND carries the per-PR clang-tidy step (#910) AND the fuzz job (#531)
-        # AND the coverage build command (#960).
+        # AND the coverage build command (#960) AND the nightly alert job (#720).
         self.assertEqual(sorted(names(pcg.triggered_guards([".github/workflows/ci.yml"]))),
-                         ["clang-tidy PR step", "coverage gate", "fuzz CI job", "storm-ci digest pins"])
+                         ["clang-tidy PR step", "coverage gate", "fuzz CI job", "nightly red alert",
+                          "storm-ci digest pins"])
 
     def test_fuzz_job_guard_triggers_on_every_file_its_self_test_reads(self):
         # The fuzz job's harness list must match fuzz/CMakeLists.txt (#531), and its self-test
@@ -172,6 +173,13 @@ class TriggerTest(unittest.TestCase):
         for staged in (".github/workflows/ci.yml", "fuzz/CMakeLists.txt", "scripts/ci/tests/test_fuzz_job.py",
                        "scripts/ci/tests/test_tidy_pr_step.py"):
             self.assertIn("fuzz CI job", names(pcg.triggered_guards([staged])), staged)
+
+    def test_nightly_alert_guard_triggers_on_every_file_its_self_test_reads(self):
+        # The nightly alert job (#720) is pinned in ci.yml, its helper and self-test, and the
+        # self-test borrows the workflow helpers of test_tidy_pr_step.py.
+        for staged in (".github/workflows/ci.yml", "scripts/ci/nightly_alert.py",
+                       "scripts/ci/tests/test_nightly_alert.py", "scripts/ci/tests/test_tidy_pr_step.py"):
+            self.assertIn("nightly red alert", names(pcg.triggered_guards([staged])), staged)
 
     def test_hooks_path_guards_trigger_on_the_files_they_protect(self):
         # Both writers of core.hooksPath (#651, #995): the module and the root include.

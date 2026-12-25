@@ -35,7 +35,8 @@ namespace fake_pq {
         // PQprepare: null result, failed status, or null on the Nth call (1-based).
         bool               prepare_null = false;
         std::optional<int> prepare_status;
-        int                prepare_fail_on = -1;
+        int                prepare_fail_on  = -1;
+        int                prepare_throw_on = -1; // throw std::bad_alloc (#1076)
 
         // PQexecPrepared: failed status.
         std::optional<int> exec_prepared_status;
@@ -95,8 +96,13 @@ namespace fake_pq {
             }
             return plan.consume_input_result ? *plan.consume_input_result : real;
         }
-        static auto prepare(PGconn* conn, const char* stmt_name, const char* query) noexcept -> PGresult* {
+        // Not noexcept, unlike the real call: the armed throw stands in for the std::bad_alloc
+        // that prepare_cached() itself can raise on a cache miss (#1076).
+        static auto prepare(PGconn* conn, const char* stmt_name, const char* query) -> PGresult* {
             ++plan.prepare_calls;
+            if (plan.prepare_throw_on == plan.prepare_calls) {
+                throw std::bad_alloc{};
+            }
             plan.last_prepare_query = query;
             plan.last_prepare_name  = stmt_name;
             if (plan.prepare_fail_on == plan.prepare_calls || plan.prepare_null) {
@@ -166,6 +172,10 @@ namespace fake_pq {
         }
         static auto prepare_fails_on_call(int call) -> void {
             FakePqApi::plan.prepare_fail_on = call;
+        }
+        // The Nth prepare from now throws std::bad_alloc, once.
+        static auto prepare_throws_after(int calls) -> void {
+            FakePqApi::plan.prepare_throw_on = FakePqApi::plan.prepare_calls + calls;
         }
         static auto exec_prepared_status(int status) -> void {
             FakePqApi::plan.exec_prepared_status = status;

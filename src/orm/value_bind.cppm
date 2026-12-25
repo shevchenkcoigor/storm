@@ -287,27 +287,50 @@ export namespace storm::orm::utilities {
         return stmt.bind_blob(param_index, value.data(), value.size());
     }
 
+    template <typename T> constexpr bool is_floating_source_v = std::is_same_v<T, double> || std::is_same_v<T, float>;
+
+    // A std::chrono::duration column holds the count in its own unit: an integer for an integer rep,
+    // a floating number for a floating one (#1065). The long double of the literal 1.5s is bound as a
+    // double: it is an operand only, duration_rep_fits_column_v keeps it out of a column.
+    template <typename T> constexpr bool is_integer_duration_v = false;
+    template <typename Rep, typename Period>
+    constexpr bool is_integer_duration_v<std::chrono::duration<Rep, Period>> = is_integer_source_v<Rep>;
+
+    template <typename T> constexpr bool is_floating_duration_v = false;
+    template <typename Rep, typename Period>
+    constexpr bool is_floating_duration_v<std::chrono::duration<Rep, Period>> = std::is_floating_point_v<Rep>;
+
+    // False for a duration that cannot be a COLUMN because some count does not fit the stored type:
+    // long double, or an unsigned 64-bit rep, whose upper half would become a negative int64_t.
+    // True for every other type.
+    template <typename T> constexpr bool duration_rep_fits_column_v = true;
+    template <typename Rep, typename Period>
+    constexpr bool duration_rep_fits_column_v<std::chrono::duration<Rep, Period>> =
+            is_floating_source_v<Rep> ||
+            (is_integer_source_v<Rep> && (std::is_signed_v<Rep> || sizeof(Rep) < sizeof(std::int64_t)));
+
     template <typename T>
     constexpr bool is_chrono_text_v =
             std::is_same_v<T, std::chrono::year_month_day> || std::is_same_v<T, std::chrono::system_clock::time_point>;
 
     // Bind a chrono value. Date/datetime go through stmt.bind_text with the canonical
-    // serialisation; durations get bound as the raw integer count.
+    // serialisation; durations get bound as the raw count, integer or floating like their rep.
     template <typename T, typename StmtType, typename ErrorType>
     [[nodiscard]] auto bind_chrono(StmtType& stmt, int param_index, const T& value) -> std::expected<void, ErrorType> {
         if constexpr (std::is_same_v<T, std::chrono::year_month_day>) {
             return stmt.bind_text(param_index, std::string_view{chrono_conv::ymd_to_string(value)});
         } else if constexpr (std::is_same_v<T, std::chrono::system_clock::time_point>) {
             return stmt.bind_text(param_index, std::string_view{chrono_conv::tp_to_string(value)});
+        } else if constexpr (is_floating_duration_v<T>) {
+            return stmt.bind_double(param_index, static_cast<double>(value.count()));
         } else {
-            static_assert(is_chrono_duration_v<T>, "bind_chrono: caller must pre-check storage class");
+            static_assert(is_integer_duration_v<T>, "bind_chrono: caller must pre-check storage class");
             return stmt.bind_int64(param_index, static_cast<std::int64_t>(value.count()));
         }
     }
 
-    template <typename T> constexpr bool is_chrono_source_v = is_chrono_text_v<T> || is_chrono_duration_v<T>;
-
-    template <typename T> constexpr bool is_floating_source_v = std::is_same_v<T, double> || std::is_same_v<T, float>;
+    template <typename T>
+    constexpr bool is_chrono_source_v = is_chrono_text_v<T> || is_integer_duration_v<T> || is_floating_duration_v<T>;
 
     template <typename T, typename StmtType, typename ErrorType>
     [[nodiscard]] auto bind_floating_like(StmtType& stmt, int param_index, T value) -> std::expected<void, ErrorType> {

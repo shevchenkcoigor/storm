@@ -17,7 +17,8 @@ unsigned N-byte source needs one size class wider (its top half doesn't fit a sa
 signed range). `short`/`signed char`/`unsigned char`/`char` (1-byte types fit `SMALLINT`
 regardless of signedness) map to `SMALLINT`; `int`/`unsigned short` map to `INTEGER`; `int64_t`/`long`/`long long`/
 `unsigned int` map to `BIGINT`. Enums and `std::chrono::duration` fields follow their
-underlying/`rep` type. SQLite's mapping is unchanged — this is PG-only.
+underlying/`rep` type (a floating `rep` is a floating column, see
+[Durations](#durations-stdchronoduration)). SQLite's mapping is unchanged — this is PG-only.
 
 An enum is bound, filtered and extracted 64-bit (`bind_int64`/`extract_int64`) whenever its
 underlying type's range does not fit `int`: any type wider than `int`, and a 32-bit
@@ -121,6 +122,39 @@ struct Measurement {
     float approximate_value;
 };
 ```
+
+## Durations (`std::chrono::duration`)
+
+A duration is stored as its `count()`, in the unit of the field, in the column its `rep` gets:
+
+| Field | SQLite Type | PostgreSQL Type | `1.5 s` is stored as |
+|-------|-------------|-----------------|----------------------|
+| integer `rep` (`std::chrono::seconds`, `milliseconds`, …) | INTEGER | by the width of the `rep` | `1500` in a `milliseconds` field |
+| `std::chrono::duration<double>` | REAL | DOUBLE PRECISION | `1.5` |
+| `std::chrono::duration<float>` | REAL | REAL | `1.5` |
+
+```cpp
+struct Track {
+    [[= storm::primary]] int id;
+    std::chrono::duration<double>        length; // 1.5s is stored as 1.5
+    std::optional<std::chrono::seconds>  pause;  // 2min is stored as 120
+};
+```
+
+**BREAKING** (#1065): a floating `rep` used to be stored in an integer column, and every write cut the
+fraction (`1.5s` was read back as `1s`). An existing table has to be migrated to the new column type:
+PostgreSQL, and a SQLite `STRICT` table, reject a fractional value in the old integer column.
+
+Any other `rep` is a compile-time error (`ModelDurationRepValid<T>`, a `BaseStatement<T>` constraint),
+because a count might not fit the column: `long double`, and the unsigned 64-bit types — use a signed
+`rep` there, the `storm::signed_storage` / `storm::full_unsigned` annotations do not apply to a duration.
+Also **BREAKING** (#1065): both used to compile.
+
+A floating default is written into the DDL with 6 fractional digits, as for a `double` field, so
+`duration<double> tick{2.5e-7}` gets `DEFAULT 0.0`. Storm's own `insert()` always binds the value.
+
+NaN behaves as in a `double` field: PostgreSQL stores it, while SQLite has no NaN and writes `NULL`, so
+a field that is not `std::optional` fails its `NOT NULL` constraint.
 
 ## Boolean Type
 
@@ -813,7 +847,7 @@ it back. A **narrower** set is **filterable in a WHERE clause** (`fields::T.fiel
 type must have a variant arm to be filtered on (#407). Temporal types
 (`year_month_day`, `system_clock::time_point`) and `storm::UUID` are both persistable **and**
 filterable. `std::chrono::duration` (as its count) and `std::filesystem::path` (as text) use
-the integer and text arms, without `.in(…)` (#1049); BLOB is persistable but **not** filterable. A `std::optional<T>` column is filterable exactly when `T` is — the operand
+the integer or floating and text arms, without `.in(…)` (#1049); BLOB is persistable but **not** filterable. A `std::optional<T>` column is filterable exactly when `T` is — the operand
 type is the UNWRAPPED `T`, since the variant has no optional arm (#625) — and a NULL row never
 matches `==` or `.in(…)`; use `is_null()` to reach it. A type without an arm is rejected at the
 call site, not hard-errored. See the full filterability table in
@@ -863,7 +897,6 @@ from what actually binds.
 
 Planned additions:
 - `std::chrono::time_point` (as INTEGER or TEXT)
-- `std::chrono::duration` (as INTEGER)
 - `std::filesystem::path` (as TEXT)
 - Custom types via user-defined conversions
 - `std::span<uint8_t>` for BLOB (non-owning)

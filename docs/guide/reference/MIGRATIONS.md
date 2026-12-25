@@ -113,6 +113,24 @@ schema. The next `makemigrations` for a model with a `many_to_many<>` member the
 (`create_table_if_not_exists()`), applying the migration to that database fails because the
 table exists; edit the migration to `CREATE TABLE IF NOT EXISTS` and run `migrate-hash`.
 
+### Table names must be distinct (#1059)
+
+The schema binary does not compile when two tables of the namespace get the same name:
+
+```cpp
+struct Article      { [[= primary]] int id{}; [[= many_to_many<>]] std::vector<Tag> tags; };
+struct Article_tags { [[= primary]] int id{}; std::string note; };
+// error: static assertion failed: table "article_tags" is created by both
+//        many_to_many<> member Article::tags and model Article_tags
+```
+
+Model tables and automatic junction tables are compared as the database stores them: lowercased
+and cut to 63 bytes (the PostgreSQL limit, applied for SQLite too). Rename the model or the member.
+
+Only the schema binary knows the whole model list, so a project that does not use
+`storm_enable_migrations()` gets no error: `create_table_if_not_exists()` silently skips the
+second table.
+
 ### Column Defaults and `ADD COLUMN` on Populated Tables
 
 A non-nullable scalar/text field with a C++ default member initializer emits a
@@ -126,7 +144,8 @@ and string types (not just `bool` — that was the original #344 scope):
 | `double rate{0.0};`        | `rate REAL NOT NULL DEFAULT 0.0`         | `rate DOUBLE PRECISION NOT NULL DEFAULT 0.0`     |
 | `std::string status{"new"};` | `status TEXT NOT NULL DEFAULT 'new'`   | `status TEXT NOT NULL DEFAULT 'new'`             |
 
-Text defaults are SQL-escaped (embedded `'` is doubled: `"O'Brien"` → `DEFAULT 'O''Brien'`).
+Text defaults are SQL-escaped (embedded `'` is doubled: `"O'Brien"` → `DEFAULT 'O''Brien'`)
+and are not limited to short strings; a very long one (thousands of characters) can hit the compiler's constexpr step limit, which is a compile error.
 
 This matters for migrations: `ALTER TABLE ... ADD COLUMN <x> NOT NULL` is
 **rejected by SQLite on a table that already has rows** ("Cannot add a NOT NULL
@@ -154,10 +173,10 @@ model. **Reflection cannot distinguish `int x{};` from `int x = 0;`** — both r
 `DEFAULT` too (e.g. `int age{};` → `DEFAULT 0`). A field with **no** initializer
 at all (`int x;`) gets no `DEFAULT`. Nullable (`std::optional<T>`), date, BLOB, and
 UUID columns are never given a `DEFAULT`; a non-nullable column of one of those
-types needs a server-side default in a hand-edited migration. Models that are not
-literal types (e.g. those with a many-to-many `plf::hive`/`std::vector` member)
-cannot have their scalar defaults read at compile time, so their columns keep the
-no-`DEFAULT` shape.
+types needs a server-side default in a hand-edited migration. If the model cannot be
+default-constructed in a constant expression, because it has a `plf::hive` or
+`std::filesystem::path` member, none of its columns gets a `DEFAULT`. `std::string`
+and `std::vector` members do not have this effect.
 
 ### Primary Key DDL — plain `INTEGER PRIMARY KEY` by default (#379, breaking)
 

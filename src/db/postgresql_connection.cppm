@@ -244,6 +244,11 @@ export namespace storm::db::postgresql {
                               "COMMIT refused: a statement in the transaction failed or did not finish, roll it back"}
                 );
             }
+            // #1080: the transaction was ended behind the guard (a raw ROLLBACK or COMMIT). The server
+            // answers this COMMIT with PGRES_COMMAND_OK and only a warning; SQLite returns an error.
+            if (state == PQTRANS_IDLE) {
+                return std::unexpected(Error{PGRES_FATAL_ERROR, "COMMIT refused: no transaction is active"});
+            }
             return run_command("COMMIT");
         }
         [[nodiscard]] auto rollback_transaction() noexcept -> std::expected<void, Error> {

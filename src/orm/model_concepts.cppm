@@ -3,7 +3,7 @@ module;
 // Model-validation concepts and the reflection helpers they rest on, split out of
 // storm_orm_statements_base so code that only needs to ask "is this a valid model?"
 // (storm_model, concept tests) does not import the whole statement hub. Depends only on
-// the dependency-free leaves (field_attr, indexes, relation_meta, utilities); base.cppm
+// the dependency-free leaves (field_attr, indexes, reflection_cache, relation_meta, utilities); base.cppm
 // re-exports this module, so every statement module keeps seeing these names unchanged.
 
 #ifdef STORM_CLANG_TIDY
@@ -17,6 +17,7 @@ import storm_std_meta;
 
 import storm_orm_field_attr;
 import storm_orm_indexes; // indexes_t<T> — read by ModelIndexNamesValid (#1026)
+import storm_orm_reflection_cache;
 import storm_orm_relation_meta;
 import storm_orm_utilities;
 
@@ -88,6 +89,13 @@ export namespace storm::orm::statements {
                 return std::meta::dealias(std::meta::template_arguments_of(t)[0]);
             }
             return t;
+        }
+
+        // utilities::duration_rep_fits_column_v for the type of `member`, looking through std::optional<>.
+        consteval auto duration_rep_fits_column(std::meta::info member) -> bool {
+            return std::meta::extract<bool>(std::meta::substitute(
+                    ^^utilities::duration_rep_fits_column_v, {unwrap_optional_type(std::meta::type_of(member))}
+            ));
         }
 
         // True iff the FK field type `fk_type` refers to an entity that has a primary key.
@@ -285,9 +293,11 @@ export namespace storm::orm::statements {
         // reason to constrain its target's PK type. Single-level, like its sibling — the
         // target's own PK only, never recursing into the target's FKs, so a self- or
         // mutually-referential model still terminates in one step.
-        consteval auto valid_fk_key_target(std::meta::info fk_type) -> bool {
-            const std::meta::info target = unwrap_optional_type(fk_type);
-            for (auto m : std::meta::nonstatic_data_members_of(target, std::meta::access_context::unchecked())) {
+        //
+        // Target is a template parameter, not an info: clang-p2996 crashes reading the
+        // members of a type an FK member names through a using-declaration (#1034).
+        template <typename Target> consteval auto fk_key_target_valid() -> bool {
+            for (const std::meta::info m : storm::meta::data_members_of_v<Target>) {
                 if (storm::meta::is_primary_part_member(m)) {
                     return false; // composite-keyed target: bind_one_pk_part binds only 1 column
                 }
@@ -296,6 +306,11 @@ export namespace storm::orm::statements {
                 }
             }
             return false; // no PK at all — the same verdict valid_fk_target would give
+        }
+        template <typename Target> inline constexpr bool fk_key_target_valid_v = fk_key_target_valid<Target>();
+
+        consteval auto valid_fk_key_target(std::meta::info fk_type) -> bool {
+            return storm::meta::memoised<bool>(^^fk_key_target_valid_v, {unwrap_optional_type(fk_type)});
         }
 
         // True iff `member` is a well-typed COMPOSITE primary-key part (#517). The #505
@@ -393,6 +408,16 @@ export namespace storm::orm::statements {
             std::ranges::all_of(storm::meta::data_members_of_v<T>, [](std::meta::info m) consteval {
                 return !storm::meta::is_unsigned64_member(m) || meta::has_signed_storage_attr(m) ||
                        meta::has_full_unsigned_attr(m);
+            });
+
+    // Concept: every std::chrono::duration field of T has a rep whose counts all fit the column
+    // (#1065): double or float, or an integer that fits int64_t. A `long double` rep would lose
+    // precision, an unsigned 64-bit one would store counts above INT64_MAX as negative numbers (the
+    // #436 rule; no storage annotation applies to a duration, a signed rep is the alternative).
+    template <typename T>
+    concept ModelDurationRepValid =
+            std::ranges::all_of(storm::meta::data_members_of_v<T>, [](std::meta::info m) consteval {
+                return meta::duration_rep_fits_column(m);
             });
 
     // Concept: every FK field carrying fk<RefAction::SetNull> must be a nullable FK —
@@ -696,11 +721,16 @@ export namespace storm::orm::statements {
                        meta::related_type_from_container(std::meta::type_of(m)) == std::meta::dealias(^^T);
             });
 
-    // True when the quoted identifiers in `names` stay pairwise distinct as PostgreSQL stores
-    // them: cut to max_identifier_bytes. Shared by the index and column name checks below.
+    // Cuts a quoted identifier to what PostgreSQL stores, max_identifier_bytes; a cut name
+    // loses its closing quote. Shared by the index, column and table name checks below.
+    consteval void cut_to_stored_name(std::string& name) {
+        name.resize(std::min(name.size(), storm::meta::identifier_quote.size() + max_identifier_bytes));
+    }
+
+    // True when the quoted identifiers in `names` stay pairwise distinct as PostgreSQL stores them.
     consteval auto stored_names_distinct(std::vector<std::string> names) -> bool {
         for (std::string& name : names) {
-            name.resize(std::min(name.size(), storm::meta::identifier_quote.size() + max_identifier_bytes));
+            cut_to_stored_name(name);
         }
         std::ranges::sort(names);
         return std::ranges::adjacent_find(names) == names.end();
@@ -784,6 +814,51 @@ export namespace storm::orm::statements {
     // A relation of T to itself is ModelM2MNotSelfReferencing, which blocks every statement.
     template <typename T>
     concept ModelM2MJunctionColumnsUnique = m2m_junction_columns_distinct_v<T>;
+
+    // A table the schema creates. first: its stored name; second: the declaration it comes from.
+    using SchemaTable = std::pair<std::string, std::string>;
+
+    // Appends the tables T's DDL creates: its own, and one per auto many_to_many<> member.
+    template <typename T> consteval void append_schema_tables(std::vector<SchemaTable>& tables) {
+        const std::string_view model = std::meta::identifier_of(^^T);
+
+        SchemaTable& own = tables.emplace_back();
+        own.first.append(storm::meta::quoted_identifier_view<^^T>);
+        own.second.append("model ").append(model);
+
+        for (const std::meta::info m : storm::meta::data_members_of_v<T>) {
+            if (meta::is_m2m_auto(m)) {
+                SchemaTable& junction = tables.emplace_back();
+                storm::meta::append_auto_junction_name<T>(junction.first, m);
+                junction.second.append("many_to_many<> member ").append(model).append("::");
+                junction.second.append(std::meta::identifier_of(m));
+            }
+        }
+    }
+
+    // Describes two tables of `Models` that get the same name (#1059), or returns an empty
+    // string. create_table_if_not_exists() would silently skip the second table.
+    // Names are compared lowercased and cut to 63 bytes, on both backends.
+    //
+    // Needs the whole model list, which no single model's constraint has: the storm_schema
+    // generator static_asserts on it. Without that generator the collision is not detected.
+    template <typename... Models> consteval auto table_name_collision() -> std::string {
+        std::vector<SchemaTable> tables;
+        (append_schema_tables<Models>(tables), ...);
+        for (SchemaTable& table : tables) {
+            cut_to_stored_name(table.first);
+        }
+        std::ranges::sort(tables);
+
+        std::string message;
+        const auto  table = std::ranges::adjacent_find(tables, {}, &SchemaTable::first);
+        if (table != tables.end()) {
+            const auto other = std::next(table);
+            message.append("table ").append(table->first).append(" is created by both ");
+            message.append(table->second).append(" and ").append(other->second);
+        }
+        return message;
+    }
 
     // A whole-row UPDATE needs at least one column to SET (#744). Every primary-key part is
     // excluded from the SET list (#501) and relation containers are not columns (#485), so a

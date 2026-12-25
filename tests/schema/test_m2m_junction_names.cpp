@@ -15,6 +15,7 @@ using storm::primary_part;
 using storm::orm::statements::ModelM2MJunctionColumnsUnique;
 using storm::orm::statements::ModelM2MJunctionNamesValid;
 using storm::orm::statements::ModelM2MNotSelfReferencing;
+using storm::orm::statements::table_name_collision;
 
 // ── #738: ModelM2MJunctionNamesValid<T> ──────────────────────────────────────
 // An auto many_to_many<> junction is named "<owner>_<field>", lowercased. Two auto
@@ -224,9 +225,107 @@ namespace {
     static_assert(base_statement_instantiable<junction_columns::Order>);
 } // namespace
 
+// ── #1059: table_name_collision<Models...>() ──────────────────────────────────
+// No single model can see that its junction is named like another model's table, so the
+// check takes the whole model list. The storm_schema generator static_asserts on it.
+
+namespace {
+    struct ClashArticle {
+        [[= primary]] int                             id{};
+        [[= many_to_many<>]] std::vector<JunctionTag> tags;
+    };
+
+    // NOLINTNEXTLINE(readability-identifier-naming) — the name must equal ClashArticle's junction
+    struct ClashArticle_tags {
+        [[= primary]] int id{};
+    };
+
+    // Junction against junction: "clashcross_a_b" from both owners.
+    struct ClashCross {
+        [[= primary]] int                             id{};
+        [[= many_to_many<>]] std::vector<JunctionTag> a_b;
+    };
+
+    // NOLINTNEXTLINE(readability-identifier-naming) — "ClashCross_a" + "b" must equal "ClashCross" + "a_b"
+    struct ClashCross_a {
+        [[= primary]] int                             id{};
+        [[= many_to_many<>]] std::vector<JunctionTag> b;
+    };
+
+    // Model against model, differing only in case.
+    struct JUNCTIONTAG {
+        [[= primary]] int id{};
+    };
+
+    // 64-byte names that differ in the last byte only: PostgreSQL stores 63 of them.
+    struct TableNameOneByteOverTheSixtyThreeByteLimitOfPostgreSqlPaddedXxxA {
+        [[= primary]] int id{};
+    };
+    struct TableNameOneByteOverTheSixtyThreeByteLimitOfPostgreSqlPaddedXxxB {
+        [[= primary]] int id{};
+    };
+
+    // 63-byte names that differ in the last byte: nothing is cut.
+    struct TableNameExactlyAtTheSixtyThreeByteLimitOfPostgreSqlPaddedXxxxA {
+        [[= primary]] int id{};
+    };
+    struct TableNameExactlyAtTheSixtyThreeByteLimitOfPostgreSqlPaddedXxxxB {
+        [[= primary]] int id{};
+    };
+
+    // Named like the junction ClashThrough would have, if a through member created one.
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    struct Clashthrough_tags {
+        [[= primary]] int id{};
+    };
+    struct ClashThrough {
+        [[= primary]] int                                                    id{};
+        [[= many_to_many_through<JunctionThrough>]] std::vector<JunctionTag> tags;
+    };
+
+    static_assert(
+            table_name_collision<JunctionTag, ClashArticle, ClashArticle_tags>() ==
+                    R"(table "clasharticle_tags" is created by both many_to_many<> member ClashArticle::tags and model ClashArticle_tags)",
+            "a junction named like another model, with a message naming both"
+    );
+    static_assert(
+            table_name_collision<ClashArticle_tags, JunctionTag, ClashArticle>() ==
+                    table_name_collision<JunctionTag, ClashArticle, ClashArticle_tags>(),
+            "the model order does not matter"
+    );
+    static_assert(!table_name_collision<ClashCross, ClashCross_a>().empty(), "two junctions of different owners");
+    static_assert(!table_name_collision<JunctionTag, JUNCTIONTAG>().empty(), "two models equal after lowercasing");
+    static_assert(
+            !table_name_collision<
+                     TableNameOneByteOverTheSixtyThreeByteLimitOfPostgreSqlPaddedXxxA,
+                     TableNameOneByteOverTheSixtyThreeByteLimitOfPostgreSqlPaddedXxxB>()
+                     .empty(),
+            "equal once PostgreSQL cuts them to 63 bytes"
+    );
+    static_assert(
+            table_name_collision<
+                    TableNameExactlyAtTheSixtyThreeByteLimitOfPostgreSqlPaddedXxxxA,
+                    TableNameExactlyAtTheSixtyThreeByteLimitOfPostgreSqlPaddedXxxxB>()
+                    .empty(),
+            "63 bytes are not cut"
+    );
+    static_assert(table_name_collision<JunctionTag, ClashArticle, TwoFieldsSameRelated>().empty(), "distinct tables");
+    static_assert(
+            table_name_collision<ClashThrough, Clashthrough_tags>().empty(), "a through member creates no junction"
+    );
+    static_assert(table_name_collision<>().empty(), "an empty model list");
+} // namespace
+
 TEST(M2MJunctionNamesTest, ConceptIsEnforcedAtCompileTime) {
     EXPECT_TRUE(ModelM2MJunctionNamesValid<TwoFieldsSameRelated>);
     EXPECT_FALSE(ModelM2MJunctionNamesValid<CaseCollidingFields>);
     EXPECT_FALSE(ModelM2MNotSelfReferencing<SelfM2M>);
     EXPECT_FALSE(ModelM2MJunctionColumnsUnique<junction_columns::Order>);
+}
+
+TEST(M2MJunctionNamesTest, TableNameCollisionAcrossModels) {
+    constexpr bool collides = !table_name_collision<JunctionTag, ClashArticle, ClashArticle_tags>().empty();
+    constexpr bool distinct = table_name_collision<JunctionTag, ClashArticle>().empty();
+    EXPECT_TRUE(collides);
+    EXPECT_TRUE(distinct);
 }

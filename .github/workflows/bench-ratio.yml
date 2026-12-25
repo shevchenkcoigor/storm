@@ -13,9 +13,9 @@ name: Bench Ratio
 # NOT part of ci.yml's `CI gate` required set, deliberately: it runs on PRs only
 # behind a path filter, and a required check that a path filter skips never
 # reports and leaves the PR waiting forever (#638). It takes ~22 min, and its
-# thresholds are not final. A red nightly is surfaced by `notify-failure` below,
-# which opens (or comments on) a tracking issue, since nothing else alerts on a
-# red scheduled run.
+# thresholds are not final. A red nightly of this workflow is surfaced by `notify-failure`
+# below, which opens (or comments on) a tracking issue. ci.yml's `nightly-alert` job covers
+# only ci.yml's own schedule run, so this job is what alerts on this workflow's nightly.
 #
 # Two-stage shape: `build` compiles once and uploads storm_bench + storm_anchors
 # as an artifact; `run-category` fans out over the anchored categories (where,
@@ -172,6 +172,14 @@ jobs:
     # the baked rpath), not a substitute for keeping this container.
     env:
       LD_LIBRARY_PATH: /opt/clang-p2996/build/lib/x86_64-unknown-linux-gnu
+      # Same malloc thresholds for both binaries (#969). By default glibc adjusts its
+      # mmap/trim thresholds to what the process freed earlier, so the two binaries can
+      # end up with different ones. Measured on a local Linux machine (glibc 2.43,
+      # SELECT N:100..100000): raw took 1.27M minor page faults against 68k for Storm,
+      # and Storm read as 116-118% of raw at 10k-100k rows; with fixed thresholds,
+      # 5k / 10k faults and 96-97%. Setting a threshold switches the adaptation off.
+      # benchmarks/scripts/compare_against_raw.sh sets the same value.
+      GLIBC_TUNABLES: glibc.malloc.mmap_threshold=134217728:glibc.malloc.trim_threshold=268435456
     steps:
       # No checkout, no configure/build — this job only executes the binaries
       # the build job already produced. $GITHUB_WORKSPACE still exists as the
@@ -294,8 +302,8 @@ jobs:
           retention-days: 30
 
   notify-failure:
-    # Nothing alerts on a red scheduled run (see ci.yml's note on nightlies), so a
-    # failed nightly would sit unseen. Open ONE tracking issue and comment on it
+    # ci.yml's nightly-alert job covers only ci.yml's schedule run, not this workflow's,
+    # so without this job a failed bench-ratio nightly would sit unseen. Open ONE tracking issue and comment on it
     # for each further failure instead of opening one per night.
     #
     # Only a broken measurement or build reaches here: a below-threshold ratio is

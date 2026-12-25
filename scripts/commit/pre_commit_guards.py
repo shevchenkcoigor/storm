@@ -135,6 +135,17 @@ FUZZ_JOB = Guard(
     "fuzz CI job self-test passed",
 )
 
+# --- nightly red alert (#720) ---
+# ci.yml's `nightly-alert` job opens, or comments on, the one tracking issue when a scheduled run's
+# `CI gate` did not pass. Its self-test pins the job's wiring (schedule only, after ci-gate, never in
+# ci-gate's needs:, minimal permissions) and runs the helper against a fake gh.
+NIGHTLY_ALERT = Guard(
+    "nightly red alert",
+    r"^(\.github/workflows/ci\.yml|scripts/ci/(nightly_alert\.py|tests/test_(nightly_alert|tidy_pr_step)\.py))$",
+    (Step(None, script("scripts/ci/tests/test_nightly_alert.py"), "nightly red alert self-test failed"),),
+    "nightly red alert self-test passed",
+)
+
 # --- SessionStart hook wiring (#651) ---
 # .claude/hooks/session-start.sh sets core.hooksPath, the only reason commit.sh
 # runs at all in a clone that never configures a build, and .claude/settings.json
@@ -454,7 +465,7 @@ BENCHMARK_YAML_TO_JSON = Guard(
 )
 
 GUARDS = (
-    AGENT_FRONTMATTER, TIDY_SKIPLIST, SWEEP_WORKFLOW, TIDY_PR_STEP, FUZZ_JOB, SESSION_START_HOOK, SELF_HEAL, CMAKE_FORMAT_TARGET, PYYAML_CHECK,
+    AGENT_FRONTMATTER, TIDY_SKIPLIST, SWEEP_WORKFLOW, TIDY_PR_STEP, FUZZ_JOB, NIGHTLY_ALERT, SESSION_START_HOOK, SELF_HEAL, CMAKE_FORMAT_TARGET, PYYAML_CHECK,
     CPM_CACHE_CHECK, SONAR_STATUS_COMMANDS, CPM_VENDORED, CPM_COLD_CACHE, COVERAGE_GATE, SMART_SKIP, ORM_BACKEND_IMPORTS, NO_STD_FORMAT,
     PRE_COMMIT_GUARDS, GIT_HOOKS_CMAKE,
     CI_DIGESTS, COVERAGE_PARALLEL, NINJALOG_STATS, RATIO_GATE, TIME_TRACE, SONAR_GATE, SHARED_TEST_HELPERS,

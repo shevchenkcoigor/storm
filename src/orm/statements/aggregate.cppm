@@ -417,7 +417,7 @@ export namespace storm::orm::statements {
         // on aggregate paths (#363).
         [[nodiscard]] __attribute__((always_inline)) auto ready_aggregate_statement(const std::string& sql) noexcept
                 -> std::expected<Statement*, Error> {
-            auto prepare_result = conn_->prepare_cached(sql);
+            auto prepare_result = storm::db::prepare_cached_noexcept(*conn_, sql);
             if (!prepare_result) [[unlikely]] {
                 return std::unexpected(prepare_result.error());
             }
