@@ -33,7 +33,8 @@ RETURNING "id"
 ```
 
 Only the `update<...>()` members are overwritten. An `auto_update` timestamp is
-also refreshed automatically. Foreign-key members use their database column
+also refreshed automatically; listing it in `update<...>()` does not make the
+object's value apply — it is still stamped `now()`. Foreign-key members use their database column
 name (`owner_id`) in both the conflict target and update clause; an FK to a
 composite-PK target expands to every `<member>_<part>` column in both (#899, #934). A
 nullable `unique` FK allows any number of NULL rows, and an upsert whose key is

@@ -192,6 +192,10 @@ QuerySet<TimestampedRecord>()
     .execute();          // UPDATE ... SET name=?, updated_at=? WHERE id=?
 ```
 
+Listing the `auto_update` field explicitly changes nothing: it is still written once and
+stamped `now()`, and **the value in the prototype object is ignored** (same for
+`update_all<...>()`).
+
 A **primary-key** member may not carry `auto_create` or `auto_update` (#511) — an
 auto-stamped key would be rewritten by the very statement matching on it. This is a
 compile-time error (`ModelTimestampPkValid`), and it covers composite `primary_part`

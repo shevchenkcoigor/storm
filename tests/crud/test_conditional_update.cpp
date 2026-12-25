@@ -52,6 +52,38 @@ class ConditionalUpdateTest : public StormTestFixture<Person, ConnType, Message,
         EXPECT_EQ(rows.value().size(), 1U);
         return *rows.value().begin();
     }
+
+    // `make_update(proto)` must build an UPDATE of the row "before" that lists name AND updated_at.
+    // Checks that updated_at is assigned once and stored as now(), not as the proto's value (#937).
+    // The row is backdated first: INSERT stamps now() too, so an unwritten column would look right.
+    template <typename MakeUpdate> static void expect_listed_auto_update_is_stamped_once(MakeUpdate make_update) {
+        using namespace std::chrono;
+        const auto                            started = floor<seconds>(system_clock::now());
+        QuerySet<TimestampedRecord, ConnType> tqs;
+        ASSERT_TRUE(tqs.insert(TimestampedRecord{.name = "before"}).execute().has_value());
+        ASSERT_TRUE(
+                DefaultConnection<ConnType>::get()
+                        ->execute(R"(UPDATE "timestampedrecord" SET "updated_at" = '2000-01-01 00:00:00')")
+                        .has_value()
+        );
+
+        const TimestampedRecord proto{.name = "after", .updated_at = sys_days{2001y / January / 1}};
+        const auto              sql = make_update(proto).to_sql();
+        // Not fatal: a rejected statement must still reach execute(), which reports the backend's error.
+        EXPECT_TRUE(sql.has_value()) << sql.error().message();
+        if (sql.has_value()) {
+            const auto first = sql->find(R"("updated_at"=)");
+            EXPECT_NE(first, std::string::npos) << *sql;
+            EXPECT_EQ(first, sql->rfind(R"("updated_at"=)")) << "assigned more than once: " << *sql;
+        }
+
+        const auto updated = make_update(proto).execute();
+        ASSERT_TRUE(updated.has_value()) << updated.error().message();
+        const auto rows = tqs.where(fields::TimestampedRecord.name == "after").select().execute();
+        ASSERT_TRUE(rows.has_value()) << rows.error().message();
+        ASSERT_EQ(rows->size(), 1U);
+        EXPECT_GE(rows->begin()->updated_at, started) << "the caller's value (or the old one) was stored";
+    }
 };
 
 TYPED_TEST_SUITE(ConditionalUpdateTest, DatabaseTypes);
@@ -184,6 +216,15 @@ TYPED_TEST(ConditionalUpdateTest, AutoUpdateFieldAdvancesOnExecute) {
             << "auto_update column must advance past the stale value";
 }
 
+// --- auto_update field listed next to another SET member (#937) -------------
+TYPED_TEST(ConditionalUpdateTest, ListedAutoUpdateIsStampedOnce) {
+    this->expect_listed_auto_update_is_stamped_once([](const TimestampedRecord& proto) {
+        return QuerySet<TimestampedRecord, TypeParam>()
+                .where(fields::TimestampedRecord.name == "before")
+                .template update<fields::TimestampedRecord.name, fields::TimestampedRecord.updated_at>(proto);
+    });
+}
+
 // --- model without timestamp: no extra column ------------------------------
 TYPED_TEST(ConditionalUpdateTest, NoTimestampNoExtraColumn) {
     QuerySet<Person, TypeParam> qs;
@@ -256,6 +297,13 @@ TYPED_TEST(ConditionalUpdateTest, UpdateAllStampsAutoUpdate) {
     ASSERT_EQ(rows.value().size(), 1U);
     EXPECT_GT(rows.value().begin()->updated_at.time_since_epoch().count(), stale.time_since_epoch().count())
             << "auto_update column must advance past the stale value";
+}
+
+TYPED_TEST(ConditionalUpdateTest, UpdateAllListedAutoUpdateIsStampedOnce) {
+    this->expect_listed_auto_update_is_stamped_once([](const TimestampedRecord& proto) {
+        return QuerySet<TimestampedRecord, TypeParam>()
+                .template update_all<fields::TimestampedRecord.name, fields::TimestampedRecord.updated_at>(proto);
+    });
 }
 
 // NOLINTEND(readability-implicit-bool-conversion)

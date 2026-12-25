@@ -318,6 +318,39 @@ TYPED_TEST(UpsertTimestampTest, AutoUpdateTailInFullUpsertSql) {
     EXPECT_NE(sql.find(R"(DO UPDATE SET "name"=excluded."name", "updated_at"=?)"), std::string::npos) << sql;
 }
 
+// updated_at listed next to another SET column (#937): assigned once, from excluded (which INSERT
+// stamped now()), so the caller's value is ignored here too.
+TYPED_TEST(UpsertTimestampTest, ListedAutoUpdateIsStampedOnce) {
+    using namespace std::chrono;
+    const auto                                   started = floor<seconds>(system_clock::now());
+    QuerySet<TimestampedUpsertRecord, TypeParam> qs;
+    ASSERT_TRUE(qs.insert(TimestampedUpsertRecord{.name = "listed"}).execute().has_value());
+    // INSERT stamps now() too, so without this an unwritten column would look right.
+    ASSERT_TRUE(
+            DefaultConnection<TypeParam>::get()
+                    ->execute(R"(UPDATE "timestampedupsertrecord" SET "updated_at" = '2000-01-01 00:00:00')")
+                    .has_value()
+    );
+
+    const TimestampedUpsertRecord row{.name = "listed", .updated_at = sys_days{2001y / January / 1}};
+    auto                          upsert = qs.insert(row)
+                          .template on_conflict<fields::TimestampedUpsertRecord.name>()
+                          .template update<
+                                  fields::TimestampedUpsertRecord.name,
+                                  fields::TimestampedUpsertRecord.updated_at>();
+    const std::string sql = upsert.sql();
+    EXPECT_TRUE(
+            sql.contains(R"(DO UPDATE SET "name"=excluded."name", "updated_at"=excluded."updated_at" RETURNING "id")")
+    ) << sql;
+
+    const auto upserted = upsert.execute();
+    ASSERT_TRUE(upserted.has_value()) << upserted.error().message();
+    const auto rows = qs.select().execute();
+    ASSERT_TRUE(rows.has_value()) << rows.error().message();
+    ASSERT_EQ(rows->size(), 1U);
+    EXPECT_GE(rows->begin()->updated_at, started) << "the caller's value (or the old one) was stored";
+}
+
 // A UUID PK occupies a VALUES placeholder (#565), so the DO UPDATE auto_update tail
 // starts one slot later than on an int-PK model. The failure is asymmetric and neither
 // half is a thrown error: PG rejects the unbound trailing parameter, while SQLite binds
