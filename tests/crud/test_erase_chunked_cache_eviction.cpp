@@ -24,9 +24,8 @@ using storm::orm::statements::SelectStatement;
 // dangles. Capacity 1 makes the eviction deterministic: the remainder insert
 // always displaces the full-chunk entry. The use-after-free is reported by ASAN
 // in CI (rule 7); on an unsanitized build it surfaces as a bind/step error on the
-// finalized handle. On SQLite BEGIN/COMMIT also take a cache slot, so at capacity 2
-// which entry the remainder evicts depends on unordered_map iteration order: capacity 1
-// is the only deterministic guard, so it is the only capacity exercised here.
+// finalized handle. BEGIN/COMMIT take no cache slot (#742), so at capacity 2 both
+// DELETE statements fit and nothing is evicted: capacity 1 is the only one exercised.
 namespace {
 
     constexpr std::size_t kFullChunk    = 799; // EraseGrammar<Person>::MAX_CHUNK_ROWS (single-column PK)

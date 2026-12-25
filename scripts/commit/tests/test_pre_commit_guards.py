@@ -102,7 +102,7 @@ class TriggerTest(unittest.TestCase):
         self.assertEqual(set(names(pcg.triggered_guards(["scripts/lib/testing.py"]))),
                          {"atlas migration check", "bench ratio gate", "clang-tidy runner", "cmake-format target", "CMake core.hooksPath writer", "coverage batch parallelism", "coverage gate",
                           "ninjalog stats", "self-heal configure", "SessionStart hook wiring",
-                          "shared test helpers", "test TU grouping", "time-trace capture"})
+                          "shared test helpers", "Sonar status commands", "test TU grouping", "time-trace capture"})
 
     def test_fake_repo_helper_triggers_every_checker_self_test_that_imports_it(self):
         # scripts/ci/tests/fake_repo.py is imported by these checker self-tests; editing it must

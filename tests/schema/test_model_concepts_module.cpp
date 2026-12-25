@@ -36,7 +36,7 @@ namespace {
             ModelWithPrimaryKey<T> && PrimaryKeyType<T> && ModelStorageAnnotated<T> && ModelFkPoliciesValid<T> &&
             ModelAnnotationsValid<T> && ModelMaxLengthValid<T> && ModelPrimaryKeyValid<T> && ModelTimestampPkValid<T> &&
             ModelPrimaryKeyPartLimit<T> && ModelM2MJunctionNamesValid<T> && ModelM2MNotSelfReferencing<T> &&
-            ModelIndexNamesValid<T> && ModelColumnNamesUnique<T>;
+            ModelIndexNamesValid<T> && ModelColumnNamesUnique<T> && ModelM2MJunctionColumnsUnique<T>;
 
     static_assert(AllModelConcepts<SinglePk>, "single integer PK must satisfy every model concept");
     static_assert(AllModelConcepts<CompositePk>, "composite PK must satisfy every model concept");
@@ -114,6 +114,17 @@ namespace {
         [[= storm::meta::many_to_many<>]] std::vector<SelfReferencingM2M> peers;
     };
     static_assert(!ModelM2MNotSelfReferencing<SelfReferencingM2M>);
+
+    // "m2mowner_target" + "id" and "m2mowner" + the key part "target_id".
+    struct M2MOwner_target {
+        [[= storm::meta::primary]] int id{};
+    };
+    struct M2MOwner {
+        [[= storm::meta::primary_part]] int                            region{};
+        [[= storm::meta::primary_part]] int                            target_id{};
+        [[= storm::meta::many_to_many<>]] std::vector<M2MOwner_target> targets;
+    };
+    static_assert(!ModelM2MJunctionColumnsUnique<M2MOwner>);
 
     struct IndexNameTwice {
         [[= storm::meta::primary]] int id{};

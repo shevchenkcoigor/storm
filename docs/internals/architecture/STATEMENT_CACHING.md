@@ -191,15 +191,17 @@ Rehash stability is not the same as validity. The cache is bounded
 `Statement*` is valid only until the next `prepare_cached()` on the same
 `Connection`**: at capacity that call may evict the entry the pointer refers to
 and destroy the `Statement`. `clear_statement_cache()` ends validity the same
-way. On SQLite, `Connection::execute("BEGIN TRANSACTION" | "COMMIT" | "ROLLBACK")`
-also goes through `prepare_cached()`, so `storm::begin()`, `txn->commit()` and a
-guard's rollback count as "the next `prepare_cached()`" too. The pointer is a non-owning observer (C++ Core Guidelines R.3); holding it
+way. Transaction control does not use the cache: `begin_transaction()`,
+`commit_transaction()` and `rollback_transaction()` (and so `storm::begin()`,
+`txn->commit()` and a guard's rollback) never call `prepare_cached()`, because the
+guard is `noexcept` and a cache insert can throw `std::bad_alloc` (#742). SQLite
+steps three statements that `Connection::open()` prepared and the connection owns
+outside the cache (not counted in `cache_stats()`, never evicted, untouched by
+`clear_statement_cache()`); PostgreSQL sends the text with `PQexec`. The pointer is a non-owning observer (C++ Core Guidelines R.3); holding it
 raw is intentional on hot paths (see PERFORMANCE.md, "Raw Pointer Caching in Hot
 Loops"), but the caller must not keep it across another `prepare_cached()`.
 Code that needs two statements prepares the second one only after the last use
 of the first, as `execute_chunked` does for the remainder statement (#728).
-Likewise a transactional batch calls `begin()` before it prepares the statement
-it loops over, and commits after the loop, as the batch UPDATE does (#748).
 
 ## Thread Safety
 

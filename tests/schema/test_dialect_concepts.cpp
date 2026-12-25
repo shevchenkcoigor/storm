@@ -36,6 +36,36 @@ static_assert(storm::db::TransactionCapable<PgConn>);
 static_assert(storm::db::TransactionCapable<SqliteConn>);
 static_assert(!storm::db::TransactionCapable<int>);
 
+// TransactionGuard calls all six methods from noexcept functions, so a connection
+// where any one of them may throw is rejected (#742).
+enum class MayThrow : std::uint8_t { Nothing, InTransaction, Enter, Leave, Begin, Commit, Rollback };
+
+template <MayThrow Which> struct TxnConn {
+    using Error  = storm::db::Error;
+    using Result = std::expected<void, Error>;
+    [[nodiscard]] static auto in_transaction() noexcept(Which != MayThrow::InTransaction) -> bool {
+        return false;
+    }
+    static auto               enter_transaction() noexcept(Which != MayThrow::Enter) -> void {}
+    static auto               leave_transaction() noexcept(Which != MayThrow::Leave) -> void {}
+    [[nodiscard]] static auto begin_transaction() noexcept(Which != MayThrow::Begin) -> Result {
+        return {};
+    }
+    [[nodiscard]] static auto commit_transaction() noexcept(Which != MayThrow::Commit) -> Result {
+        return {};
+    }
+    [[nodiscard]] static auto rollback_transaction() noexcept(Which != MayThrow::Rollback) -> Result {
+        return {};
+    }
+};
+static_assert(storm::db::TransactionCapable<TxnConn<MayThrow::Nothing>>);
+static_assert(!storm::db::TransactionCapable<TxnConn<MayThrow::InTransaction>>);
+static_assert(!storm::db::TransactionCapable<TxnConn<MayThrow::Enter>>);
+static_assert(!storm::db::TransactionCapable<TxnConn<MayThrow::Leave>>);
+static_assert(!storm::db::TransactionCapable<TxnConn<MayThrow::Begin>>);
+static_assert(!storm::db::TransactionCapable<TxnConn<MayThrow::Commit>>);
+static_assert(!storm::db::TransactionCapable<TxnConn<MayThrow::Rollback>>);
+
 // The TransactionCapable constraint is load-bearing: storm::begin is callable
 // for a real connection type and NOT for a non-connection. The probe is wrapped
 // in a variable template so the failed-constraint case is a dependent SFINAE

@@ -500,6 +500,12 @@ transaction for chunked writes, and a raw outer BEGIN collides with it. The guar
 handles this: a `begin()` on an already-open connection returns a *passive* guard
 (no nested BEGIN), so nested batch ops cooperate with the outer scope (fixes #9).
 
+**A failed statement inside the transaction.** Return the error, as above. If the code goes on and
+calls `commit()` anyway, the backends differ: SQLite undoes only the failed statement and commits
+the rest, while PostgreSQL has aborted the whole transaction, so `commit()` (and
+`storm::transaction()`) returns an error and nothing is stored (#1075). A raw
+`conn->execute("COMMIT")` does not detect this and reports success.
+
 ## Performance Optimization Tips
 
 1. **Use batch operations** for multiple inserts/updates/deletes

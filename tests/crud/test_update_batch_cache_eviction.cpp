@@ -19,9 +19,10 @@ using storm::orm::statements::SelectStatement;
 using storm::orm::statements::UpdateStatement;
 
 // Issue #748: the batch execute(span) used to prepare the UPDATE statement and hold
-// its Statement* across TransactionGuard::begin(). On SQLite, BEGIN goes through
-// prepare_cached(), so with the statement cache at capacity the BEGIN entry evicts
-// the UPDATE entry and the loop binds/steps a destroyed Statement. Capacity 1 makes
+// its Statement* across TransactionGuard::begin(). On SQLite, BEGIN then went through
+// prepare_cached(), so with the statement cache at capacity the BEGIN entry evicted
+// the UPDATE entry and the loop bound/stepped a destroyed Statement. Since #742 the
+// guard bypasses the cache; these cases keep the batch correct at capacity 1. Capacity 1 makes
 // the eviction deterministic. ASAN in CI (rule 7) reports the use-after-free itself;
 // an unsanitized build fails too: before the fix every 2+ row case returned "Failed
 // to bind text parameter" on each run, with or without MallocScribble=1 (macOS).
@@ -75,7 +76,7 @@ TEST_P(UpdateBatchCacheEvictionTest, BatchUpdateStoresEveryRow) {
 }
 
 TEST_P(UpdateBatchCacheEvictionTest, RepeatedBatchUpdateStoresEveryRow) {
-    // For 2+ rows the second run starts with COMMIT (from the first run) cached, not empty.
+    // The second run starts with the UPDATE statement (from the first run) cached, not empty.
     auto first = UpdateStatement<Person, Connection>{conn_}.query(std::span<const Person>(people_)).execute();
     ASSERT_TRUE(first.has_value()) << first.error().message();
     for (auto& person : people_) {

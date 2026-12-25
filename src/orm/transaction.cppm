@@ -48,7 +48,7 @@ export namespace storm::orm::utilities {
             if (conn->in_transaction()) {
                 return TransactionGuard(std::move(conn), /*passive=*/true);
             }
-            if (auto result = conn->execute("BEGIN TRANSACTION"); !result) {
+            if (auto result = conn->begin_transaction(); !result) {
                 return std::unexpected(result.error());
             }
             // Mark the connection as inside a transaction (#415) so nested batch
@@ -99,15 +99,9 @@ export namespace storm::orm::utilities {
                 return {};
             }
 
-            if (auto result = conn_->execute("COMMIT"); !result) {
-                // Best-effort ROLLBACK. execute() is not noexcept (it builds a
-                // std::string / inserts into the statement cache and can throw
-                // std::bad_alloc under memory pressure); swallow any throw so it
-                // never escapes this noexcept function and calls std::terminate.
-                try {
-                    (void)conn_->execute("ROLLBACK");
-                } catch (...) { // NOSONAR(cpp:S2486) NOLINT(bugprone-empty-catch)
-                }
+            if (auto result = conn_->commit_transaction(); !result) {
+                // Best-effort ROLLBACK: the COMMIT error is the one worth returning.
+                (void)conn_->rollback_transaction();
                 // Transaction is already rolled back; mark committed so the
                 // destructor does not issue a second, redundant ROLLBACK.
                 conn_->leave_transaction(); // #415: drop nesting depth.
@@ -130,15 +124,8 @@ export namespace storm::orm::utilities {
                 return;
             }
             if (conn_ && !committed_) {
-                // Best-effort ROLLBACK during unwinding. execute() is not noexcept
-                // (it builds a std::string / inserts into the statement cache and
-                // can throw std::bad_alloc under memory pressure); swallow any
-                // throw so it never escapes this noexcept function — a throw here
-                // would call std::terminate (the throwing-destructor trap).
-                try {
-                    (void)conn_->execute("ROLLBACK");
-                } catch (...) { // NOSONAR(cpp:S2486) NOLINT(bugprone-empty-catch)
-                }
+                // Best-effort ROLLBACK: a destructor has nowhere to report an error.
+                (void)conn_->rollback_transaction();
                 // #415: drop nesting depth. Guarded by !committed_, so this runs
                 // exactly once per guard (commit() also marks committed_).
                 conn_->leave_transaction();

@@ -24,11 +24,7 @@ export namespace storm::db {
             if (!r) {
                 return std::unexpected(r.error());
             }
-            auto p = std::make_shared<ConnType>(std::move(*r));
-            if constexpr (requires { p->prepare_common_statements(); }) {
-                p->prepare_common_statements();
-            }
-            slot() = std::move(p);
+            slot() = std::make_shared<ConnType>(std::move(*r));
             return {};
         }
 

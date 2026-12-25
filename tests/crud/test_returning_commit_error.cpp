@@ -114,6 +114,36 @@ namespace {
         EXPECT_EQ(stored->begin()->name, "alice");
     }
 
+    // #742: the guard's COMMIT is a statement the connection keeps. After SQLITE_BUSY it
+    // must be reset, the transaction rolled back, and the next transaction must work.
+    TEST_F(ReturningCommitErrorTest, GuardReportsFailedCommitAndConnectionStaysUsable) {
+        auto conn = Default::get();
+        ASSERT_NO_FATAL_FAILURE(hold_read());
+        {
+            auto txn = storm::begin(conn);
+            ASSERT_TRUE(txn.has_value());
+            ASSERT_TRUE(writer->insert(make_person("alice", 30)).execute().has_value());
+
+            auto failed = txn->commit();
+            ASSERT_FALSE(failed.has_value());
+            EXPECT_EQ(failed.error().code(), SQLITE_BUSY);
+            EXPECT_EQ(failed.error().message(), "database is locked");
+        }
+        for (sqlite3_stmt* stmt = sqlite3_next_stmt(conn->get(), nullptr); stmt != nullptr;
+             stmt               = sqlite3_next_stmt(conn->get(), stmt)) {
+            EXPECT_EQ(sqlite3_stmt_busy(stmt), 0) << sqlite3_sql(stmt);
+        }
+
+        ASSERT_NO_FATAL_FAILURE(release_read());
+        EXPECT_EQ(row_count(), 0);
+
+        auto retry = storm::begin(conn);
+        ASSERT_TRUE(retry.has_value()) << retry.error().message();
+        ASSERT_TRUE(writer->insert(make_person("alice", 30)).execute().has_value());
+        ASSERT_TRUE(retry->commit().has_value());
+        EXPECT_EQ(row_count(), 1);
+    }
+
     TEST_F(ReturningCommitErrorTest, UpsertDoUpdateReportsFailedCommit) {
         ASSERT_TRUE(writer->insert(make_person("alice", 30)).execute().has_value());
         const Person changed = make_person("alice", 99);

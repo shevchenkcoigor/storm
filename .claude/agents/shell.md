@@ -95,9 +95,10 @@ These scripts have project-specific conventions — understand them before modif
 - Exits non-zero on warnings/errors that affect the current mode's scope.
 
 **`sonar` CLI** — Branch-aware SonarCloud quality gate:
+- Quality gate status: `sonar api get "/api/qualitygates/project_status?projectKey=shevchenkcoigor_storm&branch=develop"`
 - Branch mode (develop/master/main): `sonar list issues --project shevchenkcoigor_storm --branch develop --format table`
 - PR mode (feature branches): `sonar list issues --project shevchenkcoigor_storm --pull-request <N> --format table`
-- Quality gate status: `sonar api get "/api/qualitygates/project_status?projectKey=shevchenkcoigor_storm&branch=develop"`
+- Call the quality gate first: `list issues` reports "No issues found" for an unknown project or PR too, so a failed gate call (HTTP 404) means nothing was checked (#781)
 - Auth stored in OS keychain via `sonar auth login`
 - Used by the `/sonarcloud-status` skill
 

@@ -196,3 +196,27 @@ TYPED_TEST(SelectTest, SelectWithEmptyString) {
     EXPECT_EQ(people.begin()->name, "");
     EXPECT_EQ(people.begin()->age, 25);
 }
+
+// #740: a SELECT with a clause must report the backend's prepare error, as the plain SELECT does.
+TYPED_TEST(SelectTest, PrepareErrorKeepsBackendCodeAndMessage) {
+    ASSERT_TRUE(DefaultConnection<TypeParam>::get()->execute(R"(DROP TABLE "person")").has_value());
+
+    auto const plain = (SelectStatement<Person, TypeParam>{}).all().execute();
+    ASSERT_FALSE(plain.has_value());
+
+    auto const expect_backend_error = [&plain](const auto& result) {
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error().code(), plain.error().code());
+        // SQLite: no such table: person; PostgreSQL: relation "person" does not exist
+        EXPECT_TRUE(result.error().message().contains("person")) << "message: " << result.error().message();
+    };
+
+    {
+        SCOPED_TRACE("where");
+        expect_backend_error((SelectStatement<Person, TypeParam>{}).all().where(fields::Person.age > 30).execute());
+    }
+    {
+        SCOPED_TRACE("limit");
+        expect_backend_error((SelectStatement<Person, TypeParam>{}).all().limit(1).execute());
+    }
+}

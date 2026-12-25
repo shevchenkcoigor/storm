@@ -139,14 +139,17 @@ export namespace storm::db {
     // A connection that can run an RAII transaction (storm::begin /
     // TransactionGuard, #415). Captures exactly the surface TransactionGuard
     // calls, so a mis-typed connection fails at the begin() call site with a
-    // clear constraint violation instead of deep inside the guard body.
+    // clear constraint violation instead of deep inside the guard body. The guard's
+    // functions are noexcept, so everything they call here must be too (#742).
     template <typename ConnType>
-    concept TransactionCapable = requires(ConnType& conn, std::string_view sql) {
+    concept TransactionCapable = requires(ConnType& conn) {
         typename ConnType::Error;
-        { conn.in_transaction() } -> std::convertible_to<bool>;
-        conn.enter_transaction();
-        conn.leave_transaction();
-        { conn.execute(sql) } -> std::same_as<std::expected<void, typename ConnType::Error>>;
+        { conn.in_transaction() } noexcept -> std::convertible_to<bool>;
+        { conn.enter_transaction() } noexcept;
+        { conn.leave_transaction() } noexcept;
+        { conn.begin_transaction() } noexcept -> std::same_as<std::expected<void, typename ConnType::Error>>;
+        { conn.commit_transaction() } noexcept -> std::same_as<std::expected<void, typename ConnType::Error>>;
+        { conn.rollback_transaction() } noexcept -> std::same_as<std::expected<void, typename ConnType::Error>>;
     };
 
     // Database statement concept.

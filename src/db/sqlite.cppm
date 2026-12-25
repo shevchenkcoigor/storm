@@ -87,7 +87,12 @@ export namespace storm::db::sqlite {
                 return std::unexpected(tuned.error());
             }
 
-            return BasicConnection{SqlitePtr{raw_db}, config};
+            SqlitePtr db_ptr{raw_db}; // declared first, so it closes after the statements below
+            auto      txn_statements = prepare_transaction_statements(raw_db);
+            if (!txn_statements) {
+                return std::unexpected(txn_statements.error());
+            }
+            return BasicConnection{std::move(db_ptr), std::move(*txn_statements), config};
         }
 
         // Destructor - unique_ptr handles cleanup via SqliteDeleter
@@ -112,7 +117,7 @@ export namespace storm::db::sqlite {
             if (!is_open()) {
                 return std::unexpected(Error{SQLITE_MISUSE, "Connection not open"});
             }
-            return prepare_raw(sql);
+            return prepare_raw(db.get(), sql);
         }
 
         // Prepare statement with caching - reuses statements for identical SQL.
@@ -123,8 +128,6 @@ export namespace storm::db::sqlite {
         // LIFETIME: the returned Statement* is a non-owning view valid only until the
         // next prepare_cached() on this Connection — at capacity that call may evict
         // the entry it points to (#728). Finish with it before preparing another.
-        // execute("BEGIN TRANSACTION" | "COMMIT" | "ROLLBACK") below also goes through
-        // here, so storm::begin(), commit() and a guard's rollback count as well.
         [[nodiscard]] auto prepare_cached(std::string_view sql) -> std::expected<Statement*, Error> {
             if (!is_open()) {
                 return std::unexpected(Error{SQLITE_MISUSE, "Connection not open"});
@@ -134,7 +137,7 @@ export namespace storm::db::sqlite {
                 return hit;
             }
 
-            auto prepared = prepare_raw(sql);
+            auto prepared = prepare_raw(db.get(), sql);
             if (!prepared.has_value()) {
                 return std::unexpected(prepared.error());
             }
@@ -166,35 +169,11 @@ export namespace storm::db::sqlite {
             return storm::db::cache_stats(cache_);
         }
 
-        // Pre-populate statement cache with common operations
-        auto prepare_common_statements() -> void {
-            // Common patterns that benefit from pre-compilation
-            static const std::array<std::string_view, 3> common_patterns = {"BEGIN TRANSACTION", "COMMIT", "ROLLBACK"};
-
-            for (const auto& sql : common_patterns) {
-                std::ignore = prepare_cached(sql);
-            }
-        }
-
-        // Execute SQL with error handling (optimized to use cached statements for common operations)
         [[nodiscard]] auto execute(std::string_view sql) -> std::expected<void, Error> {
             if (!is_open()) {
                 return std::unexpected(Error{SQLITE_MISUSE, "Connection not open"});
             }
 
-            // For common operations, try to use cached prepared statements for better performance
-            static const std::unordered_set<std::string_view> cached_operations =
-                    {"BEGIN TRANSACTION", "COMMIT", "ROLLBACK"};
-
-            if (cached_operations.contains(sql)) {
-                auto stmt_result = prepare_cached(sql);
-                if (stmt_result.has_value()) {
-                    return (*stmt_result)->execute();
-                }
-                // Fall through to regular execution if caching fails
-            }
-
-            // Regular execution for non-cached operations
             // sqlite3_exec requires null-terminated string
             const std::string sql_str(sql);
             char*             errmsg = nullptr;
@@ -207,6 +186,19 @@ export namespace storm::db::sqlite {
             }
 
             return {};
+        }
+
+        // Transaction control for the noexcept TransactionGuard (#742). execute() and
+        // prepare_cached() can throw std::bad_alloc; these only step a statement open()
+        // prepared, so they allocate nothing on the C++ side and parse nothing.
+        [[nodiscard]] auto begin_transaction() noexcept -> std::expected<void, Error> {
+            return step_and_reset(txn_statements_.begin);
+        }
+        [[nodiscard]] auto commit_transaction() noexcept -> std::expected<void, Error> {
+            return step_and_reset(txn_statements_.commit);
+        }
+        [[nodiscard]] auto rollback_transaction() noexcept -> std::expected<void, Error> {
+            return step_and_reset(txn_statements_.rollback);
         }
 
         [[nodiscard]] auto get() const noexcept -> sqlite3* {
@@ -240,7 +232,16 @@ export namespace storm::db::sqlite {
         }
 
       private:
-        explicit BasicConnection(SqlitePtr db_ptr, Config config) : db(std::move(db_ptr)) {
+        // Prepared once by open() and owned by the connection, outside the statement
+        // cache: never evicted, not dropped by clear_statement_cache() (#742).
+        struct TransactionStatements {
+            Statement begin;
+            Statement commit;
+            Statement rollback;
+        };
+
+        explicit BasicConnection(SqlitePtr db_ptr, TransactionStatements txn_statements, Config config)
+            : db(std::move(db_ptr)), txn_statements_(std::move(txn_statements)) {
             cache_.capacity = config.statement_cache_capacity; // Issue #273
             // Reserve to keep early inserts on the same rehash bucket. Pointer
             // stability across rehash is guaranteed by the unique_ptr in CacheEntry
@@ -287,17 +288,56 @@ export namespace storm::db::sqlite {
             return {};
         }
 
+        [[nodiscard]] static auto prepare_transaction_statements(sqlite3* raw_db)
+                -> std::expected<TransactionStatements, Error> {
+            auto begin = prepare_raw(raw_db, "BEGIN TRANSACTION");
+            if (!begin) {
+                return std::unexpected(begin.error());
+            }
+            auto commit = prepare_raw(raw_db, "COMMIT");
+            if (!commit) {
+                return std::unexpected(commit.error());
+            }
+            auto rollback = prepare_raw(raw_db, "ROLLBACK");
+            if (!rollback) {
+                return std::unexpected(rollback.error());
+            }
+            return TransactionStatements{std::move(*begin), std::move(*commit), std::move(*rollback)};
+        }
+
+        // Always resets: a COMMIT that returned SQLITE_BUSY stays active until then. The
+        // error is copied first, because the reset may replace sqlite3_errmsg().
+        [[nodiscard]] auto step_and_reset(Statement& stmt) noexcept -> std::expected<void, Error> {
+            if (!is_open()) {
+                return std::unexpected(Error{SQLITE_MISUSE, "Connection not open"});
+            }
+            const int rc = Api::step(stmt.handle());
+            if (rc != SQLITE_DONE) {
+                const Error error{rc, sqlite3_errmsg(db.get())};
+                stmt.reset();
+                return std::unexpected(error);
+            }
+            stmt.reset();
+            return {};
+        }
+
         // Single source of truth for sqlite3_prepare_v2 + error wrapping.
-        [[nodiscard]] auto prepare_raw(std::string_view sql) -> std::expected<Statement, Error> {
+        [[nodiscard]] static auto prepare_raw(sqlite3* raw_db, std::string_view sql)
+                -> std::expected<Statement, Error> {
             sqlite3_stmt* stmt = nullptr;
-            const int     rc   = Api::prepare_v2(db.get(), sql.data(), static_cast<int>(sql.size()), &stmt);
+            const int     rc   = Api::prepare_v2(raw_db, sql.data(), static_cast<int>(sql.size()), &stmt);
             if (rc != SQLITE_OK) {
-                return std::unexpected(Error{rc, sqlite3_errmsg(db.get())});
+                return std::unexpected(Error{rc, sqlite3_errmsg(raw_db)});
             }
             return Statement{stmt};
         }
 
-        SqlitePtr db;
+        // Declared before every statement member, so destruction finalizes them first and
+        // closes last. The defaulted move-assignment goes the other way: it closes the old
+        // handle while its statements are open, and sqlite3_close_v2 defers that close until
+        // the last of them is finalized.
+        SqlitePtr             db;
+        TransactionStatements txn_statements_;
         // Issue #271/#273: the L3 cache, its shared_mutex, stat counters, and
         // capacity in one movable bundle. shared_lock on the hit path, unique_lock
         // for insert/clear/evict. mutable so const accessors (cached_statement_count,

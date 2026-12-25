@@ -25,7 +25,7 @@ export namespace storm::db::postgresql {
     // or fake (mirrors sqlite's RealApi, #760). Every member is a static forwarder, so
     // BasicConnection<RealApi>/BasicStatement<RealApi> compile to the same direct PQ*
     // calls as before (no virtual, no std::function). Calls that cannot meaningfully
-    // fail on a live handle (PQresultStatus, PQntuples, PQclear, PQfinish) and the
+    // fail on a live handle (PQresultStatus, PQtransactionStatus, PQntuples, PQclear, PQfinish) and the
     // per-column reads (PQgetvalue, PQgetlength, PQgetisnull) stay direct.
     // The per-execute member is `template <typename = void>` on purpose: a non-template
     // function defined in a named module is not inlined into importing TUs even with
@@ -94,12 +94,6 @@ export namespace storm::db::postgresql {
 
         // Issue #273: per-Connection cache configuration (capacity 0 = unbounded).
         using Config = storm::db::StatementCacheConfig;
-
-        // Pre-populate statement cache with common operations (stub for PostgreSQL)
-        auto prepare_common_statements() -> void {
-            // PostgreSQL doesn't need pre-populated common statements
-            // Transaction management uses direct PQexec
-        }
 
         // Factory method with error handling
         [[nodiscard]] static auto open(std::string_view conninfo, Config config = {})
@@ -226,26 +220,34 @@ export namespace storm::db::postgresql {
 
         // Execute SQL directly (simple queries without parameters)
         [[nodiscard]] auto execute(std::string_view sql) -> std::expected<void, Error> {
-            if (!conn_) {
-                return std::unexpected(Error{-1, "Connection not open"});
-            }
-
             const std::string sql_str(sql); // Ensure null-termination
-            PGresult*         res = Api::exec(conn_.get(), sql_str.c_str());
+            return run_command(sql_str.c_str());
+        }
 
-            if (res == nullptr) {
-                return std::unexpected(Error{-1, Api::error_message(conn_.get())});
+        // Transaction control for the noexcept TransactionGuard (#742). execute() can throw
+        // std::bad_alloc (it copies the SQL into a std::string); these pass a literal straight
+        // to PQexec and allocate nothing on the C++ side.
+        [[nodiscard]] auto begin_transaction() noexcept -> std::expected<void, Error> {
+            return run_command("BEGIN TRANSACTION");
+        }
+        [[nodiscard]] auto commit_transaction() noexcept -> std::expected<void, Error> {
+            // #1075: PQexec("COMMIT") can return PGRES_COMMAND_OK for a transaction the server rolled
+            // back (tag ROLLBACK): when a failed statement aborted it (INERROR), or when a raw COPY
+            // FROM is still open (ACTIVE), because PQexec ends that COPY with an error first. So do
+            // not send it; the transaction stays open until the caller's ROLLBACK, which
+            // TransactionGuard sends. ACTIVE also refuses an open COPY TO, which could commit.
+            // Reads libpq's local state, no round trip (PQTRANS_UNKNOWN without a connection).
+            const PGTransactionStatusType state = PQtransactionStatus(conn_.get());
+            if (state == PQTRANS_INERROR || state == PQTRANS_ACTIVE) {
+                return std::unexpected(
+                        Error{PGRES_FATAL_ERROR,
+                              "COMMIT refused: a statement in the transaction failed or did not finish, roll it back"}
+                );
             }
-
-            const ExecStatusType status = PQresultStatus(res);
-            if (status != PGRES_COMMAND_OK && status != PGRES_TUPLES_OK) {
-                const std::string msg = Api::error_message(conn_.get());
-                PQclear(res);
-                return std::unexpected(Error{static_cast<int>(status), msg});
-            }
-
-            PQclear(res);
-            return {};
+            return run_command("COMMIT");
+        }
+        [[nodiscard]] auto rollback_transaction() noexcept -> std::expected<void, Error> {
+            return run_command("ROLLBACK");
         }
 
         [[nodiscard]] auto get() const noexcept -> PGconn* {
@@ -272,6 +274,26 @@ export namespace storm::db::postgresql {
         explicit BasicConnection(PGconnPtr conn_ptr, Config config) : conn_(std::move(conn_ptr)) {
             cache_.capacity = config.statement_cache_capacity; // Issue #273
             cache_.map.reserve(STMT_CACHE_RESERVE);
+        }
+
+        // Single source of truth for PQexec + error wrapping. Error stores its message
+        // inline, so nothing here allocates through C++; it is built before PQclear.
+        [[nodiscard]] auto run_command(const char* sql) noexcept -> std::expected<void, Error> {
+            if (!conn_) {
+                return std::unexpected(Error{-1, "Connection not open"});
+            }
+            PGresult* res = Api::exec(conn_.get(), sql);
+            if (res == nullptr) {
+                return std::unexpected(Error{-1, Api::error_message(conn_.get())});
+            }
+            const ExecStatusType status = PQresultStatus(res);
+            if (status != PGRES_COMMAND_OK && status != PGRES_TUPLES_OK) {
+                const Error error{static_cast<int>(status), Api::error_message(conn_.get())};
+                PQclear(res);
+                return std::unexpected(error);
+            }
+            PQclear(res);
+            return {};
         }
 
         // A `?` opening one of these literal/comment regions is copied verbatim

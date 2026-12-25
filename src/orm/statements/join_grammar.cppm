@@ -217,25 +217,22 @@ export namespace storm::orm::statements {
     // `side_col` is the junction column's base name — the side's TABLE name for an
     // auto-junction, or the through model's FK MEMBER name for a through junction.
     //
-    // `Naming` selects which table's rule spells a COMPOSITE part; the single-PK
-    // branch is shared, since both rules produce exactly "<side_col>_id" there (that
-    // is what keeps every pre-#536 junction's SQL byte-identical). Each branch must
-    // stay byte-identical to the DDL that actually CREATES the columns it reads:
-    // Auto → schema.cppm's detail::append_junction_side_column_name, Through → the
+    // `Naming` selects which table's rule spells a COMPOSITE part; for a
+    // single-column PK both rules produce exactly "<side_col>_id" (that is what keeps
+    // every pre-#536 junction's SQL byte-identical). Each branch must stay
+    // byte-identical to the DDL that actually CREATES the columns it reads: Auto → the
+    // writer that DDL calls, storm::meta::append_auto_junction_column_name; Through → the
     // ordinary composite-FK column DDL for the through model's own table.
     template <typename SideBase, JunctionNaming Naming>
     consteval auto append_junction_side_col(auto& result, std::string_view side_col, std::size_t part) -> void {
-        // One identifier (#828): composed from bare parts, quoted as a whole.
-        result.append(storm::meta::identifier_quote);
-        storm::meta::append_identifier_text(result, side_col);
-        if constexpr (SideBase::has_composite_pk_) {
-            result.append("_");
-            if constexpr (Naming == JunctionNaming::Auto) {
-                // #422 — an FK key part's column is "<name>_id", so the junction column is
-                // "<side>_<name>_id"; naming the bare member here would not match the
-                // junction DDL's own append_junction_side_column_name.
-                storm::meta::append_unquoted_column_name(result, SideBase::primary_key_members_[part]);
-            } else {
+        if constexpr (Naming == JunctionNaming::Auto) {
+            storm::meta::append_auto_junction_column_name(result, side_col, SideBase::primary_key_members_[part]);
+        } else {
+            // One identifier (#828): composed from bare parts, quoted as a whole.
+            result.append(storm::meta::identifier_quote);
+            storm::meta::append_identifier_text(result, side_col);
+            if constexpr (SideBase::has_composite_pk_) {
+                result.append("_");
                 // The through model's column is a plain composite-FK column: bare part
                 // identifier, no "_id" even when the part is an FK. Routing this through
                 // append_column_name is exactly the #536 bug — it asked for a column
@@ -246,17 +243,16 @@ export namespace storm::orm::statements {
                 // `side_col` is already the FK member's identifier in Through mode (see
                 // M2MJoinStatement::owner_col_name/related_col_name in join.cppm), so the two agree by
                 // construction. It is not called directly because it re-appends the member
-                // name that `side_col` has already contributed above; the shared prefix
-                // write is what the Auto branch needs too. If that helper's composite
-                // spelling ever changes, THIS line must change with it.
+                // name that `side_col` has already contributed above. If that helper's
+                // composite spelling ever changes, THIS line must change with it.
                 storm::meta::append_identifier_text(
                         result, std::meta::identifier_of(SideBase::primary_key_members_[part])
                 );
+            } else {
+                result.append("_id");
             }
-        } else {
-            result.append("_id");
+            result.append(storm::meta::identifier_quote);
         }
-        result.append(storm::meta::identifier_quote);
     }
 
     // Append a junction side's whole column list, each part individually aliased with

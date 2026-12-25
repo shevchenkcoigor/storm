@@ -90,18 +90,17 @@ Use the `sonar` CLI to inspect code quality. Auth is stored in the OS keychain v
 ### Usage
 
 ```bash
-# List issues on develop branch
-sonar list issues --project shevchenkcoigor_storm --branch develop --format table
+# Develop branch: quality gate, then its issues
+sonar api get "/api/qualitygates/project_status?projectKey=shevchenkcoigor_storm&branch=develop" &&
+  sonar list issues --project shevchenkcoigor_storm --branch develop --format table
 
-# List issues on a PR (new code only)
-sonar list issues --project shevchenkcoigor_storm --pull-request 48 --format table
-
-# Quality gate status
-sonar api get "/api/qualitygates/project_status?projectKey=shevchenkcoigor_storm&branch=develop"
-
-# Quality gate status for a PR
-sonar api get "/api/qualitygates/project_status?projectKey=shevchenkcoigor_storm&pullRequest=48"
+# A PR (new code only)
+sonar api get "/api/qualitygates/project_status?projectKey=shevchenkcoigor_storm&pullRequest=48" &&
+  sonar list issues --project shevchenkcoigor_storm --pull-request 48 --format table
 ```
+
+The gate call comes first because `sonar list issues` prints "No issues found" and exits 0 even for a
+project or PR that does not exist, while the gate call fails with HTTP 404 (#781).
 
 ### Using with Claude Code Slash Commands
 
@@ -279,6 +278,8 @@ Every self-test is Python and runs individually or as a suite:
 ```bash
 for t in scripts/*/tests/test_*.py; do python3 "$t" || echo "FAILED: $t"; done
 ```
+
+`test_sonar_status_commands.py` (needs `bash`) covers the `/sonarcloud-status` and `/sonarcloud-branch` command files: it runs their bash blocks against a fake `sonar` and checks that a failed quality-gate call stops the block before `list issues` (#781).
 
 The agent-frontmatter checker and the helpers `commit.sh` delegates to (#688) are Python, so their
 self-tests are too: `test_check_agent_frontmatter.py`, `test_check_ci_digests.py`,

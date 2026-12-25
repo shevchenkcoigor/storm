@@ -979,15 +979,125 @@ namespace {
         EXPECT_EQ(PQstatus(raw), CONNECTION_OK);
     }
 
-    TEST_F(PgConnectionAccessorTest, PrepareCommonStatements) {
-        auto conn_result = open_test_conn();
-        ASSERT_TRUE(conn_result.has_value());
+    // #742: the connection's own transaction commands, one row per method.
+    using TxnCommand = std::expected<void, PgError> (FakeConn::*)() noexcept;
+    constexpr std::array<std::pair<std::string_view, TxnCommand>, 3> kTxnCommands = {{
+            {"BEGIN TRANSACTION", &FakeConn::begin_transaction},
+            {"COMMIT", &FakeConn::commit_transaction},
+            {"ROLLBACK", &FakeConn::rollback_transaction},
+    }};
 
-        // A no-op for PostgreSQL: nothing is prepared, the connection still works.
-        conn_result->prepare_common_statements();
+    TEST_F(PgConnectionAccessorTest, TransactionCommandsReturnTheExecError) {
+        auto conn = open_test_conn();
+        ASSERT_TRUE(conn.has_value());
+        FakePqConfig::exec_status(PGRES_FATAL_ERROR);
+        FakePqConfig::error_message("server closed the connection");
 
-        EXPECT_TRUE(conn_result->is_open());
-        EXPECT_EQ(conn_result->cached_statement_count(), 0U);
+        for (const auto& [sql, command] : kTxnCommands) {
+            auto result = ((*conn).*command)();
+
+            ASSERT_FALSE(result.has_value()) << sql;
+            EXPECT_EQ(result.error().code(), PGRES_FATAL_ERROR) << sql;
+            EXPECT_EQ(result.error().message(), "server closed the connection") << sql;
+            EXPECT_EQ(FakePqConfig::get_last_exec_query(), sql);
+        }
+    }
+
+    TEST_F(PgConnectionAccessorTest, TransactionCommandsReportANullResult) {
+        auto conn = open_test_conn();
+        ASSERT_TRUE(conn.has_value());
+        FakePqConfig::exec_returns_null();
+        FakePqConfig::error_message("out of memory");
+
+        for (const auto& [sql, command] : kTxnCommands) {
+            auto result = ((*conn).*command)();
+
+            ASSERT_FALSE(result.has_value()) << sql;
+            EXPECT_EQ(result.error().code(), -1) << sql;
+            EXPECT_EQ(result.error().message(), "out of memory") << sql;
+        }
+    }
+
+    TEST_F(PgConnectionAccessorTest, TransactionCommandsOnClosedConnectionFail) {
+        auto conn = open_test_conn();
+        ASSERT_TRUE(conn.has_value());
+        const FakeConn owner = std::move(*conn); // leaves *conn without a handle
+
+        for (const auto& [sql, command] : kTxnCommands) {
+            auto result = ((*conn).*command)(); // NOLINT(bugprone-use-after-move)
+
+            ASSERT_FALSE(result.has_value()) << sql;
+            EXPECT_EQ(result.error().message(), "Connection not open") << sql;
+        }
+        EXPECT_EQ(FakePqConfig::get_exec_call_count(), 0);
+    }
+
+    // A failed COMMIT must reach the caller, after exactly one best-effort ROLLBACK.
+    TEST_F(PgConnectionAccessorTest, TransactionGuardCommitFailureRollsBackOnce) {
+        auto opened = open_test_conn();
+        ASSERT_TRUE(opened.has_value());
+        auto conn = std::make_shared<FakeConn>(std::move(*opened));
+        FakePqConfig::exec_fails_on_call(2); // 1 = BEGIN, 2 = COMMIT, 3 = ROLLBACK
+        {
+            auto txn = storm::begin(conn);
+            ASSERT_TRUE(txn.has_value());
+
+            auto result = txn->commit();
+            ASSERT_FALSE(result.has_value());
+            EXPECT_EQ(result.error().code(), PGRES_FATAL_ERROR);
+            EXPECT_EQ(FakePqConfig::get_last_exec_query(), "ROLLBACK");
+        }
+        EXPECT_EQ(FakePqConfig::get_exec_call_count(), 3) << "the destructor must not roll back again";
+        EXPECT_FALSE(conn->in_transaction());
+    }
+
+    // #1075: the server would answer these COMMITs with PGRES_COMMAND_OK and roll back: a failed
+    // statement aborted the transaction, or PQexec would abort it by ending an open COPY FROM.
+    // Nothing is faked: the errors and the transaction state are the server's own.
+    TEST_F(PgConnectionAccessorTest, TransactionGuardCommitOfAbortedTransactionFails) {
+        auto opened = open_test_conn();
+        ASSERT_TRUE(opened.has_value());
+        auto conn = std::make_shared<FakeConn>(std::move(*opened));
+
+        for (const std::string_view broken : {"SELECT 1 / 0", "COPY test FROM STDIN"}) {
+            SCOPED_TRACE(broken);
+            const int calls_before = FakePqConfig::get_exec_call_count();
+            {
+                auto txn = storm::begin(conn);
+                ASSERT_TRUE(txn.has_value());
+                ASSERT_TRUE(conn->execute("INSERT INTO test (id) VALUES (1)").has_value());
+                ASSERT_FALSE(conn->execute(broken).has_value());
+
+                auto result = txn->commit();
+                EXPECT_FALSE(result.has_value());
+                if (!result.has_value()) {
+                    EXPECT_EQ(result.error().code(), PGRES_FATAL_ERROR);
+                    EXPECT_TRUE(result.error().message().contains("COMMIT refused")) << result.error().message();
+                }
+                EXPECT_EQ(FakePqConfig::get_last_exec_query(), "ROLLBACK");
+            }
+            // BEGIN, INSERT, the broken statement, ROLLBACK: one command ends the transaction,
+            // neither commit() nor the destructor sends another.
+            EXPECT_EQ(FakePqConfig::get_exec_call_count() - calls_before, 4);
+            EXPECT_EQ(PQtransactionStatus(conn->get()), PQTRANS_IDLE);
+            EXPECT_FALSE(conn->in_transaction());
+            // Usable again, and the INSERT was discarded: the division fails if a row is left.
+            EXPECT_TRUE(conn->execute("SELECT 1 / (CASE WHEN count(*) = 0 THEN 1 ELSE 0 END) FROM test").has_value());
+        }
+    }
+
+    TEST_F(PgConnectionAccessorTest, TransactionGuardBeginFailureReturnsError) {
+        auto opened = open_test_conn();
+        ASSERT_TRUE(opened.has_value());
+        auto conn = std::make_shared<FakeConn>(std::move(*opened));
+        FakePqConfig::exec_fails_on_call(1);
+
+        auto txn = storm::begin(conn);
+
+        ASSERT_FALSE(txn.has_value());
+        EXPECT_EQ(txn.error().code(), PGRES_FATAL_ERROR);
+        EXPECT_FALSE(conn->in_transaction());
+        EXPECT_EQ(FakePqConfig::get_exec_call_count(), 1);
     }
 
     TEST_F(PgConnectionAccessorTest, OpenSucceeds) {
@@ -1505,10 +1615,6 @@ namespace {
 
         [[nodiscard]] static auto open(std::string_view /*conninfo*/) -> std::expected<BindFailConnection, Error> {
             return BindFailConnection{};
-        }
-
-        auto prepare_common_statements() -> void {
-            // Intentionally empty.
         }
 
         [[nodiscard]] constexpr auto is_open() const noexcept -> bool {
