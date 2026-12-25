@@ -8,6 +8,7 @@
 #include <meta>
 
 import storm;
+import storm_orm_model_concepts; // unwrap_optional_type, not re-exported by `storm`
 import std;
 
 // User's model headers — contain struct definitions with storm attributes.
@@ -80,9 +81,49 @@ void emit_junctions(std::ostream &out, storm::orm::schema::Dialect dialect) {
     }
 }
 
+using ModelInfos = std::array<std::meta::info, count_models()>;
+
+// Appends the models that models[index] references, then models[index]: PostgreSQL rejects a foreign key to a
+// table that does not exist yet (#1072). There is no cycle to break: a foreign key member holds its target by
+// value, so C++ rejects a model that references itself, directly or through others.
+consteval void append_after_fk_targets(std::size_t index, const ModelInfos &models, std::vector<bool> &placed,
+                                       std::vector<std::meta::info> &ordered) {
+    if (placed[index]) {
+        return;
+    }
+    placed[index] = true;
+    for (auto dm : std::meta::nonstatic_data_members_of(models[index], std::meta::access_context::unchecked())) {
+        if (!storm::meta::is_fk_field(dm)) {
+            continue;
+        }
+        const auto target = std::meta::remove_cv(storm::orm::statements::meta::unwrap_optional_type(
+            std::meta::remove_cv(std::meta::type_of(dm))));
+        // No match: the target is outside the namespace, so this schema does not create its table.
+        for (std::size_t i = 0; i < models.size(); ++i) {
+            if (std::meta::dealias(models[i]) == target) {
+                append_after_fk_targets(i, models, placed, ordered);
+                break;
+            }
+        }
+    }
+    ordered.push_back(models[index]);
+}
+
+consteval auto get_models_in_fk_order() -> ModelInfos {
+    constexpr auto models = get_model_infos(); // constexpr: an evaluation of its own for clang's step limit
+    std::vector<bool> placed(models.size());
+    std::vector<std::meta::info> ordered;
+    for (std::size_t i = 0; i < models.size(); ++i) {
+        append_after_fk_targets(i, models, placed, ordered);
+    }
+    ModelInfos result{};
+    std::ranges::copy(ordered, result.begin());
+    return result;
+}
+
 template <std::size_t... Is>
 void emit_all(std::ostream &out, storm::orm::schema::Dialect dialect, std::index_sequence<Is...>) {
-    constexpr auto models = get_model_infos();
+    constexpr auto models = get_models_in_fk_order();
     (emit_one<models[Is]>(out, dialect), ...);
     // After every model: a junction table references both of its models' tables.
     (emit_junctions<models[Is]>(out, dialect), ...);

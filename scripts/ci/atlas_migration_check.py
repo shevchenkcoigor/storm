@@ -33,12 +33,17 @@ DEV_URL = "sqlite://dev?mode=memory"
 
 # Storm quotes every identifier and lowercases it (#828), so these are the names as they exist
 # in the database.
-SQLITE_TABLES = ("person", "message", "simplerecord", "extendedtypes", "task", "student", "course")
+SQLITE_TABLES = ("person", "message", "simplerecord", "extendedtypes", "task", "student", "course",
+                 "zone", "depot", "shipment", "carrier", "parcel", "cashier", "receipt")
 APPLIED_TABLES = ("person", "simplerecord", "message", "extendedtypes", "task", "student", "course",
-                  "student_courses")
+                  "student_courses", "zone", "depot", "shipment", "carrier", "parcel", "cashier", "receipt")
 # A many_to_many<> member's junction table and the two tables it references (#1071).
 JUNCTION_TABLE = "student_courses"
 JUNCTION_REFERENCES = ("student", "course")
+# (child, parent) of the models declared before their foreign key targets (#1072). Listed so that a schema
+# in which the check recognises no foreign key fails instead of passing.
+FORWARD_DECLARED_KEYS = (("depot", "zone"), ("shipment", "zone"), ("shipment", "depot"),
+                         ("parcel", "carrier"), ("receipt", "cashier"))
 PERSON_COLUMNS = ("id", "name", "age", "salary", "department")
 INDEXES = ("idx_person_department", "idx_person_department_age", "idx_person_name_department",
            "idx_message_sender_id", "idx_task_assignee_id")
@@ -116,6 +121,23 @@ def junction_follows_references(sql):
     return -1 < min(references) and max(references) < create_table_position(sql, JUNCTION_TABLE)
 
 
+def foreign_key_problems(sql):
+    """One line per foreign key whose parent table is created after the child or not at all, and per
+    FORWARD_DECLARED_KEYS pair that `sql` does not contain (#1072)."""
+    created = []
+    keys = set()
+    problems = []
+    for table, parent in re.findall(r'^CREATE TABLE "([^"]+)" \(| REFERENCES "([^"]+)"\(', sql, re.MULTILINE):
+        if table:
+            created.append(table)
+            continue
+        child = created[-1] if created else "(outside any table)"
+        keys.add((child, parent))
+        if parent not in created:
+            problems.append("%s -> %s: %s is not created before it" % (child, parent, parent))
+    return problems + ["%s -> %s: foreign key not found" % key for key in FORWARD_DECLARED_KEYS if key not in keys]
+
+
 def check_schema_export(report, schema_bin, scratch):
     """Returns the SQLite schema path, or None when storm_schema itself failed."""
     report.heading("1. Schema export")
@@ -134,6 +156,8 @@ def check_schema_export(report, schema_bin, scratch):
     for label, _, _ in files:
         report.check(junction_follows_references(texts[label]),
                      "%s: CREATE TABLE %s after the tables it references" % (label, JUNCTION_TABLE))
+        problems = foreign_key_problems(texts[label])
+        report.check(not problems, "%s: every foreign key references an earlier table" % label, "\n".join(problems))
     report.check(PG_IDENTITY in texts["PostgreSQL"], "PostgreSQL: %s" % PG_IDENTITY)
     return files[0][1]
 
