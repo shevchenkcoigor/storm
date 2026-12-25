@@ -237,7 +237,9 @@ dispatch (`gh workflow run fuzz.yml -f seconds=600`). It is not part of `CI gate
 
 - **Harness list** — read from `fuzz/CMakeLists.txt`, one matrix leg per harness, in parallel.
   A new harness needs no edit to the workflow.
-- **Time** — 600 seconds per harness by default.
+- **Time** — 600 seconds per harness by default. Measured on 2026-12-25 with 120 seconds: the build job took
+  1 min 12 s, each harness leg 2.5-2.7 min. At 600 seconds that is about 11 min per leg and about 80 runner
+  minutes for seven harnesses (computed, not measured), so the run is weekly.
 - **Corpus** — each leg restores the newest `fuzz-corpus-<harness>` artifact of its branch, fuzzes,
   drops inputs that add no coverage (`-merge=1`) and saves it again (kept 90 days). The restore step
   logs how many files it got and from which run. A corpus not refreshed for 90 days is gone.
