@@ -17,6 +17,7 @@ import storm_db_sqlite;
 import storm_model;
 import storm_orm_indexes;
 import storm_orm_schema;
+import storm_orm_statements_select;
 import std;
 
 #include "../../shared/models/person.h" // NOSONAR cpp:S954
@@ -49,6 +50,27 @@ struct NoDefaultModel {
     [[= primary]] int id{};
     int               count;
     std::string       label;
+};
+
+// #730: a default longer than std::string's inline (SSO) buffer lives on the heap.
+constexpr std::string_view kLongDefault = "it's a default longer than any inline string buffer";
+
+struct LongTextDefaultModel {
+    [[= primary]] int                        id{};
+    int                                      before{7};
+    std::string                              note{kLongDefault};
+    [[= storm::max_length<100>]] std::string bounded{kLongDefault};
+    std::string                              after{"new"};
+};
+
+// Members that hold heap memory but emit no DEFAULT themselves (BLOB, nullable
+// text): they must not cost their neighbours the clause.
+struct HeapDefaultNeighboursModel {
+    [[= primary]] int          id{};
+    int                        before{7};
+    std::vector<std::uint8_t>  payload{1, 2, 3};
+    std::optional<std::string> nickname{"a nullable default longer than the inline buffer"};
+    std::string                after{"new"};
 };
 
 // ============================================================================
@@ -179,4 +201,68 @@ TYPED_TEST(ColumnDefaultAlterTest, CreateTableWithDefaultsSucceeds) {
     const auto& conn   = DefaultConnection<TypeParam>::get();
     auto        result = SchemaStatement<ColumnDefaultModel>::create_table_if_not_exists(conn);
     ASSERT_TRUE(result.has_value()) << "ColumnDefaultModel DDL failed: " << result.error().message();
+}
+
+// ============================================================================
+// #730: heap-allocated default member initializers
+// ============================================================================
+
+TEST(ColumnDefaultSchema, SqliteLongTextDefaultIsEmittedInFull) {
+    const std::string& sql = SchemaStatement<LongTextDefaultModel>::create_table_sql<Dialect::SQLite>();
+    EXPECT_TRUE(sql.contains(R"("before" INTEGER NOT NULL DEFAULT 7)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("note" TEXT NOT NULL DEFAULT 'it''s a default longer than any inline string buffer')"))
+            << sql;
+    EXPECT_TRUE(sql.contains(
+            R"("bounded" TEXT NOT NULL DEFAULT 'it''s a default longer than any inline string buffer' CHECK(length("bounded") <= 100))"
+    )) << sql;
+    EXPECT_TRUE(sql.contains(R"("after" TEXT NOT NULL DEFAULT 'new')")) << sql;
+}
+
+TEST(ColumnDefaultSchema, PgLongTextDefaultIsEmittedInFull) {
+    const std::string& sql = SchemaStatement<LongTextDefaultModel>::create_table_sql<Dialect::PostgreSQL>();
+    EXPECT_TRUE(sql.contains(R"("before" INTEGER NOT NULL DEFAULT 7)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("note" TEXT NOT NULL DEFAULT 'it''s a default longer than any inline string buffer')"))
+            << sql;
+    EXPECT_TRUE(sql.contains(
+            R"("bounded" VARCHAR(100) NOT NULL DEFAULT 'it''s a default longer than any inline string buffer')"
+    )) << sql;
+    EXPECT_TRUE(sql.contains(R"("after" TEXT NOT NULL DEFAULT 'new')")) << sql;
+}
+
+TEST(ColumnDefaultSchema, SqliteHeapMembersKeepNeighbourDefaults) {
+    const std::string& sql = SchemaStatement<HeapDefaultNeighboursModel>::create_table_sql<Dialect::SQLite>();
+    EXPECT_TRUE(sql.contains(R"("before" INTEGER NOT NULL DEFAULT 7)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("payload" BLOB,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("nickname" TEXT,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("after" TEXT NOT NULL DEFAULT 'new')")) << sql;
+}
+
+TEST(ColumnDefaultSchema, PgHeapMembersKeepNeighbourDefaults) {
+    const std::string& sql = SchemaStatement<HeapDefaultNeighboursModel>::create_table_sql<Dialect::PostgreSQL>();
+    EXPECT_TRUE(sql.contains(R"("before" INTEGER NOT NULL DEFAULT 7)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("payload" BYTEA,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("nickname" TEXT,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("after" TEXT NOT NULL DEFAULT 'new')")) << sql;
+}
+
+TYPED_TEST(ColumnDefaultAlterTest, CreateTableWithHeapMemberDefaultsSucceeds) {
+    const auto& conn   = DefaultConnection<TypeParam>::get();
+    auto        result = SchemaStatement<HeapDefaultNeighboursModel>::create_table_if_not_exists(conn);
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+}
+
+TYPED_TEST(ColumnDefaultAlterTest, RowInsertedWithoutColumnGetsLongTextDefault) {
+    const auto& conn    = DefaultConnection<TypeParam>::get();
+    auto        created = SchemaStatement<LongTextDefaultModel>::create_table_if_not_exists(conn);
+    ASSERT_TRUE(created.has_value()) << created.error().message();
+    auto inserted = conn->execute(R"(INSERT INTO "longtextdefaultmodel" ("id") VALUES (1))");
+    ASSERT_TRUE(inserted.has_value()) << inserted.error().message();
+
+    auto rows = storm::orm::statements::SelectStatement<LongTextDefaultModel, TypeParam>(conn).all().execute();
+    ASSERT_TRUE(rows.has_value()) << rows.error().message();
+    ASSERT_EQ(rows->size(), 1U);
+    EXPECT_EQ(rows->begin()->note, kLongDefault);
+    EXPECT_EQ(rows->begin()->bounded, kLongDefault);
+    EXPECT_EQ(rows->begin()->before, 7);
+    EXPECT_EQ(rows->begin()->after, "new");
 }
