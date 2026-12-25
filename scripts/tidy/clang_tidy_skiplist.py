@@ -29,10 +29,9 @@ from typing import Iterable, Iterator
 #   src/orm/statements/{aggregate_grammar,select_query,select_stitch}.hpp (#671) -
 #       textual fragments of storm_orm_statements_aggregate / _select, #included
 #       inside the parent's module purview after its imports. Standalone they see
-#       none of those imports. Only --diff lints them: their staged lines, through
-#       the parent's compile command with an explicit -header-filter
-#       (FRAGMENT_PARENTS + fragment_line_filters). --full/--all do not - the
-#       config's HeaderFilterRegex passes no #included file at all.
+#       none of those imports. They are linted through the parent's compile command
+#       with an explicit -header-filter (FRAGMENT_PARENTS): --diff their staged
+#       lines (fragment_line_filters), --full/--all the whole fragment.
 #
 #   Test headers that must come after `import storm;` - clang-tidy parses
 #   them standalone and hits missing storm symbols:
@@ -137,9 +136,8 @@ from typing import Iterable, Iterator
 #   with `use of undeclared identifier 'std'`; like the harnesses, it has no
 #   compile_commands entry either.
 # src/ #include fragments (#671) -> the module unit whose purview #includes them.
-# Never linted standalone (they are KNOWN_UNPARSEABLE below), but --diff lints a
-# staged fragment's changed lines through the parent's compile command
-# (fragment_line_filters).
+# Never linted standalone (they are KNOWN_UNPARSEABLE below), only through the
+# parent's compile command.
 FRAGMENT_PARENTS = {
     "src/orm/statements/aggregate_grammar.hpp": "src/orm/statements/aggregate.cppm",
     "src/orm/statements/select_query.hpp": "src/orm/statements/select.cppm",

@@ -80,7 +80,7 @@ jobs:
 
       - name: Fail on findings
         # The sweep step is continue-on-error so Post summary always runs; this is
-        # where a non-zero sweep (warnings, errors, parse crashes) turns the job red
+        # where a non-zero sweep (warnings, errors, parse crashes, timeouts or kills) turns the job red
         # instead of leaving a green check next to "found N warning(s)".
         if: steps.sweep.outputs.exit_code != '0'
         run: |

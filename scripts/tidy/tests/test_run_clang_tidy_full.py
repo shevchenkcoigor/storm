@@ -183,6 +183,65 @@ class FullModeTest(ToolchainTest):
         self.assertFalse(self.calls("diff_calls")[0].endswith("-fix"))
 
 
+class KilledToolTest(ToolchainTest):
+    def test_the_summary_counts_a_killed_run_and_fails(self):
+        self.stage("src/a.cpp")
+        (self.root / "clang-p2996" / "build" / "bin" / "clang-tidy").write_text("#!/bin/sh\nkill -9 $$\n")
+        proc = self.run_script("--full")
+        self.assert_fails(proc, "❌ clang-tidy did not finish on 1 file(s)")
+        self.assertIn("Timed out or killed: 1", proc.stdout)
+        self.assertIn("     not checked: src/a.cpp", proc.stdout)
+        self.assertIn("Files passed: 0", proc.stdout)
+        self.assertNotIn("passed with no issues", proc.stdout)
+
+
+class FragmentFileScanTest(ToolchainTest):
+    """--full/--all lint an #include fragment (#754) through its parent TU."""
+
+    QUERY = "src/orm/statements/select_query.hpp"
+    STITCH = "src/orm/statements/select_stitch.hpp"
+    GRAMMAR = "src/orm/statements/aggregate_grammar.hpp"
+    SELECT = "src/orm/statements/select.cppm"
+    AGGREGATE = "src/orm/statements/aggregate.cppm"
+    PREFIX = "-p build/release -extra-arg=-DSTORM_CLANG_TIDY "
+
+    def make(self, relative):
+        path = self.repo / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("int x;\n")
+
+    def header_filter(self, *names):
+        return "-header-filter=.*/(%s)$" % "|".join(name.replace(".", "\\.") for name in names)
+
+    def test_a_fragment_only_commit_lints_the_parent(self):
+        self.stage(self.QUERY)
+        self.run_script("--full")
+        self.assertEqual(self.calls("tidy_calls"),
+                         [self.PREFIX + "%s %s" % (self.header_filter(self.QUERY), self.SELECT)])
+
+    def test_two_fragments_of_one_staged_parent_give_one_run(self):
+        for name in (self.STITCH, self.QUERY, self.SELECT):
+            self.stage(name)
+        proc = self.run_script("--full")
+        self.assertIn("Found 1 source files to check", proc.stdout)
+        self.assertEqual(self.calls("tidy_calls"),
+                         [self.PREFIX + "%s %s" % (self.header_filter(self.QUERY, self.STITCH), self.SELECT)])
+
+    def test_all_mode_swaps_fragments_for_their_parents(self):
+        for name in (self.QUERY, self.STITCH, self.SELECT, self.GRAMMAR, self.AGGREGATE):
+            self.make(name)
+        self.run_script("--all", "-j", "1")
+        self.assertEqual(self.calls("tidy_calls"), [
+            self.PREFIX + "%s %s" % (self.header_filter(self.GRAMMAR), self.AGGREGATE),
+            self.PREFIX + "%s %s" % (self.header_filter(self.QUERY, self.STITCH), self.SELECT),
+        ])
+
+    def test_a_warning_in_a_fragment_blocks(self):
+        self.stage(self.QUERY)
+        self.canned_tidy(self.SELECT, WARNING.replace("src/orm/fields.cppm", self.QUERY) + "\n")
+        self.assert_fails(self.run_script("--full"), "found 1 warning(s)")
+
+
 class UnrunnableToolTest(ToolchainTest):
     def test_a_clang_tidy_that_cannot_start_is_a_failure_not_a_pass(self):
         self.stage("src/a.cpp")
@@ -257,16 +316,30 @@ class LintFileTest(ToolchainTest):
                              clang_tidy=str(self.root / "clang-p2996" / "build" / "bin" / "clang-tidy"),
                              timeout=timeout, env={"FAKE_LOG": str(self.log), "FAKE_TIDY_OUT": str(self.tidy_out)})
 
-    def test_a_timed_out_run_reads_as_ok_carried_over_from_the_shell_script(self):
-        # `timeout 240 clang-tidy ... || true`: a TU that exceeds the limit is
-        # killed, prints nothing classifiable and counts as passed - the silent
-        # gap #556 tracks. Pinned so the port is provably behaviour-preserving;
-        # fixing it belongs to #556, and this test is what that change flips.
-        tidy = self.root / "clang-p2996" / "build" / "bin" / "clang-tidy"
-        tidy.write_text("#!/bin/sh\nexec sleep 30\n")
+    def fake_tidy(self, body):
+        (self.root / "clang-p2996" / "build" / "bin" / "clang-tidy").write_text("#!/bin/sh\n" + body)
+
+    def test_a_timed_out_run_is_not_a_pass(self):
+        self.fake_tidy("exec sleep 30\n")
         result = self.lint("src/slow.cpp", timeout=1)
-        self.assertEqual(result.status, "ok")
-        self.assertEqual(result.lines, [])
+        self.assertEqual(result.status, rct.KILLED)
+        self.assertIn("src/slow.cpp (timed out after 1s - NOT checked)", result.error[0])
+
+    def test_warnings_printed_before_a_timeout_are_kept(self):
+        self.fake_tidy("echo '%s'\nexec sleep 30\n" % WARNING.replace("'", "'\\''"))
+        self.assertEqual(self.lint("src/slow.cpp", timeout=1).lines, [WARNING])
+
+    def test_a_run_killed_by_a_signal_is_not_a_pass(self):
+        self.fake_tidy("kill -9 $$\n")
+        result = self.lint("src/a.cpp")
+        self.assertEqual(result.status, rct.KILLED)
+        self.assertIn("src/a.cpp (killed by signal 9 - NOT checked)", result.error[0])
+
+    def test_a_crash_that_ends_in_a_signal_is_still_judged_as_a_crash(self):
+        # A real crash prints the marker and then dies from the signal.
+        self.fake_tidy("echo '%s'\nkill -11 $$\n" % CRASH)
+        self.assertEqual(self.lint("benchmarks/schema.cppm").status, rct.KNOWN)
+        self.assertEqual(self.lint("src/a.cpp").status, rct.CRASHED)
 
     def test_output_is_split_into_lines(self):
         self.canned_tidy("src/a.cpp", WARNING + "\n")

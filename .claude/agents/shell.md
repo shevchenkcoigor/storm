@@ -91,7 +91,8 @@ These scripts have project-specific conventions — understand them before modif
 - Options: `--fix` (auto-apply fixes), `-j N` (parallel jobs, default: min(cores, MemAvailable GB / 2), #555)
 - Requires release build (`cmake --preset ninja-release`) for `compile_commands.json`
 - Files clang-tidy cannot parse are listed by exact path in `scripts/tidy/clang_tidy_skiplist.py` (`--diff` drops them up front; `--full`/`--all` forgive a parse failure or crash on them) (`KNOWN_UNPARSEABLE`, plus the vendored `src/orm/generator.cppm`); (its `--keep` CLI went with `commit.sh`'s BMI probe, #910.) `src/*.cppm` parse cleanly since 2026-05-11 — a parse failure there now fails loudly.
-- A TU that exceeds the 240 s timeout reads as passed (#556, carried over from the shell version).
+- In `--full`/`--all`, a TU that exceeds the 240 s timeout, or is killed by a signal, fails the run and is listed as `Timed out or killed` (#556); `--diff` fails with `clang-tidy was terminated`.
+- `#include` fragments (`FRAGMENT_PARENTS`) are linted through their parent with `-header-filter`: `--diff` their changed lines, `--full`/`--all` the whole fragment (#754).
 - Exits non-zero on warnings/errors that affect the current mode's scope.
 
 **`sonar` CLI** — Branch-aware SonarCloud quality gate:
