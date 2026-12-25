@@ -13,9 +13,9 @@ name: Bench Ratio
 # NOT part of ci.yml's `CI gate` required set, deliberately: it runs on PRs only
 # behind a path filter, and a required check that a path filter skips never
 # reports and leaves the PR waiting forever (#638). It takes ~22 min, and its
-# thresholds are not final. A red nightly is surfaced by `notify-failure` below,
-# which opens (or comments on) a tracking issue, since nothing else alerts on a
-# red scheduled run.
+# thresholds are not final. A red nightly of this workflow is surfaced by `notify-failure`
+# below, which opens (or comments on) a tracking issue. ci.yml's `nightly-alert` job covers
+# only ci.yml's own schedule run, so this job is what alerts on this workflow's nightly.
 #
 # Two-stage shape: `build` compiles once and uploads storm_bench + storm_anchors
 # as an artifact; `run-category` fans out over the anchored categories (where,
@@ -294,8 +294,8 @@ jobs:
           retention-days: 30
 
   notify-failure:
-    # Nothing alerts on a red scheduled run (see ci.yml's note on nightlies), so a
-    # failed nightly would sit unseen. Open ONE tracking issue and comment on it
+    # ci.yml's nightly-alert job covers only ci.yml's schedule run, not this workflow's,
+    # so without this job a failed bench-ratio nightly would sit unseen. Open ONE tracking issue and comment on it
     # for each further failure instead of opening one per night.
     #
     # Only a broken measurement or build reaches here: a below-threshold ratio is

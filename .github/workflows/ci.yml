@@ -17,8 +17,9 @@ name: CI
 # while a protection rule was relaxed. Keep the queue (or `strict`) on: without
 # either, the post-merge run is the only check on two PRs combined, and the
 # heavy jobs must come back on `push`.
-# Nothing alerts on a red nightly beyond GitHub's email to whoever last edited
-# the cron line — check `gh run list --workflow ci.yml --event schedule`.
+# A red nightly alerts: the `nightly-alert` job at the bottom (#720) opens, or
+# comments on, the one open tracking issue titled `CI nightly schedule run failed`.
+# Its history is still `gh run list --workflow ci.yml --event schedule`.
 # A develop commit shows one skipped check literally named
 # `${{ matrix.preset }} / PG ${{ matrix.postgres }}`: that is the job-level
 # matrix skip, harmless on any event (docs-only PRs and merge groups show it
@@ -1002,6 +1003,8 @@ jobs:
       # something it never looked at. So assert the two lists agree first,
       # the same way check_ci_digests.py asserts the image pins agree rather than
       # trusting that they do.
+      # nightly-alert is exempt because it runs after this gate and reports on it:
+      # only post-gate reporters belong in this exemption, never a job that gates a run.
       - name: Assert this job gates every job in the workflow
         run: |
           set -euo pipefail
@@ -1011,11 +1014,11 @@ jobs:
             in_jobs && /^  [A-Za-z0-9_.-]+:[[:space:]]*$/ {
               sub(/:[[:space:]]*$/, ""); sub(/^  /, ""); print
             }
-          ' .github/workflows/ci.yml | grep -vx 'ci-gate' | sort)
+          ' .github/workflows/ci.yml | grep -vxE 'ci-gate|nightly-alert' | sort)
           gated=$(echo '${{ toJSON(needs) }}' | jq -r 'keys[]' | sort)
           if [ "$declared" != "$gated" ]; then
             echo "::error::ci-gate's needs: list has drifted from the workflow's jobs."
-            echo "Jobs declared in ci.yml (excluding ci-gate):"
+            echo "Jobs declared in ci.yml (excluding ci-gate and nightly-alert):"
             echo "$declared" | sed 's/^/  /'
             echo "Jobs actually gated by ci-gate:"
             echo "$gated" | sed 's/^/  /'
@@ -1047,3 +1050,30 @@ jobs:
             exit 1
           fi
           echo "CI gate passed."
+
+  # Alerts on a red nightly (#720): a schedule run whose `CI gate` did not pass,
+  # a cancelled one included. GitHub's own email reaches only whoever last edited
+  # the cron line, so this opens (or comments on) the one open tracking issue
+  # titled `CI nightly schedule run failed`, naming the failed jobs and linking the
+  # run. scripts/ci/nightly_alert.py decides and fails closed. It is deliberately
+  # NOT in ci-gate's needs: it reports on a run, it gates no PR or queue group.
+  nightly-alert:
+    name: report a red nightly
+    if: ${{ always() && github.event_name == 'schedule' && needs.ci-gate.result != 'success' }}
+    needs:
+      - ci-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Name the failed jobs and open or update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_GATE_RESULT: ${{ needs.ci-gate.result }}
+        run: python3 scripts/ci/nightly_alert.py
