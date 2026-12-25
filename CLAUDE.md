@@ -119,7 +119,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 | `ninja-asan-ubsan` | Debug | ✓ | — | — | ASAN+UBSAN | — | Memory safety + undefined behavior (**CI only** — rule 7) |
 | `ninja-tsan` | Debug | ✓ | — | — | TSAN | — | Data race detection (**CI only** — rule 7) |
 | `ninja-msan` | Debug | ✓ | — | — | MSAN | — | Uninitialized memory reads (**CI only** — rule 7) |
-| `ninja-fuzz` | Release | — | — | — | ASAN + libFuzzer | — | libFuzzer harnesses in `fuzz/`; CI's `fuzz` job builds it and smoke-runs each harness for 2000 inputs with a fixed seed (#531) |
+| `ninja-fuzz` | Release | — | — | — | ASAN + libFuzzer | — | libFuzzer harnesses in `fuzz/`; CI's `fuzz` job builds it and smoke-runs each harness for 2000 inputs with a fixed seed (#531); `fuzz.yml` fuzzes every harness weekly with a persisted corpus (#941) |
 
 ### Build & Test
 ```bash

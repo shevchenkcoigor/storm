@@ -230,6 +230,24 @@ existed nothing built `fuzz/`, and the harnesses had silently stopped compiling.
 the heavy jobs do (`run_heavy`; `fuzz/**` and `cmake/fuzz.cmake` set it via `HAS_FUZZ_CHANGES`),
 needs no PostgreSQL, and is gated by `CI gate`.
 
+## Scheduled long run
+
+`.github/workflows/fuzz.yml` (#941) does the actual fuzzing: every Sunday at 04:30 UTC, and on
+dispatch (`gh workflow run fuzz.yml -f seconds=600`). It is not part of `CI gate`.
+
+- **Harness list** — read from `fuzz/CMakeLists.txt`, one matrix leg per harness, in parallel.
+  A new harness needs no edit to the workflow.
+- **Time** — 600 seconds per harness by default.
+- **Corpus** — each leg restores the newest `fuzz-corpus-<harness>` artifact of its branch, fuzzes,
+  drops inputs that add no coverage (`-merge=1`) and saves it again (kept 90 days). The restore step
+  logs how many files it got and from which run. A corpus not refreshed for 90 days is gone.
+- **Finding** — a crash, leak, timeout or result mismatch fails the leg, uploads the
+  `fuzz-finding-<harness>` artifact (log and reproducer) and opens, or comments on, the issue
+  `fuzz: long run failed`.
+
+To reproduce, build `ninja-fuzz` and pass the crash file to the harness. To start from the CI corpus:
+`gh run download <run-id> --name fuzz-corpus-<harness> --dir corpus/<harness>`.
+
 ## Fuzz Targets Are Excluded From ctest
 
 The fuzz harnesses are **not registered with CTest**. They will not appear in `ctest --preset ninja-debug -N` and will not be run by the regular test suite.
@@ -244,7 +262,7 @@ The fuzz harnesses are **not registered with CTest**. They will not appear in `c
      `#include <meta>` before `import storm; import std;` (the selectors need `std::meta::`)
 2. Add `add_fuzz_harness(fuzz_<name>)` to `fuzz/CMakeLists.txt`
 3. Add it to the `for harness in ...` list of the `fuzz` job's smoke step in `.github/workflows/ci.yml`
-   (`scripts/ci/tests/test_fuzz_job.py` fails until both lists agree)
+   (`scripts/ci/tests/test_fuzz_job.py` fails until both lists agree). The scheduled run needs no edit
 4. Document it in the table at the top of this file
 
 ## References
