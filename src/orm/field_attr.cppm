@@ -141,6 +141,11 @@ export namespace storm::meta {
                has_annotation_type<PrimaryAssigned>(member) || is_primary_part_member(member);
     }
 
+    namespace detail {
+        template <typename T>
+        inline constexpr bool has_primary_key_v = std::ranges::any_of(data_members_of_v<T>, is_primary_member);
+    } // namespace detail
+
     // True iff `type` has at least one non-static data member annotated with
     // storm::primary/primary_autoincrement/primary_part (#500 — a composite key
     // satisfies this like any other). The info-value core of the ModelWithPrimaryKey<T> concept
@@ -149,11 +154,11 @@ export namespace storm::meta {
     // over nonstatic_data_members_of and so cannot be spliced into a type template
     // argument (splice operands must be constant expressions; a plain for-loop
     // variable over a heap-backed std::vector<info> range is not one).
+    //
+    // Through a variable template, not nonstatic_data_members_of(type): clang-p2996 crashes
+    // on that query when an FK member names `type` through a using-declaration (#1034).
     consteval auto has_primary_key(std::meta::info type) -> bool {
-        return std::ranges::any_of(
-                std::meta::nonstatic_data_members_of(type, std::meta::access_context::unchecked()),
-                [](std::meta::info m) consteval { return is_primary_member(m); }
-        );
+        return memoised<bool>(^^detail::has_primary_key_v, {type});
     }
 
     // The first primary-key member of `T`, in declaration order. For a composite key

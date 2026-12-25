@@ -22,7 +22,7 @@ import storm_std_meta;
 // is reused by every importer, and a span into define_static_array storage is not a
 // constant expression there (an earlier draft of #694 broke storm_bench that way).
 // Values cross BMIs like any static constexpr member does. Imported, not re-exported, by
-// storm_orm_field_attr and storm_orm_relation_meta.
+// storm_orm_field_attr, storm_orm_relation_meta and storm_orm_model_concepts.
 export namespace storm::meta {
 
     template <typename R>
