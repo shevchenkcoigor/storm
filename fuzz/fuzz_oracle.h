@@ -11,6 +11,10 @@
 //     Storm emitted and cannot drift from it.
 //   - dump() reads every user table ordered by its primary key; first_difference() compares two
 //     dumps cell by cell (type and bytes, so 1 vs 1.0 vs '1' all differ).
+//   - A read harness compares the rows a SELECT returned instead: check_rows() sets Storm's
+//     objects, as Cells, against the rows of the hand-written SELECT on DB B.
+//   - Where / comparison() / combine() / nest() build a Storm expression and its hand-written SQL
+//     side by side, so a WHERE harness cannot pair one with the other's text by accident.
 //   - StatementLog records the SQL Storm actually ran on DB A; check_update_set_columns() fails
 //     an UPDATE whose SET list is not exactly the expected columns, each once (a duplicate is
 //     invisible in SQLite's rows - it keeps the rightmost - while PostgreSQL rejects it).
@@ -77,6 +81,15 @@ class ByteReader {
         const std::size_t len = max_len == 0 ? 0 : u8() % (max_len + 1);
         std::string out;
         for (std::size_t i = 0; i < len; ++i) {
+            out.push_back(static_cast<char>(u8()));
+        }
+        return out;
+    }
+
+    // Everything not read yet, as raw bytes.
+    auto rest() -> std::string {
+        std::string out;
+        while (pos_ < size_) {
             out.push_back(static_cast<char>(u8()));
         }
         return out;
@@ -163,10 +176,12 @@ struct Cell {
     auto operator==(const Cell &) const -> bool = default;
 };
 
+using Rows = std::vector<std::vector<Cell>>;
+
 struct TableDump {
     std::string name;
     std::vector<std::string> columns;
-    std::vector<std::vector<Cell>> rows;
+    Rows rows;
 };
 
 using Dump = std::vector<TableDump>;
@@ -183,18 +198,28 @@ inline auto quote_identifier(std::string_view name) -> std::string {
     return out;
 }
 
-// Read a whole query result as rows of Cells. Returns nullopt on any SQLite error.
+inline auto integer_cell(std::int64_t value) -> Cell {
+    return {.type = SQLITE_INTEGER, .bytes = std::to_string(value)};
+}
+
+inline auto real_cell(double value) -> Cell {
+    std::array<char, 32> buf{};
+    const auto res = std::to_chars(buf.data(), buf.data() + buf.size(), value);
+    return {.type = SQLITE_FLOAT, .bytes = std::string(buf.data(), res.ptr)};
+}
+
+// Read a whole query result as rows of Cells. Returns the SQLite error message on failure.
 inline auto query_rows(sqlite3 *db, std::string_view sql, std::span<const RawValue> values = {})
-    -> std::optional<std::vector<std::vector<Cell>>> {
+    -> std::expected<Rows, std::string> {
     sqlite3_stmt *raw = nullptr;
     if (sqlite3_prepare_v2(db, sql.data(), static_cast<int>(sql.size()), &raw, nullptr) != SQLITE_OK) {
-        return std::nullopt;
+        return std::unexpected(std::string(sqlite3_errmsg(db)));
     }
     const StmtHandle stmt(raw);
-    if (!bind_all(db, raw, values)) {
-        return std::nullopt;
+    if (auto bound = bind_all(db, raw, values); !bound) {
+        return std::unexpected(std::move(bound.error()));
     }
-    std::vector<std::vector<Cell>> rows;
+    Rows rows;
     int rc = SQLITE_OK;
     while ((rc = sqlite3_step(raw)) == SQLITE_ROW) {
         const int ncol = sqlite3_column_count(raw);
@@ -203,11 +228,9 @@ inline auto query_rows(sqlite3 *db, std::string_view sql, std::span<const RawVal
         for (int c = 0; c < ncol; ++c) {
             Cell cell{.type = sqlite3_column_type(raw, c), .bytes = {}};
             if (cell.type == SQLITE_INTEGER) {
-                cell.bytes = std::to_string(sqlite3_column_int64(raw, c));
+                cell = integer_cell(sqlite3_column_int64(raw, c));
             } else if (cell.type == SQLITE_FLOAT) {
-                std::array<char, 32> buf{};
-                const auto res = std::to_chars(buf.data(), buf.data() + buf.size(), sqlite3_column_double(raw, c));
-                cell.bytes.assign(buf.data(), res.ptr);
+                cell = real_cell(sqlite3_column_double(raw, c));
             } else if (cell.type == SQLITE_TEXT || cell.type == SQLITE_BLOB) {
                 const auto *p = static_cast<const char *>(cell.type == SQLITE_TEXT
                                                               ? static_cast<const void *>(sqlite3_column_text(raw, c))
@@ -222,7 +245,7 @@ inline auto query_rows(sqlite3 *db, std::string_view sql, std::span<const RawVal
         rows.push_back(std::move(row));
     }
     if (rc != SQLITE_DONE) {
-        return std::nullopt;
+        return std::unexpected(std::string(sqlite3_errmsg(db)));
     }
     return rows;
 }
@@ -264,6 +287,19 @@ inline auto render_cell(const Cell &cell) -> std::string {
         return out;
     }
     }
+}
+
+inline auto render_value(const RawValue &value) -> std::string {
+    if (const auto *i = std::get_if<std::int64_t>(&value)) {
+        return render_cell(integer_cell(*i));
+    }
+    if (const auto *d = std::get_if<double>(&value)) {
+        return render_cell(real_cell(*d));
+    }
+    if (const auto *s = std::get_if<std::string>(&value)) {
+        return render_cell({.type = SQLITE_TEXT, .bytes = *s});
+    }
+    return render_cell({});
 }
 
 inline auto render_row(const TableDump &table, const std::vector<Cell> &row) -> std::string {
@@ -491,6 +527,109 @@ inline auto check_agreement(std::string_view op, bool storm_ok, std::string_view
     std::string what(op);
     what += ": Storm and the raw SQL disagree on success";
     fuzz_fail(what, a, b, detail);
+}
+
+// ---- Rows returned by a SELECT --------------------------------------------------------------
+
+// The rows both sides returned.
+struct Selected {
+    Rows storm;
+    Rows raw;
+};
+
+// Storm's rows against the hand-written SELECT's, cell by cell. Both must already be in one
+// order: SQL promises none without ORDER BY, so the caller sorts Storm's rows by primary key and
+// writes ORDER BY into the twin.
+inline auto check_rows(std::string_view op, std::vector<std::string> columns, Selected rows, sqlite3 *a, sqlite3 *b)
+    -> void {
+    const Dump result_a{{.name = "result", .columns = columns, .rows = std::move(rows.storm)}};
+    const Dump result_b{{.name = "result", .columns = std::move(columns), .rows = std::move(rows.raw)}};
+    if (auto diff = first_difference(result_a, result_b)) {
+        std::string detail = std::move(*diff);
+        detail += "\n-- rows Storm returned:\n";
+        detail += render(result_a);
+        detail += "-- rows the raw SQL returned:\n";
+        detail += render(result_b);
+        std::string what(op);
+        what += ": Storm and the raw SQL returned different rows";
+        fuzz_fail(what, a, b, detail);
+    }
+}
+
+// ---- WHERE: the Storm expression and its SQL, built side by side ------------------------------
+
+struct Where {
+    storm::orm::where::Expr expr;
+    std::string sql;
+    std::vector<RawValue> binds;
+};
+
+inline constexpr int BETWEEN = 7;     // the last `op` comparison() takes
+inline constexpr int COMPARISONS = 8; // how many there are
+
+// The value the twin binds for an operand of a Storm expression.
+template <typename V> auto to_raw(const V &value) -> RawValue {
+    if constexpr (std::integral<V>) {
+        return static_cast<std::int64_t>(value);
+    } else {
+        return value;
+    }
+}
+
+// One comparison on `field`, chosen by `op`: the six operators, IN (x, y), BETWEEN x AND y.
+template <typename F, typename V>
+auto comparison(const F &field, std::string_view col, int op, const V &x, const V &y) -> Where {
+    const auto sql = [col](std::string_view tail) {
+        std::string out(col);
+        out += tail;
+        return out;
+    };
+    switch (op) {
+    case 0:
+        return {field == x, sql(" = ?"), {to_raw(x)}};
+    case 1:
+        return {field != x, sql(" != ?"), {to_raw(x)}};
+    case 2:
+        return {field < x, sql(" < ?"), {to_raw(x)}};
+    case 3:
+        return {field <= x, sql(" <= ?"), {to_raw(x)}};
+    case 4:
+        return {field > x, sql(" > ?"), {to_raw(x)}};
+    case 5:
+        return {field >= x, sql(" >= ?"), {to_raw(x)}};
+    case 6:
+        return {field.in(x, y), sql(" IN (?, ?)"), {to_raw(x), to_raw(y)}};
+    case BETWEEN:
+    default:
+        return {field.between(x, y), sql(" BETWEEN ? AND ?"), {to_raw(x), to_raw(y)}};
+    }
+}
+
+// `left AND right` / `left OR right`: Storm's tree from && / ||, the twin's text with both
+// sides parenthesised, the binds in text order (Storm binds the left subtree first).
+inline auto combine(Where left, Where right, bool is_and) -> Where {
+    std::string sql = "(";
+    sql += left.sql;
+    sql += is_and ? ") AND (" : ") OR (";
+    sql += right.sql;
+    sql += ')';
+    std::vector<RawValue> binds = std::move(left.binds);
+    binds.insert(binds.end(), right.binds.begin(), right.binds.end());
+    auto expr = is_and ? (left.expr && right.expr) : (left.expr || right.expr);
+    return Where{std::move(expr), std::move(sql), std::move(binds)};
+}
+
+// Three terms nested either way - `(t1 op t2) op t3` or `t1 op (t2 op t3)` - so Storm emitting a
+// nested AND/OR without its parentheses changes which rows match (AND binds tighter than OR).
+// The low three bits of `shape` choose both operators and the side of the nested pair.
+inline auto nest(Where first, Where second, Where third, unsigned shape) -> Where {
+    const bool outer = (shape & 1U) != 0;     // the operator at the top of the tree
+    const bool inner = (shape & 2U) != 0;     // the operator of the nested pair
+    const bool nest_left = (shape & 4U) != 0; // nest on the left, else on the right
+    if (nest_left) {
+        return combine(combine(std::move(first), std::move(second), inner), std::move(third), outer);
+    }
+    return combine(std::move(first), combine(std::move(second), std::move(third), inner), outer);
 }
 
 // ---- auto_update timestamps --------------------------------------------------------------

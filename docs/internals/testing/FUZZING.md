@@ -6,12 +6,12 @@ Storm uses **libFuzzer** (built into the custom Clang at `../clang-p2996/`) to s
 
 | Harness | What it tests |
 |---------|--------------|
-| `fuzz_where_string` | String WHERE filters: `==`, `!=`, `LIKE`, `BETWEEN` |
-| `fuzz_where_int` | Integer WHERE filters: `==`, `!=`, `>`, `<`, `IN`, `BETWEEN` |
-| `fuzz_like_pattern` | LIKE patterns with adversarial input (null bytes, `%`, `_`, quotes, unicode) |
+| `fuzz_where_string` | String WHERE filters: the six comparisons, `IN`, `BETWEEN`, `LIKE` — **result-checked** against a raw-SQL twin (see [Result-checking harnesses](#result-checking-harnesses-the-oracle)) |
+| `fuzz_where_int` | Integer WHERE filters: the six comparisons, `IN`, `BETWEEN`, and three terms nested with AND / OR — **result-checked** the same way |
+| `fuzz_like_pattern` | LIKE patterns with adversarial input (null bytes, `%`, `_`, quotes, unicode, the pattern length limit) — **result-checked** the same way |
 | `fuzz_batch_insert` | Batch insert sizes around the SQLite 999-parameter limit |
 | `fuzz_connection_string` | Malformed connection strings passed to `DefaultConnection::set()` |
-| `fuzz_update` | UPDATE — single object, bulk (`std::span`), `where().update<cols...>()`, `update_all<cols...>()` — **result-checked** against a raw-SQL twin (see [Result-checking harnesses](#result-checking-harnesses-the-oracle)) |
+| `fuzz_update` | UPDATE — single object, bulk (`std::span`), `where().update<cols...>()`, `update_all<cols...>()` — **result-checked** the same way |
 | `fuzz_delete` | DELETE — single object, bulk (`std::span`, on both sides of one and two 799-key chunks), `where().erase()`, `erase_all()` — **result-checked** the same way |
 
 ### How harnesses work
@@ -20,15 +20,15 @@ Each harness receives a random byte sequence from libFuzzer and uses it as **run
 
 | Harness | What varies each iteration |
 |---------|---------------------------|
-| `fuzz_where_string` | Fuzz bytes → `std::string` bound to `==`, `!=`, `LIKE` WHERE parameters |
-| `fuzz_where_int` | Fuzz bytes → two `int` values (via `memcpy`) bound to `==`, `!=`, `>`, `<`, `IN`, `BETWEEN` |
-| `fuzz_like_pattern` | Fuzz bytes → `std::string` LIKE pattern (null bytes, `%`, `_`, quotes, unicode) |
+| `fuzz_where_string` | Byte 0 → mode (raw bytes, or bytes mapped to an alphabet of wildcards, quotes, both cases, NUL, UTF-8 pieces), the rest → the text every filter is bound to; the seeded names derive from it |
+| `fuzz_where_int` | Bytes 0-7 → two `int` values bound to every filter; the next four → the shape and operators of the nested expression; the seeded values derive from the two ints |
+| `fuzz_like_pattern` | As `fuzz_where_string`, the text being the LIKE pattern; modes 248-255 repeat it up to SQLite's pattern length limit or one byte past it, and seed a name the whole repeated pattern matches |
 | `fuzz_batch_insert` | Input **size** (mod 1100) → batch count; byte **values** → row field values; probes around the SQLite 999-param boundary |
 | `fuzz_connection_string` | Fuzz bytes → raw connection string passed to `DefaultConnection::set()` |
 | `fuzz_update` | Byte 0 → operation, byte 1 → seeded row count (1-8), then the operation's objects / SET-column pack / WHERE expression / prototype, and last the seed rows' values |
 | `fuzz_delete` | Byte 0 → operation, byte 1 → bulk span size (0-7, or 799 / 1598 with an offset of -3..+4), then the spare row count, the row that refuses deletion, the name prefix, and the operation's keys or WHERE operands |
 
-In the five original harnesses SQL errors (e.g. malformed patterns) are **expected and caught**, and only crashes or sanitizer reports (ASAN/UBSAN) indicate real bugs. `fuzz_update` and `fuzz_delete` also check what the operation *did* — next section.
+In `fuzz_batch_insert` and `fuzz_connection_string` SQL errors are **expected and caught**, and only crashes or sanitizer reports (ASAN/UBSAN) indicate real bugs. The other harnesses also check what the operation *did* — next section.
 
 ## Result-checking harnesses (the oracle)
 
@@ -36,6 +36,8 @@ A harness that only checks "no crash" passes a wrong row, a wrong stored value o
 
 - **Two databases per input.** The operation runs through Storm on DB A (the thread's `DefaultConnection`) and as hand-written SQL, with the same bound values, on DB B — a raw `sqlite3` handle whose schema is replayed from DB A's `sqlite_master` (`open_twin`), so the twin's DDL is exactly what Storm emitted.
 - **Full dump + diff.** `dump()` reads every user table ordered by its primary key; `first_difference()` compares the two dumps cell by cell (storage class and bytes; column affinity converts some values before they are stored, so e.g. `'1'` written to an INTEGER column is stored as `1` and cannot be told apart). SQLite is the reference for WHERE, collation and NULL semantics — nothing is re-implemented in C++.
+- **Returned rows.** A read harness compares what the SELECT returned instead of the databases: `check_rows()` sets Storm's objects against the rows of the hand-written SELECT on DB B, cell by cell.
+- **`Where`, `comparison()`, `combine()`, `nest()`** build a Storm expression and its hand-written SQL side by side.
 - **Fresh state per input.** Both databases are rebuilt and reseeded at the start of every input, so a crash file reproduces on its own.
 - **`fuzz_fail(...)`** prints the reason and both dumps, then `std::abort()`s. The result-checking harnesses have no `catch (...)` at all (Storm reports errors through `std::expected`, so an escaping exception is itself a finding), and libFuzzer keeps the input as a `crash-*` reproducer.
 - **`ByteReader`** decodes the input. `<fuzzer/FuzzedDataProvider.h>` is not installed in the native clang-p2996 toolchain (it lives only in the compiler-rt sources), so the helper carries a tiny reader instead; reads past the end yield zeros, so every input — the empty one too — decodes to a complete operation.
@@ -69,9 +71,18 @@ The WHERE of a conditional update is one term, two terms joined by AND / OR, or 
 
 The chunk size is `EraseGrammar::MAX_CHUNK_ROWS`: `999 * 4 / 5 = 799` keys for a one-column key, 399 for a two-column one. The harness model has a one-column key, so the composite row-value `IN` list is not fuzzed.
 
+`fuzz_where_int`, `fuzz_where_string` and `fuzz_like_pattern` share `fuzz/fuzz_where.h`, and check for every query:
+
+| Property | How |
+|---|---|
+| Exactly the matching rows are returned | Storm's objects, sorted by primary key, against the hand-written `SELECT ... ORDER BY "id"`: every column of every row, so a missing, extra, repeated or misread row fails |
+| Error agreement | `fuzz_like_pattern` crosses `SQLITE_LIMIT_LIKE_PATTERN_LENGTH`, which SQLite reports while stepping: Storm must return the same SQLite error message as the raw SQL, not the rows read so far |
+
+The rows are derived from the operands, because a random int or string matches no unrelated row: ints at, next to and between the two values and at the limits of `int`; names equal to the text, cut, one byte longer, one bit apart, in the other case, cut at the first NUL, and with the wildcards expanded. LIKE stays SQLite's own (ASCII case folding, no escape character, a stop at an embedded NUL), so nothing about it is modelled here.
+
 ### Adding a result-checking harness
 
-Include `<sqlite3.h>`, `<cstdio>` and `<cstdlib>` (and `<meta>` for selectors) **before** `import storm; import std;`, then `#include "fuzz_oracle.h"` after them. Per input: decode the operation with `ByteReader`, open DB A with `open_storm_db<Model>()`, then `open_twin(a)`, seed both databases with the same raw SQL (`must_run`), run the Storm operation and its raw twin, then `check_agreement`, compare the dumps with `first_difference` and `fuzz_fail` on any mismatch. `check_refused` covers an operation Storm must refuse. Each harness only chooses the operation and writes its twin.
+Include `<sqlite3.h>`, `<cstdio>` and `<cstdlib>` (and `<meta>` for selectors) **before** `import storm; import std;`, then `#include "fuzz_oracle.h"` after them. Per input: decode the operation with `ByteReader`, open DB A with `open_storm_db<Model>()`, then `open_twin(a)`, seed both databases with the same raw SQL (`must_run`), run the Storm operation and its raw twin, then `check_agreement`, compare the dumps with `first_difference` (for a SELECT, the returned rows with `check_rows`) and `fuzz_fail` on any mismatch. A WHERE on `FuzzModel` needs only `open_seeded` and `check_select` from `fuzz_where.h`. `check_refused` covers an operation Storm must refuse. Each harness only chooses the operation and writes its twin.
 
 ## Build
 
