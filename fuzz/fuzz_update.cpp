@@ -73,9 +73,12 @@ namespace fields {
 namespace {
 
     using fuzz_oracle::ByteReader;
+    using fuzz_oracle::combine;
+    using fuzz_oracle::comparison;
+    using fuzz_oracle::nest;
     using fuzz_oracle::RawValue;
+    using fuzz_oracle::Where;
     using Model = FuzzUpdateModel;
-    using Expr  = decltype(fields::FuzzUpdateModel.value == 0);
     using Raw   = std::expected<void, std::string>;
 
     // Quoted and lowercased, as Storm emits every identifier (#828). Spelled out here rather than
@@ -283,71 +286,36 @@ namespace {
         return fuzz_oracle::run(b, "COMMIT");
     }
 
-    // ---- WHERE: the Storm expression and its SQL, built side by side --------------------------
-
-    struct Where {
-        Expr                  expr;
-        std::string           sql;
-        std::vector<RawValue> binds;
-    };
-
-    // One comparison on `field`, chosen by `op`: the six operators, IN (a, b), BETWEEN a AND b.
-    template <typename F, typename V>
-    auto comparison(const F& field, std::string_view col, int op, const V& x, const V& y, RawValue rx, RawValue ry)
-            -> Where {
-        const auto sql = [col](std::string_view tail) {
-            std::string out(col);
-            out += tail;
-            return out;
-        };
-        switch (op) {
-        case 0:
-            return {field == x, sql(" = ?"), {rx}};
-        case 1:
-            return {field != x, sql(" != ?"), {rx}};
-        case 2:
-            return {field < x, sql(" < ?"), {rx}};
-        case 3:
-            return {field <= x, sql(" <= ?"), {rx}};
-        case 4:
-            return {field > x, sql(" > ?"), {rx}};
-        case 5:
-            return {field >= x, sql(" >= ?"), {rx}};
-        case 6:
-            return {field.in(x, y), sql(" IN (?, ?)"), {std::move(rx), std::move(ry)}};
-        default:
-            return {field.between(x, y), sql(" BETWEEN ? AND ?"), {std::move(rx), std::move(ry)}};
-        }
-    }
+    // ---- WHERE --------------------------------------------------------------------------------
 
     auto read_term(ByteReader& in) -> Where {
         const int which = in.u8() % 6;
-        const int op    = in.u8() % 8;
+        const int op    = in.u8() % fuzz_oracle::COMPARISONS;
         switch (which) {
         case 0: { // id: small, so it hits seeded (odd) and missing (even) rows
             const int x = in.u8() % (2 * MAX_ROWS + 2);
             const int y = in.u8() % (2 * MAX_ROWS + 2);
-            return comparison(fields::FuzzUpdateModel.id, R"("id")", op, x, y, std::int64_t{x}, std::int64_t{y});
+            return comparison(fields::FuzzUpdateModel.id, R"("id")", op, x, y);
         }
         case 1: {
             const auto x = static_cast<int>(in.u32());
             const auto y = static_cast<int>(in.u32());
-            return comparison(fields::FuzzUpdateModel.value, R"("value")", op, x, y, std::int64_t{x}, std::int64_t{y});
+            return comparison(fields::FuzzUpdateModel.value, R"("value")", op, x, y);
         }
         case 2: {
             std::string x = in.bytes(8);
             std::string y = in.bytes(8);
-            return comparison(fields::FuzzUpdateModel.name, R"("name")", op, x, y, x, y);
+            return comparison(fields::FuzzUpdateModel.name, R"("name")", op, x, y);
         }
         case 3: {
             const double x = read_double(in);
             const double y = read_double(in);
-            return comparison(fields::FuzzUpdateModel.score, R"("score")", op, x, y, x, y);
+            return comparison(fields::FuzzUpdateModel.score, R"("score")", op, x, y);
         }
         case 4: {
             const int x = static_cast<int>(in.u8()) - 8;
             const int y = static_cast<int>(in.u8()) - 8;
-            return comparison(fields::FuzzUpdateModel.rank, R"("rank")", op, x, y, std::int64_t{x}, std::int64_t{y});
+            return comparison(fields::FuzzUpdateModel.rank, R"("rank")", op, x, y);
         }
         default:
             if (op % 2 == 0) {
@@ -357,23 +325,8 @@ namespace {
         }
     }
 
-    // `left AND right` / `left OR right`: Storm's tree from && / ||, the twin's text with both
-    // sides parenthesised, the binds in text order (Storm binds the left subtree first).
-    auto combine(Where left, Where right, bool is_and) -> Where {
-        std::string sql = "(";
-        sql += left.sql;
-        sql += is_and ? ") AND (" : ") OR (";
-        sql += right.sql;
-        sql += ')';
-        std::vector<RawValue> binds = std::move(left.binds);
-        binds.insert(binds.end(), right.binds.begin(), right.binds.end());
-        Expr expr = is_and ? (left.expr && right.expr) : (left.expr || right.expr);
-        return Where{std::move(expr), std::move(sql), std::move(binds)};
-    }
-
     // nullopt = no where() at all (the refusal path). Otherwise one term, two joined by AND / OR,
-    // or three nested either way - `(t1 op t2) op t3` or `t1 op (t2 op t3)` - so Storm emitting a
-    // nested AND/OR without its parentheses changes which rows match (AND binds tighter than OR).
+    // or three nested either way (fuzz_oracle::nest).
     auto read_where(ByteReader& in) -> std::optional<Where> {
         const int mode = in.u8() % 8;
         if (mode == 0) {
@@ -386,16 +339,10 @@ namespace {
         if (mode <= 4) {
             return combine(std::move(first), read_term(in), /*is_and=*/mode == 3);
         }
-        const std::uint8_t shape   = in.u8();
-        const bool         outer   = (shape & 1U) != 0; // the operator at the top of the tree
-        const bool         inner   = (shape & 2U) != 0; // the operator of the nested pair
-        const bool         nest_lt = (shape & 4U) != 0; // nest on the left, else on the right
-        Where              second  = read_term(in);
-        Where              third   = read_term(in);
-        if (nest_lt) {
-            return combine(combine(std::move(first), std::move(second), inner), std::move(third), outer);
-        }
-        return combine(std::move(first), combine(std::move(second), std::move(third), inner), outer);
+        const std::uint8_t shape  = in.u8();
+        Where              second = read_term(in);
+        Where              third  = read_term(in);
+        return nest(std::move(first), std::move(second), std::move(third), shape);
     }
 
     // ---- One checked operation -----------------------------------------------------------------

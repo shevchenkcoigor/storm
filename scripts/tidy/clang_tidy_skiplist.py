@@ -130,10 +130,10 @@ from typing import Iterable, Iterator
 #   message match, not a reviewed skip-list entry). Listing them explicitly
 #   is what #550 changed the mechanism to require.
 #
-#   fuzz/fuzz_oracle.h (#120) - a textual header included AFTER its includer's
-#   `import storm; import std;`. It names std:: types it never declares itself
-#   (they come from the includer's `import std;`), so a standalone parse fails
-#   with `use of undeclared identifier 'std'`; like the harnesses, it has no
+#   fuzz/fuzz_oracle.h and fuzz/fuzz_where.h (#120) - textual headers included
+#   AFTER their includer's `import storm; import std;`. They name std:: types they
+#   never declare (those come from that `import std;`), so a standalone parse fails
+#   with `use of undeclared identifier 'std'`; like the harnesses, they have no
 #   compile_commands entry either.
 # src/ #include fragments (#671) -> the module unit whose purview #includes them.
 # Never linted standalone (they are KNOWN_UNPARSEABLE below), only through the
@@ -154,6 +154,7 @@ KNOWN_UNPARSEABLE = frozenset((
     "fuzz/fuzz_models.h",
     "fuzz/fuzz_update.cpp",
     "fuzz/fuzz_oracle.h",
+    "fuzz/fuzz_where.h",
     "shared/query_builder.hpp",
     "shared/query_builder_resolve.hpp",
     "shared/query_builder_values.hpp",

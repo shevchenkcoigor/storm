@@ -1,58 +1,79 @@
 /**
  * @file fuzz_where_int.cpp
- * @brief libFuzzer harness — fuzz int/double WHERE filter values.
+ * @brief libFuzzer harness — int WHERE filters, checked against hand-written SQL (#120).
  *
- * Interprets raw fuzz bytes as int/double values and exercises
- * the runtime SQL binding layer for numeric comparisons:
- * ==, !=, >, <, IN, BETWEEN.
+ * The input is two ints, x and y, then four bytes choosing a nested expression. Each input seeds
+ * rows at, next to and between x and y (and at 0 and the limits of int) into a fresh Storm
+ * database and its raw twin, then runs on both and compares the returned rows of:
+ *
+ *   - ==, !=, <, <=, >, >= against x; IN (x, y); BETWEEN x AND y; BETWEEN y AND x — one of the two
+ *     ranges is valid, the other empty unless x == y;
+ *   - one expression of three such terms, joined by AND / OR and nested either way.
+ *
+ * There is no catch(...): an exception escaping Storm is itself a finding.
  */
 
-// NOLINTBEGIN(modernize-use-trailing-return-type,bugprone-unused-return-value,bugprone-empty-catch,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
+// NOLINTBEGIN(modernize-use-trailing-return-type,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
+#include <cstdio>
+#include <cstdlib>
 #include <meta> // BEFORE import std; — import std; does not export std::meta::
+#include <sqlite3.h>
 
 import storm;
 import std;
 
-#include "fuzz_models.h" // AFTER import storm;
+#include "fuzz_where.h" // AFTER import storm;
 
-extern "C" int LLVMFuzzerInitialize(int* /*argc*/, char*** /*argv*/) {
-    return fuzz_init_db();
-}
+namespace {
 
-extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    // Extract two int values from the fuzz input (pad with zeros if short)
-    int val1 = 0;
-    int val2 = 0;
+    using fuzz_oracle::Where;
 
-    if (size >= sizeof(int)) {
-        std::memcpy(&val1, data, sizeof(int));
-    }
-    if (size >= 2 * sizeof(int)) {
-        std::memcpy(&val2, data + sizeof(int), sizeof(int));
+    auto value_term(int op, int x, int y) -> Where {
+        return fuzz_oracle::comparison(fields::FuzzModel.value, R"("value")", op, x, y);
     }
 
-    try {
-        // Equal int
-        (void)QuerySet<FuzzModel>().where(fields::FuzzModel.value == val1).select().execute();
-        // Not equal
-        (void)QuerySet<FuzzModel>().where(fields::FuzzModel.value != val1).select().execute();
-        // Greater than
-        (void)QuerySet<FuzzModel>().where(fields::FuzzModel.value > val1).select().execute();
-        // Less than
-        (void)QuerySet<FuzzModel>().where(fields::FuzzModel.value < val2).select().execute();
-        // IN with two values
-        (void)QuerySet<FuzzModel>().where(fields::FuzzModel.value.in(val1, val2)).select().execute();
-        // BETWEEN (ensure lower <= upper to form a valid range)
-        const int lower = val1 < val2 ? val1 : val2;
-        const int upper = val1 < val2 ? val2 : val1;
-        (void)QuerySet<FuzzModel>().where(fields::FuzzModel.value.between(lower, upper)).select().execute();
-    } catch (...) { // NOSONAR cpp:S2486 — SQL errors expected; only ASAN/crash = bug
+    // v + delta, wrapping at the limits of int.
+    auto offset(int v, std::int64_t delta) -> int {
+        return static_cast<int>(v + delta);
     }
+
+} // namespace
+
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
+    fuzz_oracle::ByteReader in(data, size);
+    const int               x = static_cast<int>(in.u32());
+    const int               y = static_cast<int>(in.u32());
+
+    std::vector<FuzzModel> rows;
+    for (const int value :
+         {x,
+          y,
+          offset(x, 1),
+          offset(x, -1),
+          offset(y, 1),
+          offset(y, -1),
+          std::midpoint(x, y),
+          0,
+          std::numeric_limits<int>::min(),
+          std::numeric_limits<int>::max()}) {
+        rows.push_back({.id = static_cast<int>(rows.size()) + 1, .name = "row", .value = value});
+    }
+    const auto dbs = fuzz_where::open_seeded(rows);
+
+    for (int op = 0; op < fuzz_oracle::COMPARISONS; ++op) {
+        fuzz_where::check_select(dbs, value_term(op, x, y));
+    }
+    fuzz_where::check_select(dbs, value_term(fuzz_oracle::BETWEEN, y, x));
+
+    const std::uint8_t shape  = in.u8();
+    Where              first  = value_term(in.u8() % fuzz_oracle::COMPARISONS, x, y);
+    Where              second = value_term(in.u8() % fuzz_oracle::COMPARISONS, y, x);
+    Where              third  = value_term(in.u8() % fuzz_oracle::COMPARISONS, offset(x, 1), y);
+    fuzz_where::check_select(dbs, fuzz_oracle::nest(std::move(first), std::move(second), std::move(third), shape));
     return 0;
 }
 
-// NOLINTEND(modernize-use-trailing-return-type,bugprone-unused-return-value,bugprone-empty-catch,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
+// NOLINTEND(modernize-use-trailing-return-type,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)

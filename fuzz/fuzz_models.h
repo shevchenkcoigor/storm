@@ -31,18 +31,14 @@ using storm::db::DefaultConnection;
 using storm::orm::schema::SchemaStatement;
 
 /// Common DB initialisation — call from LLVMFuzzerInitialize().
-/// @param with_seed  Insert one seed row so WHERE/LIKE queries can match.
 /// @return 0 (libFuzzer convention; failures are non-fatal here).
-inline int fuzz_init_db(bool with_seed = true) {
+inline int fuzz_init_db() {
     auto result = DefaultConnection<>::set(":memory:");
     if (!result.has_value()) {
         return 0;
     }
     const auto &conn = DefaultConnection<>::get();
     (void)SchemaStatement<FuzzModel>::create_table_if_not_exists(conn);
-    if (with_seed) {
-        (void)QuerySet<FuzzModel>().insert(FuzzModel{.name = "seed", .value = 42}).execute();
-    }
     return 0;
 }
 

@@ -29,12 +29,12 @@ function(add_fuzz_harness name)
                                              "${CMAKE_SOURCE_DIR}/src")
 endfunction()
 
+# All but fuzz_batch_insert and fuzz_connection_string check results (#120):
+# differential against a raw-SQL twin, see fuzz_oracle.h.
 add_fuzz_harness(fuzz_where_string)
 add_fuzz_harness(fuzz_where_int)
 add_fuzz_harness(fuzz_like_pattern)
 add_fuzz_harness(fuzz_batch_insert)
 add_fuzz_harness(fuzz_connection_string)
-# Result-checking harnesses (#120): differential against a raw-SQL twin, see
-# fuzz_oracle.h.
 add_fuzz_harness(fuzz_update)
 add_fuzz_harness(fuzz_delete)
