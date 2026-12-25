@@ -233,9 +233,13 @@ namespace {
         std::vector<std::uint8_t>  avatar;
     };
 
-    // Read column `col` as a std::string (TEXT NOT NULL — never NULL).
+    // Read column `col` as a std::string (TEXT NOT NULL — never NULL). The length
+    // comes from sqlite3_column_bytes, as in Storm's read_text_view: strlen would
+    // cut the text at an embedded NUL, and skipping the call is less work than
+    // Storm does (11-14 ns per Person row on a local Linux machine, #969).
     auto column_string(sqlite3_stmt* sel, int col) -> std::string {
-        return reinterpret_cast<char const*>(sqlite3_column_text(sel, col));
+        auto const* text = reinterpret_cast<char const*>(sqlite3_column_text(sel, col));
+        return {text, static_cast<std::size_t>(sqlite3_column_bytes(sel, col))};
     }
 
     // Read a nullable INTEGER column into std::optional<int>, mirroring Storm's

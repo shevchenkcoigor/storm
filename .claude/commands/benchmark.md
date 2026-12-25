@@ -67,6 +67,8 @@ but feat cv=4%, that round is noise — re-interleave.
 changed a raw **anchor's** workload, suspect a **stale per-branch raw baseline**, not a code
 regression — a merge does NOT re-record anchors. Re-record the anchor on the current branch and
 restart the dashboard so `raw:last` re-locks. (See memory: stale-raw-baseline.)
+On Linux run both binaries with the `GLIBC_TUNABLES` of `bench-ratio.yml` (#969; `benchmarks/README.md`,
+ratio gate), or a ratio above 100% may only be page faults.
 
 ## After bench-only changes
 If `git status --short` shows every modified path under `benchmarks/`, a Release build +
