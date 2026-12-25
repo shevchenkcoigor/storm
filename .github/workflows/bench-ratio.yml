@@ -172,6 +172,14 @@ jobs:
     # the baked rpath), not a substitute for keeping this container.
     env:
       LD_LIBRARY_PATH: /opt/clang-p2996/build/lib/x86_64-unknown-linux-gnu
+      # Same malloc thresholds for both binaries (#969). By default glibc adjusts its
+      # mmap/trim thresholds to what the process freed earlier, so the two binaries can
+      # end up with different ones. Measured on a local Linux machine (glibc 2.43,
+      # SELECT N:100..100000): raw took 1.27M minor page faults against 68k for Storm,
+      # and Storm read as 116-118% of raw at 10k-100k rows; with fixed thresholds,
+      # 5k / 10k faults and 96-97%. Setting a threshold switches the adaptation off.
+      # benchmarks/scripts/compare_against_raw.sh sets the same value.
+      GLIBC_TUNABLES: glibc.malloc.mmap_threshold=134217728:glibc.malloc.trim_threshold=268435456
     steps:
       # No checkout, no configure/build — this job only executes the binaries
       # the build job already produced. $GITHUB_WORKSPACE still exists as the

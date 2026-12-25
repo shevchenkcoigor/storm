@@ -54,6 +54,10 @@ Press Enter to: (1) stream storm_anchors as the raw baseline, then
 EOF
 read -r _
 
+# Same malloc thresholds for both binaries, or the ratio also measures heap history
+# (#969). Keep in sync with .github/workflows/bench-ratio.yml. No effect off glibc.
+export GLIBC_TUNABLES=glibc.malloc.mmap_threshold=134217728:glibc.malloc.trim_threshold=268435456
+
 echo "==> streaming raw baseline (storm_anchors)…"
 STORM_BENCH_SOCKET=1 "$anchors"
 

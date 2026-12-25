@@ -66,7 +66,7 @@ Keys: `q` quit · `r` refresh from DB · `1`–`9` toggle session expand/collaps
 
 Each result line shows a delta column (`+6.3% REGRESS`, `−7.1% IMPROVE`, `—` if no baseline row). A summary line per session counts ok / improve / regress.
 
-**Storm vs raw SQLite** — Measure Storm's efficiency against raw SQLite using the intentional `storm_anchors` subset:
+**Storm vs raw SQLite** — Measure Storm's efficiency against raw SQLite using the intentional `storm_anchors` subset (on Linux set the same `GLIBC_TUNABLES` for both runs, see [the ratio gate](#stormraw-ratio-gate-githubworkflowsbench-ratioyml-752)):
 
 ```bash
 # Terminal 1 — start the dashboard
@@ -197,6 +197,8 @@ Per-benchmark deltas are computed as `(current - baseline) / |baseline|`; the ga
 ### Storm/raw ratio gate (`.github/workflows/bench-ratio.yml`, #752)
 
 The absolute-walltime gate above is unreliable across shared runners, so CI also measures a **ratio**: `storm_bench` and the raw `storm_anchors` run **in the same job, interleaved** (raw, storm, raw, storm, …, 3 rounds), and the gate reads `% of raw` (raw time ÷ storm time) per benchmark. Runner-to-runner drift cancels in the ratio.
+
+- **Fixed malloc thresholds (#969):** the job sets `GLIBC_TUNABLES` (`mmap_threshold` 128 MiB, `trim_threshold` 256 MiB) for both binaries. With glibc's self-adjusting defaults the ratio also measured heap history: the side that gives memory back to the kernel between iterations pays page faults (on a local glibc 2.43 machine `SELECT` at 10k-100k rows read as 116-118% of raw). `compare_against_raw.sh` sets the same value; a manual storm/raw comparison on Linux (glibc) needs it too. The threshold figures below predate this setting: do not mix runs from before and after it when deciding #752.
 
 - **Triggers:** nightly (03:30 UTC), manual `workflow_dispatch`, and PRs touching `src/db/**`, `src/orm/**`, `src/storm*.cppm`, `shared/models/**`, `benchmarks/**` (except `*.md`), `cmake/libcxx.cmake` or `CMakePresets.json` (~22 min per run, so not every PR). Anything the filter misses is caught by the nightly.
 - **Verdict:** `benchmarks/scripts/ratio_gate.py` — exit 0 pass, 1 a benchmark below its threshold, 2 unusable data (empty/partial pairing, drifted names, mixed time units, malformed JSON). The same script runs locally on gbench JSON from a CI run (`gh run download <id>`, into the checkout: it reads only JSON inside the repository, and exits 2 for a path outside it); it measures nothing itself and prints a markdown section on stdout (CI appends that to the job summary). Tested by `scripts/ci/tests/test_ratio_gate.py`.
