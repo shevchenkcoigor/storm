@@ -1,0 +1,238 @@
+name: Fuzz
+
+# The long fuzzing run (#941). ci.yml's `fuzz` job is a smoke test: 2000 inputs per harness with a
+# fixed seed and no corpus. Here every harness runs for minutes and keeps its corpus between runs, so
+# coverage accumulates. Not part of `CI gate`: nothing waits for it.
+#
+# The harness list is read from fuzz/CMakeLists.txt, so a harness added there is fuzzed with no
+# edit here. The corpus is an artifact, not an actions/cache entry: a cache unused for 7 days is
+# evicted, which a weekly run cannot rely on. A run restores only its own branch's corpus.
+# scripts/ci/tests/test_fuzz_workflow.py pins this file and runs its scripts against fakes.
+
+on:
+  schedule:
+    - cron: "30 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Fuzzing time per harness, in seconds
+        default: "600"
+
+# One run per branch at a time: two would restore the same corpus and one would overwrite the other.
+# A third run queued meanwhile replaces the pending one.
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: build the harnesses
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      # Keep in sync with ci.yml's pins — scripts/ci/check_ci_digests.py asserts they agree.
+      image: ghcr.io/shevchenkcoigor/storm-ci@sha256:f30e22f375c02a47139756ad7a0f7d6026dd95d71c9a2cc7dc3f73d68affd884
+    outputs:
+      harnesses: ${{ steps.list.outputs.harnesses }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: List the harnesses
+        id: list
+        run: |
+          set -euo pipefail
+          names="$(sed -n 's/^add_fuzz_harness(\([A-Za-z0-9_]*\)).*/\1/p' fuzz/CMakeLists.txt)"
+          if [ -z "$names" ]; then
+            echo "::error::no add_fuzz_harness(...) calls found in fuzz/CMakeLists.txt"
+            exit 1
+          fi
+          echo "harnesses=$(jq -R . <<< "$names" | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+      - name: Link clang-p2996 next to source dir
+        run: ln -sfn /opt/clang-p2996 "$(dirname "$GITHUB_WORKSPACE")/clang-p2996"
+
+      - name: Create libc++ modules symlink for import std;
+        # Same rationale as ci.yml's test job (issue #326).
+        run: |
+          clang_root="$(dirname "$GITHUB_WORKSPACE")/clang-p2996"
+          share_dir="$clang_root/build/share/libc++"
+          link="$share_dir/v1"
+          target="$clang_root/build/modules/c++/v1"
+          if [ -d "$target" ] && [ ! -e "$link" ]; then
+            mkdir -p "$share_dir"
+            ln -sfn "$target" "$link"
+          fi
+
+      - name: Cache CPM packages
+        uses: actions/cache@v6
+        with:
+          path: .cache/CPM
+          key: cpm-ninja-fuzz-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
+          restore-keys: |
+            cpm-ninja-fuzz-
+            cpm-
+
+      - name: Configure
+        run: cmake --preset ninja-fuzz
+
+      - name: Build
+        run: cmake --build --preset ninja-fuzz
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-binaries
+          path: build/fuzz/fuzz/fuzz_*
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  fuzz:
+    name: "${{ matrix.harness }}"
+    needs: build
+    runs-on: ubuntu-24.04
+    # Above the longest dispatch this is meant for; -max_total_time is what ends a normal run.
+    timeout-minutes: 90
+    # `container:` keeps the workspace path of the build job: the binaries' rpath depends on it.
+    container:
+      image: ghcr.io/shevchenkcoigor/storm-ci@sha256:f30e22f375c02a47139756ad7a0f7d6026dd95d71c9a2cc7dc3f73d68affd884
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        harness: ${{ fromJSON(needs.build.outputs.harnesses) }}
+    env:
+      HARNESS: ${{ matrix.harness }}
+      FUZZ_SECONDS: ${{ inputs.seconds || '600' }}
+    steps:
+      - name: Link clang-p2996 next to source dir
+        run: ln -sfn /opt/clang-p2996 "$(dirname "$GITHUB_WORKSPACE")/clang-p2996"
+
+      - name: Download binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: fuzz-binaries
+          path: build/fuzz/fuzz
+
+      - name: Restore the corpus
+        id: restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        # A failed listing fails the leg: carrying on would save a corpus started from nothing
+        # over the accumulated one.
+        run: |
+          set -euo pipefail
+          run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=fuzz-corpus-$HARNESS&per_page=100" --jq \
+            '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == env.BRANCH
+                                     and .workflow_run.head_repository_id == .workflow_run.repository_id)]
+             | sort_by(.created_at) | last | .workflow_run.id // empty')"
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "fuzz-corpus-$HARNESS" --dir corpus
+            echo "restored $(find corpus -type f | wc -l | tr -d ' ') corpus files from run $run_id"
+          else
+            mkdir -p corpus
+            echo "no earlier corpus for $HARNESS on $BRANCH"
+          fi
+
+      - name: Fuzz
+        # The harness runs in a scratch directory: the connection-string one creates a file per input.
+        # The merge afterwards drops inputs that add no coverage, so the corpus stays small.
+        run: |
+          set -uo pipefail
+          # 0 means no time limit to libFuzzer, and the job timeout would end the leg without a corpus.
+          if ! [[ "$FUZZ_SECONDS" =~ ^[1-9][0-9]{0,3}$ ]] || [ "$FUZZ_SECONDS" -gt 3600 ]; then
+            echo "::error::seconds must be between 1 and 3600, got '$FUZZ_SECONDS'"
+            exit 2
+          fi
+          bin="$PWD/build/fuzz/fuzz/$HARNESS"
+          corpus="$PWD/corpus"
+          out="$PWD/out"
+          chmod +x "$bin"
+          mkdir -p "$out/crashes" "$out/cwd" "$out/merged"
+          status=0
+          (cd "$out/cwd" && "$bin" "$corpus" -max_total_time="$FUZZ_SECONDS" -timeout=25 -print_final_stats=1 \
+              -artifact_prefix="$out/crashes/") > "$out/log.txt" 2>&1 || status=$?
+          tail -n 60 "$out/log.txt"
+          if (cd "$out/cwd" && timeout 900 "$bin" -merge=1 "$out/merged" "$corpus" -timeout=25 \
+                -artifact_prefix="$out/crashes/") > "$out/merge.txt" 2>&1; then
+            rm -rf "$corpus"
+            mv "$out/merged" "$corpus"
+          else
+            tail -n 30 "$out/merge.txt"
+            echo "::error::$HARNESS: the corpus merge failed, keeping the unmerged corpus"
+            [ "$status" -ne 0 ] || status=1
+          fi
+          # The merge survives a crashing input: it writes the reproducer and exits 0.
+          if [ "$status" -eq 0 ] && [ -n "$(ls -A "$out/crashes")" ]; then
+            status=1
+          fi
+          echo "corpus: $(find "$corpus" -type f | wc -l | tr -d ' ') files"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::$HARNESS exited $status — log and reproducer are in the fuzz-finding-$HARNESS artifact"
+          fi
+          exit "$status"
+
+      - name: Save the corpus
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-corpus-${{ matrix.harness }}
+          path: corpus/
+          retention-days: 90
+          if-no-files-found: warn
+          overwrite: true
+
+      - name: Upload the reproducer and log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-finding-${{ matrix.harness }}
+          path: |
+            out/log.txt
+            out/merge.txt
+            out/crashes/
+          retention-days: 90
+          if-no-files-found: warn
+          overwrite: true
+
+  notify-failure:
+    # ci.yml's nightly-alert job covers only ci.yml; a red scheduled run here would sit unseen.
+    name: report a failed run
+    needs: [build, fuzz]
+    # Not failure(): a leg or build that hit timeout-minutes ends as cancelled.
+    if: ${{ always() && (needs.build.result != 'success' || needs.fuzz.result != 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open or update the tracking issue
+        run: |
+          set -euo pipefail
+          title="fuzz: long run failed"
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 500 --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "Failed again: $RUN_URL ($GITHUB_EVENT_NAME on $GITHUB_REF_NAME)"
+          else
+            url="$(gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "The long fuzzing run failed: $RUN_URL ($GITHUB_EVENT_NAME on $GITHUB_REF_NAME)
+
+          A crash, leak, timeout or result mismatch leaves its log and reproducer in the run's \`fuzz-finding-<harness>\` artifact. Reproduce with the harness binary and the crash file (docs/internals/testing/FUZZING.md).")"
+            echo "$url"
+            gh issue edit "$url" --repo "$GITHUB_REPOSITORY" --add-label "testing,priority: high" \
+              --milestone "4. CI, build, tests and tech debt"
+          fi

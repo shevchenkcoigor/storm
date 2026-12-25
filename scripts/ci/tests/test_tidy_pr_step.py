@@ -26,23 +26,23 @@ TIDY_STEP = "clang-tidy (changed lines)"
 JOB_END = r"(?=\n  [A-Za-z0-9_-]+:\n|\Z)"
 
 
-def job_block(name):
-    match = re.search(r"\n  %s:\n(?P<body>.*?)%s" % (re.escape(name), JOB_END), WORKFLOW.read_text(), re.DOTALL)
+def job_block(name, workflow=WORKFLOW):
+    match = re.search(r"\n  %s:\n(?P<body>.*?)%s" % (re.escape(name), JOB_END), workflow.read_text(), re.DOTALL)
     if not match:
-        raise AssertionError("job %r is gone from %s" % (name, WORKFLOW))
+        raise AssertionError("job %r is gone from %s" % (name, workflow))
     return match.group("body")
 
 
-def step_body(job, name):
+def step_body(job, name, workflow=WORKFLOW):
     pattern = r"      - name: %s\n(?P<body>(?:        .*\n|\n)+?)(?=\n      - name:|\n  [^ ]|\Z)" % re.escape(name)
-    match = re.search(pattern, job_block(job) + "\n")
+    match = re.search(pattern, job_block(job, workflow) + "\n")
     if not match:
         raise AssertionError("step %r of job %r is gone" % (name, job))
     return match.group("body")
 
 
-def run_script(job, name):
-    body = step_body(job, name)
+def run_script(job, name, workflow=WORKFLOW):
+    body = step_body(job, name, workflow)
     if "run: |\n" in body:
         return "\n".join(line[10:] for line in body.split("run: |\n", 1)[1].splitlines() if line.strip()) + "\n"
     return re.search(r"run: (.*)\n", body).group(1) + "\n"

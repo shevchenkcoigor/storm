@@ -135,6 +135,16 @@ FUZZ_JOB = Guard(
     "fuzz CI job self-test passed",
 )
 
+# --- long fuzzing run (#941) ---
+# fuzz.yml runs weekly and never on a PR, so its shape is pinned and its scripts are run against a
+# fake gh and fake harnesses. The self-test borrows the helpers of the two fuzz-job self-tests.
+FUZZ_WORKFLOW = Guard(
+    "long fuzzing workflow",
+    r"^(\.github/workflows/(ci|fuzz)\.yml|fuzz/CMakeLists\.txt|scripts/ci/tests/test_(fuzz_workflow|fuzz_job|tidy_pr_step)\.py)$",
+    (Step(None, script("scripts/ci/tests/test_fuzz_workflow.py"), "long fuzzing workflow self-test failed"),),
+    "long fuzzing workflow self-test passed",
+)
+
 # --- nightly red alert (#720) ---
 # ci.yml's `nightly-alert` job opens, or comments on, the one tracking issue when a scheduled run's
 # `CI gate` did not pass. Its self-test pins the job's wiring (schedule only, after ci-gate, never in
@@ -465,7 +475,7 @@ BENCHMARK_YAML_TO_JSON = Guard(
 )
 
 GUARDS = (
-    AGENT_FRONTMATTER, TIDY_SKIPLIST, SWEEP_WORKFLOW, TIDY_PR_STEP, FUZZ_JOB, NIGHTLY_ALERT, SESSION_START_HOOK, SELF_HEAL, CMAKE_FORMAT_TARGET, PYYAML_CHECK,
+    AGENT_FRONTMATTER, TIDY_SKIPLIST, SWEEP_WORKFLOW, TIDY_PR_STEP, FUZZ_JOB, FUZZ_WORKFLOW, NIGHTLY_ALERT, SESSION_START_HOOK, SELF_HEAL, CMAKE_FORMAT_TARGET, PYYAML_CHECK,
     CPM_CACHE_CHECK, SONAR_STATUS_COMMANDS, CPM_VENDORED, CPM_COLD_CACHE, COVERAGE_GATE, SMART_SKIP, ORM_BACKEND_IMPORTS, NO_STD_FORMAT,
     PRE_COMMIT_GUARDS, GIT_HOOKS_CMAKE,
     CI_DIGESTS, COVERAGE_PARALLEL, NINJALOG_STATS, RATIO_GATE, TIME_TRACE, SONAR_GATE, SHARED_TEST_HELPERS,

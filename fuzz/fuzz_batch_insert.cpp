@@ -34,6 +34,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         batch.push_back(FuzzModel{.name = std::to_string(i), .value = value});
     }
 
+    // A fresh table per input: without it the :memory: database grows until libFuzzer's memory limit.
+    (void)QuerySet<FuzzModel>().erase_all().execute();
     try {
         (void)QuerySet<FuzzModel>().insert(std::span<const FuzzModel>(batch)).execute();
     } catch (...) { // NOSONAR cpp:S2486 — SQL errors expected; only ASAN/crash = bug
