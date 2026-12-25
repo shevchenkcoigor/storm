@@ -8,6 +8,13 @@
 
 namespace schema {
 
+// Declared before the models their foreign keys point at, defined at the end (#1072): reflection
+// lists a model where it is first declared.
+struct Shipment;
+struct Depot;
+struct Parcel;
+struct Receipt;
+
 struct Person {
     [[= storm::primary]] int id{};
     [[= storm::unique]] std::string name;
@@ -78,6 +85,42 @@ struct Student {
     [[= storm::primary]] int id{};
     std::string name;
     [[= storm::many_to_many<>]] std::vector<Course> courses;
+};
+
+struct Zone {
+    [[= storm::primary]] int id{};
+    std::string name;
+};
+
+// Composite key with a foreign key part.
+struct Depot {
+    [[= storm::primary_part]][[= storm::fk<>]] Zone zone;
+    [[= storm::primary_part]] int number{};
+};
+
+struct Shipment {
+    [[= storm::primary]] int id{};
+    [[= storm::fk<>]] Depot depot;
+    [[= storm::fk<>]] std::optional<Zone> destination;
+};
+
+struct Carrier {
+    [[= storm::primary]] int id{};
+};
+
+// const targets: each references a table nothing else pulls forward.
+struct Parcel {
+    [[= storm::primary]] int id{};
+    [[= storm::fk<>]] const Carrier carrier;
+};
+
+struct Cashier {
+    [[= storm::primary]] int id{};
+};
+
+struct Receipt {
+    [[= storm::primary]] int id{};
+    [[= storm::fk<>]] std::optional<const Cashier> cashier;
 };
 
 } // namespace schema

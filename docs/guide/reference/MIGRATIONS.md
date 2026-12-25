@@ -98,7 +98,10 @@ At compile time, the generated schema binary:
 1. Calls `std::meta::members_of(^^schema)` to enumerate all types in the namespace
 2. Filters to class types only (`is_class_type`) — skips enums, aliases, etc.
 3. Checks each class for a `[[= primary]]` annotation
-4. Emits `CREATE TABLE` + `CREATE INDEX` SQL for each model found
+4. Emits `CREATE TABLE` + `CREATE INDEX` SQL for each model found, in the order the models are first
+   declared, except that a model is preceded by the models its foreign keys reference (#1072).
+   PostgreSQL rejects a foreign key to a table that does not exist yet. A foreign key to a model
+   outside the namespace is emitted, but that model's table is not: create it before applying the schema
 5. Emits the junction table of every `[[= many_to_many<>]]` member, after all model tables
    (a `many_to_many_through<Model>` junction is an ordinary model, covered by step 4)
 
