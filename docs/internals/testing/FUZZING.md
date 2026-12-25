@@ -12,6 +12,7 @@ Storm uses **libFuzzer** (built into the custom Clang at `../clang-p2996/`) to s
 | `fuzz_batch_insert` | Batch insert sizes around the SQLite 999-parameter limit |
 | `fuzz_connection_string` | Malformed connection strings passed to `DefaultConnection::set()` |
 | `fuzz_update` | UPDATE — single object, bulk (`std::span`), `where().update<cols...>()`, `update_all<cols...>()` — **result-checked** against a raw-SQL twin (see [Result-checking harnesses](#result-checking-harnesses-the-oracle)) |
+| `fuzz_delete` | DELETE — single object, bulk (`std::span`, on both sides of one and two 799-key chunks), `where().erase()`, `erase_all()` — **result-checked** the same way |
 
 ### How harnesses work
 
@@ -25,8 +26,9 @@ Each harness receives a random byte sequence from libFuzzer and uses it as **run
 | `fuzz_batch_insert` | Input **size** (mod 1100) → batch count; byte **values** → row field values; probes around the SQLite 999-param boundary |
 | `fuzz_connection_string` | Fuzz bytes → raw connection string passed to `DefaultConnection::set()` |
 | `fuzz_update` | Byte 0 → operation, byte 1 → seeded row count (1-8), then the operation's objects / SET-column pack / WHERE expression / prototype, and last the seed rows' values |
+| `fuzz_delete` | Byte 0 → operation, byte 1 → bulk span size (0-7, or 799 / 1598 with an offset of -3..+4), then the spare row count, the row that refuses deletion, the name prefix, and the operation's keys or WHERE operands |
 
-In the five original harnesses SQL errors (e.g. malformed patterns) are **expected and caught**, and only crashes or sanitizer reports (ASAN/UBSAN) indicate real bugs. `fuzz_update` also checks what the operation *did* — next section.
+In the five original harnesses SQL errors (e.g. malformed patterns) are **expected and caught**, and only crashes or sanitizer reports (ASAN/UBSAN) indicate real bugs. `fuzz_update` and `fuzz_delete` also check what the operation *did* — next section.
 
 ## Result-checking harnesses (the oracle)
 
@@ -46,7 +48,7 @@ A harness that only checks "no crash" passes a wrong row, a wrong stored value o
 | Error agreement | Storm failing while the raw SQL succeeds, or the reverse, is a finding; both failing is fine (the model has `unique` + `max_length<12>` on `name`, so duplicate and over-long names fail on both sides) |
 | Rows affected | On success, the `sqlite3_total_changes()` delta of DB A equals DB B's |
 | PK unchanged, unmatched rows byte-identical | Implied by the cell-by-cell diff: the twin never writes a key and leaves unmatched rows as seeded, so A must too |
-| Empty `where()` refused | `update<cols...>()` with no `where()` must return an error, run no UPDATE, and leave DB A byte-identical to the seed |
+| Empty `where()` refused | `update<cols...>()` with no `where()` must return the refusal error, run no SQL, and leave DB A byte-identical to the seed |
 | Exact SET list | Every executed UPDATE assigns exactly the expected columns, each once: the listed pack plus `updated_at` when unlisted, or every non-PK column for a whole-row update (a key in SET, a missing column or a duplicate all fail); a successful non-empty operation must have run an UPDATE |
 
 The WHERE of a conditional update is one term, two terms joined by AND / OR, or three terms nested either way — `(t1 op t2) op t3` and `t1 op (t2 op t3)` — over the six comparison operators, `in`, `between` and `is_null` / `is_not_null`. The twin parenthesises every subexpression, so Storm emitting a nested AND/OR without its parentheses changes the matched rows (AND binds tighter than OR) and is caught; two-term shapes alone could not show it.
@@ -55,9 +57,21 @@ The WHERE of a conditional update is one term, two terms joined by AND / OR, or 
 
 **Why the SET-list check exists.** Mutant M16 of #937 (`&&` → `||` in `UpdateGrammar::is_unlisted_auto_update`) appends a listed `auto_update` column a second time: `SET value=?, updated_at=?, updated_at=?`. Both placeholders are bound to the same `now()` and SQLite keeps the rightmost assignment, so the stored rows are identical and no row comparison can see the bug on SQLite (PostgreSQL rejects the statement). The exact SET-list check catches it within the first handful of inputs.
 
+`fuzz_delete` checks, for every input:
+
+| Property | How |
+|---|---|
+| Error agreement | A trigger, copied to the twin with the schema, refuses to delete one fuzz-chosen row, so both sides must fail together |
+| Exactly the listed / matched rows are gone | The cell-by-cell diff against one hand-written `DELETE` |
+| A chunked erase is atomic | The twin deletes every key with one statement, so a refusal in a later chunk must leave the rows of the earlier chunks in place on DB A |
+| No transaction left open | `sqlite3_get_autocommit()` on DB A after the operation |
+| Empty `where()` refused | `erase()` with no `where()` must return the refusal error, run no SQL, and leave DB A as seeded |
+
+The chunk size is `EraseGrammar::MAX_CHUNK_ROWS`: `999 * 4 / 5 = 799` keys for a one-column key, 399 for a two-column one. The harness model has a one-column key, so the composite row-value `IN` list is not fuzzed.
+
 ### Adding a result-checking harness
 
-Include `<sqlite3.h>`, `<cstdio>` and `<cstdlib>` (and `<meta>` for selectors) **before** `import storm; import std;`, then `#include "fuzz_oracle.h"` after them. Per input: decode the operation with `ByteReader`, open DB A with `DefaultConnection<>::set(":memory:")` + `create_table_if_not_exists`, `open_twin(a)`, seed both databases with the same raw SQL, run the Storm operation and its raw twin, then `check_agreement`, compare the dumps with `first_difference` and `fuzz_fail` on any mismatch. Each harness only chooses the operation and writes its twin.
+Include `<sqlite3.h>`, `<cstdio>` and `<cstdlib>` (and `<meta>` for selectors) **before** `import storm; import std;`, then `#include "fuzz_oracle.h"` after them. Per input: decode the operation with `ByteReader`, open DB A with `open_storm_db<Model>()`, then `open_twin(a)`, seed both databases with the same raw SQL (`must_run`), run the Storm operation and its raw twin, then `check_agreement`, compare the dumps with `first_difference` and `fuzz_fail` on any mismatch. `check_refused` covers an operation Storm must refuse. Each harness only chooses the operation and writes its twin.
 
 ## Build
 
@@ -92,14 +106,15 @@ pulls in the libFuzzer runtime and replaces `main()`). The storm library
 ./build/fuzz/fuzz/fuzz_batch_insert     -runs=50
 ./build/fuzz/fuzz/fuzz_connection_string -runs=100
 ./build/fuzz/fuzz/fuzz_update            -runs=100
+./build/fuzz/fuzz/fuzz_delete            -runs=100
 ```
 
 ### Run all harnesses at once
 
 ```bash
-mkdir -p corpus/where_string corpus/where_int corpus/like_pattern corpus/batch_insert corpus/connection_string corpus/update crashes
+mkdir -p corpus/where_string corpus/where_int corpus/like_pattern corpus/batch_insert corpus/connection_string corpus/update corpus/delete crashes
 
-for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update; do
+for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
     ./build/fuzz/fuzz/$harness corpus/${harness#fuzz_}/ -artifact_prefix=crashes/ -max_total_time=60
 done
 ```
@@ -171,7 +186,7 @@ Any per-insert memory leak accumulates across all iterations and becomes large a
 
 ```bash
 # Run all harnesses with exit-time LSAN using saved corpus (fast — reuses prior coverage)
-for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update; do
+for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
     ASAN_OPTIONS=detect_leaks=1:leak_check_at_exit=1 \
         ./build/fuzz/fuzz/$harness corpus/${harness#fuzz_}/ -runs=50000
 done
