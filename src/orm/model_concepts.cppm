@@ -696,11 +696,16 @@ export namespace storm::orm::statements {
                        meta::related_type_from_container(std::meta::type_of(m)) == std::meta::dealias(^^T);
             });
 
-    // True when the quoted identifiers in `names` stay pairwise distinct as PostgreSQL stores
-    // them: cut to max_identifier_bytes. Shared by the index and column name checks below.
+    // Cuts a quoted identifier to what PostgreSQL stores, max_identifier_bytes; a cut name
+    // loses its closing quote. Shared by the index, column and table name checks below.
+    consteval void cut_to_stored_name(std::string& name) {
+        name.resize(std::min(name.size(), storm::meta::identifier_quote.size() + max_identifier_bytes));
+    }
+
+    // True when the quoted identifiers in `names` stay pairwise distinct as PostgreSQL stores them.
     consteval auto stored_names_distinct(std::vector<std::string> names) -> bool {
         for (std::string& name : names) {
-            name.resize(std::min(name.size(), storm::meta::identifier_quote.size() + max_identifier_bytes));
+            cut_to_stored_name(name);
         }
         std::ranges::sort(names);
         return std::ranges::adjacent_find(names) == names.end();
@@ -784,6 +789,51 @@ export namespace storm::orm::statements {
     // A relation of T to itself is ModelM2MNotSelfReferencing, which blocks every statement.
     template <typename T>
     concept ModelM2MJunctionColumnsUnique = m2m_junction_columns_distinct_v<T>;
+
+    // A table the schema creates. first: its stored name; second: the declaration it comes from.
+    using SchemaTable = std::pair<std::string, std::string>;
+
+    // Appends the tables T's DDL creates: its own, and one per auto many_to_many<> member.
+    template <typename T> consteval void append_schema_tables(std::vector<SchemaTable>& tables) {
+        const std::string_view model = std::meta::identifier_of(^^T);
+
+        SchemaTable& own = tables.emplace_back();
+        own.first.append(storm::meta::quoted_identifier_view<^^T>);
+        own.second.append("model ").append(model);
+
+        for (const std::meta::info m : storm::meta::data_members_of_v<T>) {
+            if (meta::is_m2m_auto(m)) {
+                SchemaTable& junction = tables.emplace_back();
+                storm::meta::append_auto_junction_name<T>(junction.first, m);
+                junction.second.append("many_to_many<> member ").append(model).append("::");
+                junction.second.append(std::meta::identifier_of(m));
+            }
+        }
+    }
+
+    // Describes two tables of `Models` that get the same name (#1059), or returns an empty
+    // string. create_table_if_not_exists() would silently skip the second table.
+    // Names are compared lowercased and cut to 63 bytes, on both backends.
+    //
+    // Needs the whole model list, which no single model's constraint has: the storm_schema
+    // generator static_asserts on it. Without that generator the collision is not detected.
+    template <typename... Models> consteval auto table_name_collision() -> std::string {
+        std::vector<SchemaTable> tables;
+        (append_schema_tables<Models>(tables), ...);
+        for (SchemaTable& table : tables) {
+            cut_to_stored_name(table.first);
+        }
+        std::ranges::sort(tables);
+
+        std::string message;
+        const auto  table = std::ranges::adjacent_find(tables, {}, &SchemaTable::first);
+        if (table != tables.end()) {
+            const auto other = std::next(table);
+            message.append("table ").append(table->first).append(" is created by both ");
+            message.append(table->second).append(" and ").append(other->second);
+        }
+        return message;
+    }
 
     // A whole-row UPDATE needs at least one column to SET (#744). Every primary-key part is
     // excluded from the SET list (#501) and relation containers are not columns (#485), so a

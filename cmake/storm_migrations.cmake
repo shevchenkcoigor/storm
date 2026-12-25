@@ -81,6 +81,12 @@ function(storm_enable_migrations)
   apply_clang_flags(${ARG_TARGET_NAME})
   # Treat warnings as errors on the Storm-owned schema CLI binary (issue #317).
   target_compile_options(${ARG_TARGET_NAME} PRIVATE -Werror)
+  # Comparing the table names of the whole namespace (#1059) passes clang's
+  # default limit of 2^20 constexpr steps at about 50 models. Set on the source
+  # file: as a target option it makes CMake build every Storm module twice.
+  set_source_files_properties(
+    "${_generated_main}" PROPERTIES COMPILE_OPTIONS
+                                    "-fconstexpr-steps=100000000")
   target_link_libraries(${ARG_TARGET_NAME} PRIVATE storm)
   link_sqlite(${ARG_TARGET_NAME})
   link_postgresql(${ARG_TARGET_NAME})
