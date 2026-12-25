@@ -3,7 +3,7 @@ module;
 // Model-validation concepts and the reflection helpers they rest on, split out of
 // storm_orm_statements_base so code that only needs to ask "is this a valid model?"
 // (storm_model, concept tests) does not import the whole statement hub. Depends only on
-// the dependency-free leaves (field_attr, indexes, relation_meta, utilities); base.cppm
+// the dependency-free leaves (field_attr, indexes, reflection_cache, relation_meta, utilities); base.cppm
 // re-exports this module, so every statement module keeps seeing these names unchanged.
 
 #ifdef STORM_CLANG_TIDY
@@ -17,6 +17,7 @@ import storm_std_meta;
 
 import storm_orm_field_attr;
 import storm_orm_indexes; // indexes_t<T> — read by ModelIndexNamesValid (#1026)
+import storm_orm_reflection_cache;
 import storm_orm_relation_meta;
 import storm_orm_utilities;
 
@@ -285,9 +286,11 @@ export namespace storm::orm::statements {
         // reason to constrain its target's PK type. Single-level, like its sibling — the
         // target's own PK only, never recursing into the target's FKs, so a self- or
         // mutually-referential model still terminates in one step.
-        consteval auto valid_fk_key_target(std::meta::info fk_type) -> bool {
-            const std::meta::info target = unwrap_optional_type(fk_type);
-            for (auto m : std::meta::nonstatic_data_members_of(target, std::meta::access_context::unchecked())) {
+        //
+        // Target is a template parameter, not an info: clang-p2996 crashes reading the
+        // members of a type an FK member names through a using-declaration (#1034).
+        template <typename Target> consteval auto fk_key_target_valid() -> bool {
+            for (const std::meta::info m : storm::meta::data_members_of_v<Target>) {
                 if (storm::meta::is_primary_part_member(m)) {
                     return false; // composite-keyed target: bind_one_pk_part binds only 1 column
                 }
@@ -296,6 +299,11 @@ export namespace storm::orm::statements {
                 }
             }
             return false; // no PK at all — the same verdict valid_fk_target would give
+        }
+        template <typename Target> inline constexpr bool fk_key_target_valid_v = fk_key_target_valid<Target>();
+
+        consteval auto valid_fk_key_target(std::meta::info fk_type) -> bool {
+            return storm::meta::memoised<bool>(^^fk_key_target_valid_v, {unwrap_optional_type(fk_type)});
         }
 
         // True iff `member` is a well-typed COMPOSITE primary-key part (#517). The #505

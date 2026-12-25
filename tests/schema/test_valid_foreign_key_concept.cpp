@@ -63,6 +63,31 @@ struct GoodOwner {
 static_assert(FKFieldOf<GoodOwner, ^^GoodOwner::ref>); // valid FK target
 static_assert(!FKFieldOf<BadOwner, ^^BadOwner::ref>);  // PK-less target rejected at the gate
 
+// ---- FK type named through a using-declaration (#1034) -------------------------
+// Reading the target's members straight from the FK member's type crashed clang-p2996.
+namespace fk_home {
+    struct HomeTarget {
+        [[= primary]] int id{};
+    };
+    struct HomeNoPk {
+        int a{};
+    };
+} // namespace fk_home
+
+using fk_home::HomeNoPk;
+using fk_home::HomeTarget;
+
+struct UsingOwner {
+    [[= primary]] int                           id{};
+    [[= storm::fk<>]] HomeTarget                target;
+    [[= storm::fk<>]] std::optional<HomeTarget> maybe;
+    [[= storm::fk<>]] HomeNoPk                  no_pk;
+};
+
+static_assert(FKFieldOf<UsingOwner, ^^UsingOwner::target>);
+static_assert(FKFieldOf<UsingOwner, ^^UsingOwner::maybe>);
+static_assert(!FKFieldOf<UsingOwner, ^^UsingOwner::no_pk>);
+
 TEST(ValidForeignKeyConceptTest, CompileTimeOnly) {
     // Verification is entirely in the static_asserts above; this body just gives
     // GoogleTest something to run.

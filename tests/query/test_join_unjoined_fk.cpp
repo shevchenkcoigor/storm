@@ -330,4 +330,85 @@ TYPED_TEST(JoinUnjoinedFkTest, UpdateAfterJoinPreservesUnjoinedFkKeys) {
     }
 }
 
+// ============================================================================
+// #1034: FK types named through a using-declaration. join<> on a non-optional one
+// crashed clang-p2996, so compiling this file is half of the test.
+// ============================================================================
+
+namespace jf_home {
+    struct JfShelf {
+        [[= storm::primary]] int id{};
+        std::string              label;
+    };
+} // namespace jf_home
+
+using jf_home::JfShelf;
+
+struct JfBook {
+    [[= storm::primary]] int                                          id{};
+    [[= storm::fk<>]] JfShelf                                         shelf;
+    [[= storm::fk<storm::RefAction::SetNull>]] std::optional<JfShelf> spare;
+};
+
+// The FK is also one part of the composite key.
+struct JfSlot {
+    [[= storm::primary_part]][[= storm::fk<>]] JfShelf shelf;
+    [[= storm::primary_part]] int                      position{};
+    std::string                                        note;
+};
+
+namespace fields {
+    inline constexpr auto JfBook = storm::fields_of<::JfBook>;
+    inline constexpr auto JfSlot = storm::fields_of<::JfSlot>;
+} // namespace fields
+
+template <typename ConnType> class JoinUsingFkTest : public StormTestFixture<JfShelf, ConnType, JfBook, JfSlot> {
+  protected:
+    auto on_after_setup(const std::shared_ptr<ConnType>& /*conn*/) -> void override {
+        auto shelf_id = QuerySet<JfShelf, ConnType>{}.insert(JfShelf{.label = "top"}).execute();
+        ASSERT_TRUE(shelf_id.has_value()) << shelf_id.error().message();
+        const JfShelf shelf{.id = static_cast<int>(shelf_id.value())};
+
+        QuerySet<JfBook, ConnType> books;
+        ASSERT_TRUE(books.insert(JfBook{.shelf = shelf, .spare = shelf}).execute().has_value());
+        ASSERT_TRUE(books.insert(JfBook{.shelf = shelf}).execute().has_value());
+        auto slot = QuerySet<JfSlot, ConnType>{}.insert(JfSlot{.shelf = shelf, .position = 3, .note = "n"}).execute();
+        ASSERT_TRUE(slot.has_value()) << slot.error().message();
+    }
+};
+
+TYPED_TEST_SUITE(JoinUsingFkTest, DatabaseTypes);
+
+TYPED_TEST(JoinUsingFkTest, JoinLoadsTarget) {
+    auto result = QuerySet<JfBook, TypeParam>{}.template join<fields::JfBook.shelf>().select().execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_EQ(result->size(), 2U);
+    for (const auto& book : *result) {
+        EXPECT_EQ(book.shelf.label, "top");
+    }
+}
+
+TYPED_TEST(JoinUsingFkTest, LeftJoinLoadsNullableTarget) {
+    auto result = QuerySet<JfBook, TypeParam>{}
+                          .template left_join<fields::JfBook.spare>()
+                          .template order_by<fields::JfBook.id>()
+                          .select()
+                          .execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_EQ(result->size(), 2U);
+    const auto& with_spare = *result->begin();
+    ASSERT_TRUE(with_spare.spare.has_value());
+    EXPECT_EQ(with_spare.spare->label, "top");
+    EXPECT_FALSE(std::next(result->begin())->spare.has_value());
+}
+
+TYPED_TEST(JoinUsingFkTest, JoinOnKeyPartLoadsTarget) {
+    auto result = QuerySet<JfSlot, TypeParam>{}.template join<fields::JfSlot.shelf>().select().execute();
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_EQ(result->size(), 1U);
+    EXPECT_EQ(result->begin()->shelf.label, "top");
+    EXPECT_EQ(result->begin()->position, 3);
+    EXPECT_EQ(result->begin()->note, "n");
+}
+
 // NOLINTEND(misc-const-correctness)

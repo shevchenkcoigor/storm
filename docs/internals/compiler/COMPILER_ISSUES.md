@@ -458,6 +458,35 @@ PCH holds only `<gtest/gtest.h>`, which the TU includes textually anyway), and
 
 **Rule**: a name that tests and users spell qualified (`storm::db::sqlite::Connection`) and that would alias a class-template specialization must be a real class instead. Member aliases inside a class (`Connection::Statement`) are fine. #760 made `Connection` a final subclass of `BasicConnection<RealApi>` and dropped the `sqlite::Statement` alias (use `Connection::Statement`). #787 applied the same rule to PostgreSQL: `postgresql::Connection` is a final subclass of `BasicConnection<RealApi>`, and the former `postgresql::Statement` class is now `BasicStatement<Api>`, spelled `Connection::Statement`.
 
+### 15. `nonstatic_data_members_of` Crashes on a Type Named Through a Using-Declaration (#1026, #1034)
+
+**Symptom**: the compiler segfaults (exit 139) while evaluating a constraint, for example on `join<fields::M.target>()`. The stack has `Metafunction::evaluate` above `DeclContext::decls_begin` / `LoadLexicalDeclsFromExternalStorage`.
+
+**Trigger**: the type of a data member is named through a using-declaration, and its members are read from the member's reflection:
+
+```cpp
+namespace elsewhere { struct Target { [[= storm::primary]] int id{}; }; }
+using elsewhere::Target;
+
+struct M {
+    [[= storm::primary]] int id{};
+    [[= storm::fk<>]] Target target;   // `elsewhere::Target` or std::optional<Target> does not crash
+};
+
+// ❌ Crashes, also with dealias()
+nonstatic_data_members_of(dealias(type_of(member)), access_context::unchecked());
+```
+
+**Rule**: never call `nonstatic_data_members_of` on a type obtained from `type_of(member)`. Pass the type as a template argument and read `storm::meta::data_members_of_v<T>`; the argument is the plain type. When the member is a loop variable, reach the variable template through `storm::meta::memoised<R>(^^some_v, {type})`:
+
+```cpp
+// ✅ Safe
+template <typename T> inline constexpr bool has_primary_key_v = std::ranges::any_of(data_members_of_v<T>, is_primary_member);
+consteval auto has_primary_key(std::meta::info type) -> bool { return memoised<bool>(^^has_primary_key_v, {type}); }
+```
+
+Fixed this way: `column_span_of` (#1026), `has_primary_key` and `valid_fk_key_target` (#1034). Tests: `tests/schema/test_valid_foreign_key_concept.cpp`, `tests/schema/test_primary_key_type.cpp`, `tests/query/test_join_unjoined_fk.cpp`.
+
 ## Debugging Tips
 
 1. **Clean build**: `rm -rf build/ && cmake --preset ninja-debug`

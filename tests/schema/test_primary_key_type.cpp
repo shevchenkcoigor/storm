@@ -230,6 +230,37 @@ namespace {
         [[= primary_part]] int                           sku{};
     };
 
+    // FK parts whose type is named through a using-declaration (#1034): reading the
+    // target's members straight from the member's type crashed clang-p2996.
+    namespace part_home {
+        struct HomePartTarget {
+            [[= primary]] int id{};
+        };
+        struct HomePartBadPk {
+            [[= primary]] double id{};
+        };
+        struct HomePartComposite {
+            [[= primary_part]] int a{};
+            [[= primary_part]] int b{};
+        };
+    } // namespace part_home
+    using part_home::HomePartBadPk;
+    using part_home::HomePartComposite;
+    using part_home::HomePartTarget;
+
+    struct PartsFkUsing {
+        [[= primary_part]][[= storm::fk<>]] HomePartTarget ref;
+        [[= primary_part]] int                             sku{};
+    };
+    struct PartsFkUsingBadPk {
+        [[= primary_part]][[= storm::fk<>]] HomePartBadPk ref;
+        [[= primary_part]] int                            sku{};
+    };
+    struct PartsFkUsingComposite {
+        [[= primary_part]][[= storm::fk<>]] HomePartComposite ref;
+        [[= primary_part]] int                                sku{};
+    };
+
 } // namespace
 
 // ============================================================================
@@ -271,6 +302,7 @@ static_assert(PrimaryKeyType<PartsStringView>, "a string_view part must be accep
 static_assert(PrimaryKeyType<PartsUuid>, "a storm::UUID part must be accepted");
 static_assert(PrimaryKeyType<PartsUint64SignedStorage>, "a signed_storage uint64 part must be accepted");
 static_assert(PrimaryKeyType<PartsFkAndInt>, "an FK part with a PK'd target must be accepted");
+static_assert(PrimaryKeyType<PartsFkUsing>, "an FK part named through a using-declaration must be accepted");
 
 // Rejected
 static_assert(!PrimaryKeyType<PartsBool>, "a bool part must be rejected");
@@ -299,6 +331,8 @@ static_assert(
         !PrimaryKeyType<PartsFkCompositeTarget>,
         "an FK part pointing at a composite-keyed target needs a multi-column FK (#504) — refuse it"
 );
+static_assert(!PrimaryKeyType<PartsFkUsingBadPk>, "the target's PK type is checked through a using-declaration too");
+static_assert(!PrimaryKeyType<PartsFkUsingComposite>, "a composite target is refused through a using-declaration too");
 
 // ============================================================================
 // Positive path — accepted PK types remain queryable end to end
