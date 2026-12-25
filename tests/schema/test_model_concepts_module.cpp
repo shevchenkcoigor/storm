@@ -33,10 +33,11 @@ namespace {
 
     template <typename T>
     concept AllModelConcepts =
-            ModelWithPrimaryKey<T> && PrimaryKeyType<T> && ModelStorageAnnotated<T> && ModelFkPoliciesValid<T> &&
-            ModelAnnotationsValid<T> && ModelMaxLengthValid<T> && ModelPrimaryKeyValid<T> && ModelTimestampPkValid<T> &&
-            ModelPrimaryKeyPartLimit<T> && ModelM2MJunctionNamesValid<T> && ModelM2MNotSelfReferencing<T> &&
-            ModelIndexNamesValid<T> && ModelColumnNamesUnique<T> && ModelM2MJunctionColumnsUnique<T>;
+            ModelWithPrimaryKey<T> && PrimaryKeyType<T> && ModelStorageAnnotated<T> && ModelDurationRepValid<T> &&
+            ModelFkPoliciesValid<T> && ModelAnnotationsValid<T> && ModelMaxLengthValid<T> && ModelPrimaryKeyValid<T> &&
+            ModelTimestampPkValid<T> && ModelPrimaryKeyPartLimit<T> && ModelM2MJunctionNamesValid<T> &&
+            ModelM2MNotSelfReferencing<T> && ModelIndexNamesValid<T> && ModelColumnNamesUnique<T> &&
+            ModelM2MJunctionColumnsUnique<T>;
 
     static_assert(AllModelConcepts<SinglePk>, "single integer PK must satisfy every model concept");
     static_assert(AllModelConcepts<CompositePk>, "composite PK must satisfy every model concept");
@@ -69,6 +70,29 @@ namespace {
         std::uint64_t                  counter{};
     };
     static_assert(!ModelStorageAnnotated<BareUint64>);
+
+    template <typename Rep> struct DurationOf {
+        [[= storm::meta::primary]] int         id{};
+        std::chrono::duration<Rep, std::milli> length;
+    };
+    template <typename Rep> struct OptionalDurationOf {
+        [[= storm::meta::primary]] int                        id{};
+        std::optional<std::chrono::duration<Rep, std::milli>> length;
+    };
+    template <typename Rep>
+    concept DurationRepAccepted =
+            ModelDurationRepValid<DurationOf<Rep>> && ModelDurationRepValid<OptionalDurationOf<Rep>>;
+    template <typename Rep>
+    concept DurationRepRejected =
+            !ModelDurationRepValid<DurationOf<Rep>> && !ModelDurationRepValid<OptionalDurationOf<Rep>>;
+
+    static_assert(DurationRepAccepted<double> && DurationRepAccepted<float>);
+    static_assert(DurationRepAccepted<std::int64_t> && DurationRepAccepted<long long> && DurationRepAccepted<short>);
+    static_assert(DurationRepAccepted<unsigned int>, "every value fits int64_t");
+    static_assert(DurationRepRejected<long double>, "wider than the double a column stores");
+    static_assert(DurationRepRejected<std::uint64_t>, "a count above INT64_MAX does not fit int64_t");
+    static_assert(DurationRepRejected<unsigned long> && DurationRepRejected<unsigned long long>);
+    static_assert(DurationRepRejected<__int128> && DurationRepRejected<bool>);
 
     struct FkTarget {
         [[= storm::meta::primary]] int id{};

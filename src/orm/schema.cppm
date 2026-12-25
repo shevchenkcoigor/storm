@@ -96,7 +96,7 @@ export namespace storm::orm::schema {
                 std::is_same_v<T, unsigned long> || std::is_same_v<T, long long> ||
                 std::is_same_v<T, unsigned long long> || std::is_same_v<T, signed char> ||
                 std::is_same_v<T, unsigned char> || std::is_same_v<T, char> || std::is_enum_v<T> ||
-                utilities::is_chrono_duration_v<T>;
+                utilities::is_integer_duration_v<T>;
 
         template <typename T>
         constexpr bool is_text_source_v = std::is_same_v<T, std::string> || std::is_same_v<T, std::string_view> ||
@@ -115,6 +115,8 @@ export namespace storm::orm::schema {
                 return Bool;
             } else if constexpr (is_integer_source_v<T>) {
                 return Integer;
+            } else if constexpr (utilities::is_floating_duration_v<T>) {
+                return storage_class_of<typename T::rep>(); // a floating count (#1065)
             } else if constexpr (std::is_same_v<T, double>) {
                 return Double;
             } else if constexpr (std::is_same_v<T, float>) {
@@ -382,6 +384,15 @@ export namespace storm::orm::schema {
             }
         }
 
+        // The number a numeric column stores for `value`: the count of a duration, any other value itself.
+        template <typename V> consteval auto stored_number(const V& value) {
+            if constexpr (utilities::is_chrono_duration_v<V>) {
+                return value.count();
+            } else {
+                return value;
+            }
+        }
+
         template <typename Owner, std::meta::info Member, Dialect D, typename SqlT>
         consteval void append_default_clause(SqlT& col) {
             using enum StorageClass;
@@ -397,10 +408,10 @@ export namespace storm::orm::schema {
                     append_bool_default<D>(col, def.[:Member:]);
                 } else if constexpr (cls == Integer) {
                     col.append(" DEFAULT ");
-                    append_signed(col, static_cast<std::int64_t>(def.[:Member:]));
+                    append_signed(col, static_cast<std::int64_t>(stored_number(def.[:Member:])));
                 } else if constexpr (cls == Double || cls == Float) {
                     col.append(" DEFAULT ");
-                    append_double(col, static_cast<double>(def.[:Member:]));
+                    append_double(col, static_cast<double>(stored_number(def.[:Member:])));
                 } else if constexpr (cls == Text) {
                     col.append(" DEFAULT ");
                     append_sql_text(col, std::string_view{def.[:Member:]});

@@ -171,16 +171,19 @@ PostgreSQL and nothing on SQLite. To migrate:
 
 Both bounds of `between()` have the same type: `elapsed.between(1min, 2min)`, not `between(30s, 2min)`.
 
-A `duration` operand whose count in the column's unit does not fit `int64_t` is compared as the nearest
-`int64_t` limit, so `elapsed_ms <= seconds::max()` matches every row.
+On a `duration` column with an integer `rep`, an operand whose count in the column's unit does not fit
+`int64_t` is compared as the nearest `int64_t` limit, so `elapsed_ms <= seconds::max()` matches every row.
 
-A `duration` column stores an integer count even when its `rep` is floating, and the operand is cut the
-same way INSERT cuts the value: on a `duration<double>` column `1.5` is stored, and compared, as `1`.
-This affects the ordering operators and `between()` too: a row inserted with `2.5` is stored as `2`, so
-`elapsed > 2.25s` compares `2 > 2` and does not match it.
+A column with a floating `rep` stores and compares a floating count (#1065): a row inserted with `2.5s`
+matches `length > 2250ms` and `length == 2500ms`. The count is exact only as far as the `rep` is, as for
+any floating column. Before #1065 both the value and the operand were cut to whole units.
 
-A count is stored signed even when the `rep` is unsigned: one above `INT64_MAX` is stored negative, so
-keep the values of a `duration<std::uint64_t>` column at or below `INT64_MAX`.
+On a `float` column the backends differ for a wider operand (`double`, or a literal such as `0.1s`),
+as for any `float` column: PostgreSQL converts it to `real` first and fails if it is out of range
+(`<= Seconds{1e300}`), while SQLite compares it as a `double`.
+
+A NaN operand follows the backend: SQLite compares with `NULL`, which matches no row; for PostgreSQL NaN
+equals NaN and is above every other number.
 
 Only the type is checked, not the value. An integer too large for the column still compiles:
 PostgreSQL fails the query (`value "5000000000" is out of range for type integer`), SQLite compares

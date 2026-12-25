@@ -58,47 +58,44 @@ export namespace storm::orm::where {
         }
     }
 
-    // `value` as the int64_t count a Column (a std::chrono::duration) stores, in the column's unit
-    // (#1049). A count outside int64_t becomes the nearest limit: chrono's own conversion overflows
-    // there, so `ms_column <= seconds::max()` compared with -1000. A floating count is cut toward
-    // zero, as bind_chrono cuts the stored one; NaN, which has no order, becomes 0. Every step is
+    // `value` as the int64_t count a Column (a std::chrono::duration with an integer rep) stores, in
+    // the column's unit (#1049). A count outside int64_t becomes the nearest limit: chrono's own
+    // conversion overflows there, so `ms_column <= seconds::max()` compared with -1000. Every step is
     // checked before the cast, so no input is undefined behaviour.
     template <typename Column, typename Rep, typename Period>
-        requires utilities::is_chrono_duration_v<Column>
+        requires utilities::is_integer_duration_v<Column>
     [[nodiscard]] constexpr auto stored_duration_count(std::chrono::duration<Rep, Period> value) -> std::int64_t {
         using Limits = std::numeric_limits<std::int64_t>;
-        if constexpr (std::chrono::treat_as_floating_point_v<typename Column::rep>) {
-            using Wide           = std::common_type_t<double, typename Column::rep, Rep>;
-            constexpr Wide past  = 0x1p63; // INT64_MAX + 1, exact in a double
-            const Wide     count = std::chrono::duration<Wide, typename Column::period>(value).count();
-            if (count >= -past && count < past) {
-                return static_cast<std::int64_t>(count);
-            }
-            if (count >= past) {
-                return Limits::max();
-            }
-            return count < -past ? Limits::min() : 0; // 0: NaN, which fails every comparison
-        } else {
-            // operand_fits_column admits only a lossless conversion: a whole number of column units per tick.
-            constexpr std::int64_t units = std::ratio_divide<Period, typename Column::period>::num;
-            const auto             count = +value.count(); // + : the std::cmp_* functions reject a char rep
-            if (std::cmp_greater(count, Limits::max() / units)) {
-                return Limits::max();
-            }
-            if (std::cmp_less(count, Limits::min() / units)) {
-                return Limits::min();
-            }
-            return static_cast<std::int64_t>(count) * units;
+        // operand_fits_column admits only a lossless conversion: a whole number of column units per tick.
+        constexpr std::int64_t units = std::ratio_divide<Period, typename Column::period>::num;
+        const auto             count = +value.count(); // + : the std::cmp_* functions reject a char rep
+        if (std::cmp_greater(count, Limits::max() / units)) {
+            return Limits::max();
         }
+        if (std::cmp_less(count, Limits::min() / units)) {
+            return Limits::min();
+        }
+        return static_cast<std::int64_t>(count) * units;
+    }
+
+    // The same for a Column with a floating rep, which stores a floating count (#1065). The count is
+    // computed in the type chrono compares the two durations in, so 100ms against a float column is
+    // 0.1F, the number the column holds, and not 0.1.
+    template <typename Column, typename Rep, typename Period>
+        requires utilities::is_floating_duration_v<Column>
+    [[nodiscard]] constexpr auto stored_duration_count(std::chrono::duration<Rep, Period> value) -> double {
+        using Count = std::common_type_t<typename Column::rep, Rep>;
+        return static_cast<double>(std::chrono::duration<Count, typename Column::period>(value).count());
     }
 
     // Converts a UUID-constructible operand (string/string_view/const char*) to the COLUMN's own
     // type first when that column is a (nullable) storm::UUID, then defers to normalize_operand
     // — closes #622. An operand already spelled as storm::UUID is untouched (falls straight to
     // normalize_operand, same as before). A duration operand becomes the count in the COLUMN's
-    // unit, which is what the column stores (stored_duration_count, #1049) — an int64_t whatever the
-    // column's rep, so a value too large for a narrow rep is not cut to one that matches another
-    // row, and one too large for int64_t becomes its nearest limit.
+    // unit, which is what the column stores (stored_duration_count, #1049) — a double for a floating
+    // rep (#1065), otherwise an int64_t whatever the column's rep, so a value too large for a narrow
+    // rep is not cut to one that matches another row, and one too large for int64_t becomes its
+    // nearest limit.
     // ColumnType is the column's resolved type (see
     // ComparisonColumnType below), passed explicitly by callers in where.cppm.
     template <typename ColumnType, typename V>
