@@ -119,6 +119,10 @@ The pre-#262 default. Scans whole files that are staged (or changed since `--bas
 deliberately cleaning up drift in a specific module and want clang-tidy to
 report everything in that file, not just your delta.
 
+In `--full` and `--all` an `#include` fragment is linted through its parent translation unit, and a file that
+exceeds the 240 s timeout or is killed by a signal fails the run. Staging only a fragment under `--full`
+also reports the warnings of its parent.
+
 ```bash
 ./scripts/tidy/run_clang_tidy.py --full --fix          # local one-off
 ```
@@ -139,7 +143,7 @@ workflow run's **Summary** tab.
 ```
 
 **Never gates merges.** The sweep is scheduled-only, so it cannot block a PR or
-the merge queue on `develop`, but any warning, error or unexpected crash turns the
+the merge queue on `develop`, but any warning, error, unexpected crash, timeout or kill turns the
 run red. Its job is to surface accumulated drift within a week instead of within
 months — the gap that let 48 warnings accumulate over ~3 months before Issue #262.
 

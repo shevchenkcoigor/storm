@@ -62,14 +62,15 @@ Unrecognised arguments are ignored, as they were in the shell version.
   and the vendored `src/orm/generator.cppm` are listed by exact path — the lists, and why each
   entry is there, live in `clang_tidy_skiplist.py`. `--diff` drops their sections before clang-tidy
   runs; `--full`/`--all` run it and forgive a parse failure or crash on a listed file (the vendored
-  file is never run).
+  file is never run). `#include` fragments are never run standalone: all modes lint them through their
+  parent translation unit (#754).
 - Where it runs (#910): not in the pre-commit hook any more. CI's `clang-tidy` job (only when C++ or the tidy plumbing changed, `HAS_TIDY_CHANGES`, #913) runs
   `--diff --base <PR base>` after its own release build (which supplies `compile_commands.json` and the
   BMIs), and `clang-tidy-sweep.yml` runs `--all` weekly for drift on lines no PR touched.
 - `PCH` flags are stripped from a temp copy of `compile_commands.json` before clang-tidy replays it.
 - A crash or an unexpected parse failure fails the run rather than reading as clean.
-- A TU that exceeds the 240 s timeout still reads as passed (#556), and the default job count
-  still follows `MemAvailable` (#555); both were carried over unchanged by the port.
+- A TU that exceeds the 240 s timeout, or is killed by a signal, fails the run (#556).
+- The default job count still follows `MemAvailable` (#555), carried over unchanged by the port.
 - Tested by `tidy/tests/test_clang_tidy_skiplist.py`, `tidy/tests/test_run_clang_tidy.py` and
   `tidy/tests/test_run_clang_tidy_full.py`, which run the real script against a fake clang-tidy and
   clang-tidy-diff.py built by `tidy/tests/tidy_toolchain.py` (a fixture, not a test).

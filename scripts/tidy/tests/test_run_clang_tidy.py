@@ -338,6 +338,49 @@ class FragmentDiffTest(ToolchainTest):
         self.assertIn("-quiet -extra-arg=-DSTORM_CLANG_TIDY %s -fix %s" % (self.FILTER, self.PARENT), self.calls("tidy_calls")[0])
 
 
+class FragmentDiffHistoryTest(ToolchainTest):
+    """Renames, deletions and several fragments/parents in one diff (#754)."""
+
+    QUERY = "src/orm/statements/select_query.hpp"
+    STITCH = "src/orm/statements/select_stitch.hpp"
+    GRAMMAR = "src/orm/statements/aggregate_grammar.hpp"
+
+    def commit(self, *names):
+        for name in names:
+            self.stage(name, "".join("int %s_%d;\n" % (pathlib.Path(name).stem, n) for n in range(20)))
+        self.git("-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "s")
+
+    def test_a_deleted_fragment_starts_no_parent_run(self):
+        self.commit(self.QUERY)
+        self.git("rm", "-q", self.QUERY)
+        self.assert_passes(self.run_script("--diff"), "lines are clean")
+        self.assertEqual(self.calls("tidy_calls"), [])
+
+    def test_a_renamed_and_edited_fragment_is_linted_under_its_new_name(self):
+        self.commit("src/orm/statements/old.hpp")
+        self.git("mv", "src/orm/statements/old.hpp", self.QUERY)
+        with open(str(self.repo / self.QUERY), "a") as handle:
+            handle.write("int added;\n")
+        self.git("add", self.QUERY)
+        self.run_script("--diff")
+        (call,) = self.calls("tidy_calls")
+        self.assertIn('[{"name": "%s", "lines": [[21, 21]]}]' % self.QUERY, call)
+
+    def test_two_fragments_of_one_parent_share_a_run_and_a_joined_filter(self):
+        self.stage(self.QUERY)
+        self.stage(self.STITCH)
+        self.run_script("--diff")
+        (call,) = self.calls("tidy_calls")
+        self.assertIn("select_query\\.hpp|src/orm/statements/select_stitch\\.hpp)$", call)
+
+    def test_two_parents_get_one_run_each(self):
+        self.stage(self.QUERY)
+        self.stage(self.GRAMMAR)
+        self.run_script("--diff")
+        self.assertEqual([call.split()[-1] for call in self.calls("tidy_calls")],
+                         ["src/orm/statements/aggregate.cppm", "src/orm/statements/select.cppm"])
+
+
 class DiffFixTest(ToolchainTest):
     def setUp(self):
         super().setUp()

@@ -80,10 +80,11 @@ CRASH_MARKER = "PLEASE submit a bug report"
 TERMINATED_MARKER = "Terminated by"
 ISSUE_LINE = re.compile(r": (warning|error):")
 MAX_ISSUES_SHOWN = 50
+MAX_UNCHECKED_SHOWN = 8  # the sweep keeps 20 lines of the summary block
 
-# Per-file outcomes. "known" = skipped on purpose, "ok" = checked, "crashed" = the
-# result cannot be trusted.
-KNOWN, OK, CRASHED = "known", "ok", "crashed"
+# Per-file outcomes. "known" = skipped on purpose, "ok" = checked; "crashed" and
+# "killed" (timeout, or a signal such as the OOM killer's) cannot be trusted.
+KNOWN, OK, CRASHED, KILLED = "known", "ok", "crashed", "killed"
 
 _print_lock = threading.Lock()
 
@@ -321,20 +322,26 @@ def tee_command(command: list, stdin=None) -> tuple:
     return captured, proc.wait()
 
 
+def header_filter_arg(fragments) -> str:
+    """The -header-filter that lets diagnostics from these #include fragments through.
+
+    It is passed explicitly: the config's HeaderFilterRegex uses a (?!...)
+    lookahead, which clang-tidy's POSIX regex engine does not support, so on its
+    own it lets no diagnostic through from any #included file.
+    """
+    return "-header-filter=.*/(%s)$" % "|".join(re.escape(name) for name in fragments)
+
+
 def tee_fragment_parents(opts: Options, db_path: str, fragment_filters: dict) -> list:
     """Lint staged #include-fragment lines (#671) through each fragment's parent TU.
 
     filter_skiplist_from_diff drops fragment sections (a fragment is not a TU), so
     without this their changed lines would never be checked at commit time.
-
-    -header-filter is passed explicitly: the config's HeaderFilterRegex uses a
-    (?!...) lookahead, which clang-tidy's POSIX regex engine does not support, so
-    on its own it lets no diagnostic through from any #included file.
     """
     captured = []
     for parent, filters in sorted(fragment_filters.items()):
-        header_filter = ".*/(%s)$" % "|".join(re.escape(entry["name"]) for entry in filters)
-        command = [CLANG_TIDY, "-p", db_path, "-quiet", TIDY_DEFINE_ARG, "-header-filter=" + header_filter,
+        command = [CLANG_TIDY, "-p", db_path, "-quiet", TIDY_DEFINE_ARG,
+                   header_filter_arg(entry["name"] for entry in filters),
                    "-line-filter=" + json.dumps(filters)]
         lines, code = tee_command(command + (["-fix"] if opts.fix else []) + [parent])
         if code and not any(": error:" in line or ": warning:" in line for line in lines):
@@ -444,8 +451,23 @@ def list_files(opts: Options) -> list:
     return sorted(name for name in found if "third_party" not in name)
 
 
+def with_fragment_parents(files: list) -> tuple:
+    """Swap each #include fragment (#671) for the parent TU that includes it.
+
+    Returns the files to lint and {parent: fragments whose diagnostics to show}.
+    """
+    targets, fragments = set(), {}
+    for name in files:
+        parent = skiplist.FRAGMENT_PARENTS.get(name)
+        if parent:
+            fragments.setdefault(parent, []).append(name)
+        targets.add(parent or name)
+    return sorted(targets), fragments
+
+
 def lint_file(path: str, db_path: str, fix: bool, clang_tidy: str = CLANG_TIDY,
-              timeout: int = TIDY_TIMEOUT_SECONDS, env: Optional[dict] = None) -> FileResult:
+              timeout: int = TIDY_TIMEOUT_SECONDS, env: Optional[dict] = None,
+              fragments: tuple = ()) -> FileResult:
     """Run clang-tidy on one file and classify the outcome.
 
     clang-tidy reads .clang-tidy from the project root (it searches parent
@@ -455,20 +477,29 @@ def lint_file(path: str, db_path: str, fix: bool, clang_tidy: str = CLANG_TIDY,
     if skiplist.is_always_skip_file(path):
         return FileResult(KNOWN, [], "  ⏭  %s (always-skip — vendored upstream)" % path)
 
-    # Output is captured and failures ignored (`|| true` in the shell script): a
-    # crash or a timeout is judged from what was printed. A TU that exceeds the
-    # timeout therefore reads as "ok" - the silent gap #556 tracks, carried over.
-    command = [clang_tidy, "-p", db_path, TIDY_DEFINE_ARG] + (["-fix"] if fix else []) + [path]
+    # The exit code is not read (warnings and known parse failures are judged from
+    # the output), but a run that did not finish is never clean (#556).
+    command = [clang_tidy, "-p", db_path, TIDY_DEFINE_ARG] + (["-fix"] if fix else [])
+    if fragments:
+        command.append(header_filter_arg(fragments))
+    killed = None
     try:
-        raw = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
-                             env=env).stdout
+        proc = subprocess.run(command + [path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
+                              env=env)
+        raw = proc.stdout
+        if proc.returncode < 0:
+            killed = "killed by signal %d" % -proc.returncode
     except subprocess.TimeoutExpired as expired:
         raw = expired.stdout or b""
+        killed = "timed out after %ds" % timeout
     except OSError as error:
         # Cannot even be started (after the prerequisite check passed): the file was
         # not checked, so it must not read as clean.
         return FileResult(CRASHED, [], "", ("  ❌ %s (cannot run clang-tidy: %s)" % (path, error.strerror or error),))
     lines = [line for line in raw.decode("utf-8", errors="replace").splitlines() if not NOISE.search(line)]
+    # A crash also ends in a signal, after printing its marker: classify_crash owns that.
+    if killed and count_lines(lines, CRASH_MARKER) == 0:
+        return FileResult(KILLED, lines, "", ("  ❌ %s (%s - NOT checked)" % (path, killed),))
 
     # Failure modes:
     # 1. "Found compiler error" = clang-tidy couldn't parse the file (C++26 modules)
@@ -515,8 +546,8 @@ def classify_crash(path: str, lines: list, has_warnings: bool) -> FileResult:
     return FileResult(CRASHED, [], "  ⚠ %s (clang-tidy crashed - UNEXPECTED)" % path)
 
 
-def lint_and_report(path: str, db_path: str, fix: bool) -> FileResult:
-    result = lint_file(path, db_path, fix)
+def lint_and_report(path: str, db_path: str, fix: bool, fragments: tuple = ()) -> FileResult:
+    result = lint_file(path, db_path, fix, fragments=fragments)
     if result.message:
         say(result.message)
     for line in result.error:
@@ -529,7 +560,7 @@ def unique_matching(results: list, needle: str) -> list:
 
 
 def run_files(opts: Options, db_path: str) -> int:
-    files = list_files(opts)
+    files, fragments = with_fragment_parents(list_files(opts))
     if not files:
         say("✅ No C++ files found — clang-tidy skipped" if opts.mode == "all"
             else "✅ No %s C++ files — clang-tidy skipped" % scope_word(opts))
@@ -540,7 +571,8 @@ def run_files(opts: Options, db_path: str) -> int:
     say("Running clang-tidy on %d files with %d parallel jobs..." % (len(files), opts.jobs))
     say()
     with concurrent.futures.ThreadPoolExecutor(max_workers=opts.jobs) as pool:
-        results = list(pool.map(lambda path: lint_and_report(path, db_path, opts.fix), files))
+        results = list(pool.map(
+            lambda path: lint_and_report(path, db_path, opts.fix, tuple(fragments.get(path, ()))), files))
     say()
     say(RULE)
     return summarize(opts, files, results)
@@ -553,6 +585,7 @@ def summarize(opts: Options, files: list, results: list) -> int:
     errors = len(unique_matching(results, ": error:"))
     statuses = [result.status for result in results]
     known, crashes, passed = statuses.count(KNOWN), statuses.count(CRASHED), statuses.count(OK)
+    killed = statuses.count(KILLED)
 
     if errors or warnings:
         say()
@@ -569,6 +602,11 @@ def summarize(opts: Options, files: list, results: list) -> int:
     say("   C++26 skipped: %d (expected - modules/reflection not supported)" % known)
     if crashes:
         say("   Unexpected crashes: %d ⚠️" % crashes)
+    if killed:
+        say("   Timed out or killed: %d ⚠️" % killed)
+        # Named here as well: the sweep's Summary tab copies only this block.
+        for path in [f for f, result in zip(files, results) if result.status == KILLED][:MAX_UNCHECKED_SHOWN]:
+            say("     not checked: %s" % path)
     say("   Warnings: %d" % warnings)
     say("   Errors: %d" % errors)
     say(RULE)
@@ -583,6 +621,9 @@ def summarize(opts: Options, files: list, results: list) -> int:
         say("❌ clang-tidy could not parse %d file(s) — toolchain or build state may be stale" % crashes)
         say("   Try: rm -rf build/release && cmake --preset ninja-release && cmake --build --preset ninja-release")
         say("   See: https://github.com/spiritEcosse/storm/issues/262")
+        return 1
+    if killed:
+        say("❌ clang-tidy did not finish on %d file(s) — they were not checked" % killed)
         return 1
     if warnings:
         if opts.fix:
