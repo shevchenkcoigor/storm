@@ -14,7 +14,7 @@
  * then checks: Storm and the raw SQL agree on success; on success they changed the same number
  * of rows (sqlite3_total_changes delta); both databases hold the same rows, cell for cell — the
  * twin never writes a key, so every primary key is unchanged and a row the WHERE did not match
- * is byte-identical to its seed; and an update<>() with no where() is refused, runs no UPDATE and
+ * is byte-identical to its seed; and an update<>() with no where() is refused, runs no SQL and
  * leaves A untouched. The WHERE nests up to three terms either way, so lost parentheses show.
  *
  * auto_update: Storm stamps `updated_at` with now() whenever it writes a row — the whole-row
@@ -155,12 +155,7 @@ namespace {
                     ts_raw(read_time(in)),
             };
             for (sqlite3* db : {a, b}) {
-                if (auto r = fuzz_oracle::run(db, sql, values); !r) {
-                    std::string detail = sql;
-                    detail += '\n';
-                    detail += r.error();
-                    fuzz_oracle::fuzz_fail("seed INSERT failed", a, b, detail);
-                }
+                fuzz_oracle::must_run(db, sql, values);
             }
         }
     }
@@ -516,17 +511,9 @@ namespace {
             const auto storm = run_storm([&] {
                 return storm::QuerySet<Model>().template update<selector<Cs>()...>(proto).execute();
             });
-            if (storm.ok) {
-                fuzz_oracle::fuzz_fail("update<>() without where() was not refused", ctx.a, ctx.b);
-            }
-            for (const auto& sql : ctx.log.statements()) {
-                if (sql.starts_with("UPDATE ")) {
-                    fuzz_oracle::fuzz_fail("refused update<>() still ran an UPDATE", ctx.a, ctx.b, sql);
-                }
-            }
-            if (auto diff = fuzz_oracle::first_difference(ctx.seeded, fuzz_oracle::dump(ctx.a))) {
-                fuzz_oracle::fuzz_fail("refused update<>() still changed DB A", ctx.a, ctx.b, *diff);
-            }
+            fuzz_oracle::check_refused(
+                    "update<>()", storm.ok ? Raw{} : Raw{std::unexpect, storm.error}, ctx.log, ctx.seeded, ctx.a, ctx.b
+            );
             return;
         }
         const auto storm = run_storm([&] {
@@ -595,14 +582,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     }
 
     // A fresh DB A (Storm) and DB B (twin) for every input, so a crash file reproduces alone.
-    if (auto set = storm::db::DefaultConnection<>::set(":memory:"); !set) {
-        fuzz_oracle::fuzz_fail("cannot open DB A", nullptr, nullptr, set.error().message());
-    }
-    const auto conn = storm::db::DefaultConnection<>::get();
-    if (auto created = storm::orm::schema::SchemaStatement<Model>::create_table_if_not_exists(conn); !created) {
-        fuzz_oracle::fuzz_fail("CREATE TABLE failed", nullptr, nullptr, created.error().message());
-    }
-    sqlite3* const              a    = conn->get();
+    sqlite3* const              a    = fuzz_oracle::open_storm_db<Model>();
     const fuzz_oracle::DbHandle twin = fuzz_oracle::open_twin(a);
     sqlite3* const              b    = twin.get();
     seed(in, rows, a, b);

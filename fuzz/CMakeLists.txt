@@ -37,3 +37,4 @@ add_fuzz_harness(fuzz_connection_string)
 # Result-checking harnesses (#120): differential against a raw-SQL twin, see
 # fuzz_oracle.h.
 add_fuzz_harness(fuzz_update)
+add_fuzz_harness(fuzz_delete)

@@ -15,6 +15,7 @@
 //     an UPDATE whose SET list is not exactly the expected columns, each once (a duplicate is
 //     invisible in SQLite's rows - it keeps the rightmost - while PostgreSQL rejects it).
 //   - NowWindow compares an auto_update column Storm stamped with now() (see below).
+//   - check_refused() checks that an operation with no where() is refused and changes nothing.
 //   - fuzz_fail() prints the reason and both dumps to stderr, then std::abort()s. The harnesses
 //     have no catch(...) at all, so nothing can swallow it; libFuzzer records the abort as a crash
 //     and keeps the input as a reproducer.
@@ -423,6 +424,30 @@ inline auto write_stderr(std::string_view text) -> void { (void)std::fwrite(text
     std::abort();
 }
 
+// ---- Setup -------------------------------------------------------------------------------
+
+// Run one setup statement that must succeed.
+inline auto must_run(sqlite3 *db, std::string_view sql, std::span<const RawValue> values = {}) -> void {
+    if (auto r = run(db, sql, values); !r) {
+        std::string detail(sql);
+        detail += '\n';
+        detail += r.error();
+        fuzz_fail("setup statement failed", nullptr, nullptr, detail);
+    }
+}
+
+// A fresh in-memory DB A holding Model's table. The thread's DefaultConnection owns the handle.
+template <typename Model> auto open_storm_db() -> sqlite3 * {
+    if (auto set = storm::db::DefaultConnection<>::set(":memory:"); !set) {
+        fuzz_fail("cannot open DB A", nullptr, nullptr, set.error().message());
+    }
+    const auto conn = storm::db::DefaultConnection<>::get();
+    if (auto created = storm::orm::schema::SchemaStatement<Model>::create_table_if_not_exists(conn); !created) {
+        fuzz_fail("CREATE TABLE failed", nullptr, nullptr, created.error().message());
+    }
+    return conn->get();
+}
+
 // ---- Twin database ---------------------------------------------------------------------
 
 // A fresh in-memory database holding DB A's schema, copied statement by statement from
@@ -621,6 +646,25 @@ inline auto check_update_set_columns(std::string_view op, const StatementLog &lo
     if (require_statement && !saw_update) {
         what += ": Storm reported success but ran no UPDATE";
         fuzz_fail(what, a, b);
+    }
+}
+
+// An update<>() / erase() with no where() must fail with Storm's own refusal (not just any error),
+// run no statement at all and leave DB A as seeded.
+inline auto check_refused(std::string_view op, const std::expected<void, std::string> &storm, const StatementLog &log,
+                          const Dump &seeded, sqlite3 *a, sqlite3 *b) -> void {
+    std::string what(op);
+    if (storm || !storm.error().contains("requires a WHERE clause")) {
+        what += " without where() was not refused";
+        fuzz_fail(what, a, b, storm ? std::string_view("Storm: ok") : std::string_view(storm.error()));
+    }
+    if (!log.statements().empty()) {
+        what += " was refused but still ran a statement";
+        fuzz_fail(what, a, b, log.statements().front());
+    }
+    if (auto diff = first_difference(seeded, dump(a))) {
+        what += " was refused but still changed DB A";
+        fuzz_fail(what, a, b, *diff);
     }
 }
 
