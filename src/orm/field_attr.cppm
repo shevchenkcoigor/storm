@@ -489,16 +489,51 @@ export namespace storm::meta {
     inline constexpr std::string_view fk_id_suffix      = "_id";
     inline constexpr std::size_t      fk_id_suffix_size = fk_id_suffix.size();
 
+    // The pieces a column name is made of, in order and still in the declared case. What a
+    // column is called is decided by column_name_parts and composite_fk_column_name_parts: the
+    // writers below render the pieces, and ModelColumnNamesUnique reads them directly, so it
+    // renders only the names that are not a plain lowercase identifier (#1110). The sizers
+    // (column_name_size, fk_column_names_size, fk_column_name_size_for_part) still spell the
+    // same shape separately: a change here must be made there too.
+    struct ColumnNameParts {
+        std::string_view member;
+        std::string_view suffix; // "_id", "_" before a target part, or empty
+        std::string_view target_part;
+    };
+
+    // "<member>", plus the "_id" suffix when the member is an FK.
+    [[nodiscard]] consteval auto column_name_parts(std::meta::info member) -> ColumnNameParts {
+        return {.member      = std::meta::identifier_of(member),
+                .suffix      = is_fk_field(member) ? fk_id_suffix : std::string_view{},
+                .target_part = {}};
+    }
+
+    // One column of an FK to a composite-PK target: "<member>_<part>" (#504).
+    [[nodiscard]] consteval auto composite_fk_column_name_parts(std::meta::info fk_member, std::meta::info target_part)
+            -> ColumnNameParts {
+        return {.member      = std::meta::identifier_of(fk_member),
+                .suffix      = "_",
+                .target_part = std::meta::identifier_of(target_part)};
+    }
+
+    // Renders the pieces lowercased, without quotes. A suffix is lowercase already.
+    consteval void append_column_name_parts(auto& buf, const ColumnNameParts& parts) {
+        append_identifier_text(buf, parts.member);
+        if (!parts.suffix.empty()) {
+            buf.append(parts.suffix);
+        }
+        if (!parts.target_part.empty()) {
+            append_identifier_text(buf, parts.target_part);
+        }
+    }
+
     // A member's column name WITHOUT quotes: its identifier lowercased, plus the "_id"
     // suffix when the member is an FK. Only for composing a longer identifier (a junction
     // column "<side>_<part>[_id]") — a column named on its own goes through
     // append_column_name. "Unquoted" rather than "bare": elsewhere in the tree a "bare"
     // name means one WITHOUT the "_id" suffix, which this one keeps.
     consteval void append_unquoted_column_name(auto& buf, std::meta::info member) {
-        append_identifier_text(buf, std::meta::identifier_of(member));
-        if (is_fk_field(member)) {
-            buf.append(fk_id_suffix);
-        }
+        append_column_name_parts(buf, column_name_parts(member));
     }
 
     // The column an auto many_to_many<> junction holds for the primary-key member `key` of its
@@ -578,7 +613,47 @@ export namespace storm::meta {
         template <typename T>
         inline constexpr std::size_t primary_part_count_v =
                 static_cast<std::size_t>(std::ranges::count_if(data_members_of_v<T>, is_primary_part_member));
+
+        // The I-th primary_part member of T, in declaration order. I < primary_part_count_v<T>.
+        template <typename T, std::size_t I>
+            requires(I < primary_part_count_v<T>)
+        consteval auto nth_primary_part() -> std::meta::info {
+            std::size_t parts_before = 0;
+            for (const std::meta::info m : data_members_of_v<T>) {
+                if (!is_primary_part_member(m)) {
+                    continue;
+                }
+                if (parts_before == I) {
+                    return m;
+                }
+                ++parts_before;
+            }
+            std::unreachable();
+        }
+        template <typename T, std::size_t I> inline constexpr std::meta::info primary_part_v = nth_primary_part<T, I>();
+
+        // The model an FK member refers to; a nullable FK is std::optional<Related>, so unwrap it.
+        consteval auto fk_target_of(std::meta::info fk_member) -> std::meta::info {
+            const std::meta::info target = std::meta::dealias(std::meta::type_of(fk_member));
+            return is_optional_type(target) ? std::meta::dealias(std::meta::template_arguments_of(target)[0]) : target;
+        }
     } // namespace detail
+
+    // Number of primary_part members of the FK's target; 0 for a target with a single `primary` key.
+    //
+    // Through a variable template, not nonstatic_data_members_of(target): when the member's
+    // type is named through a using-declaration, clang-p2996 crashes on that query. The
+    // template argument is the plain type (#1026). It also counts once per target (#694).
+    consteval auto fk_target_part_count(std::meta::info fk_member) -> std::size_t {
+        return memoised<std::size_t>(^^detail::primary_part_count_v, {detail::fk_target_of(fk_member)});
+    }
+
+    // The index-th of those members. index < fk_target_part_count(fk_member).
+    consteval auto fk_target_part(std::meta::info fk_member, std::size_t index) -> std::meta::info {
+        return memoised<std::meta::info>(
+                ^^detail::primary_part_v, {detail::fk_target_of(fk_member), std::meta::reflect_constant(index)}
+        );
+    }
 
     // How many columns `member` occupies. 1 for an ordinary column and for an FK to a
     // single-PK target ("<member>_id"); N for an FK whose target has an N-part composite
@@ -595,18 +670,7 @@ export namespace storm::meta {
         if (!is_fk_field(member)) {
             return 1;
         }
-        // A nullable FK is std::optional<Related> — the PK parts live on the WRAPPED
-        // model, so unwrap first (the same idiom as is_unsigned64_member above). Reading
-        // std::optional's own members instead would count 0 parts and wrongly report a
-        // composite target as single-column.
-        std::meta::info target = std::meta::dealias(std::meta::type_of(member));
-        if (is_optional_type(target)) {
-            target = std::meta::dealias(std::meta::template_arguments_of(target)[0]);
-        }
-        // Through a variable template, not nonstatic_data_members_of(target): when the member's
-        // type is named through a using-declaration, clang-p2996 crashes on that query. The
-        // template argument is the plain type (#1026). It also counts once per target (#694).
-        const auto parts = memoised<std::size_t>(^^detail::primary_part_count_v, {target});
+        const std::size_t parts = fk_target_part_count(member);
         return parts == 0 ? 1 : parts; // 0 parts == a single `primary` target
     }
 
@@ -637,7 +701,8 @@ export namespace storm::meta {
     // but no primary-key member — the PRIMARY KEY already carries an implicit unique index
     // (for a composite key, over its leftmost prefix, #500).
     consteval auto needs_auto_index(std::meta::info member) -> bool {
-        return !is_primary_member(member) && (is_fk_field(member) || is_indexed(member) || is_unique(member));
+        // Most members have none of the three, so the primary-key check comes last (#1110).
+        return (is_fk_field(member) || is_indexed(member) || is_unique(member)) && !is_primary_member(member);
     }
 
     // Name of that automatic index, quoted: "idx_<owner>_<member>", plus the historical
@@ -670,9 +735,11 @@ export namespace storm::meta {
     }
 
     // One column of an FK to a composite-PK target: "<member>_<part>" (#504). The appenders
-    // below, the schema DDL and ModelColumnNamesUnique (#918) all call it.
+    // below and the schema DDL call it; ModelColumnNamesUnique (#918) reads the same parts.
     consteval void append_composite_fk_column_name(auto& buf, std::meta::info fk_member, std::meta::info target_part) {
-        append_identifier(buf, std::meta::identifier_of(fk_member), "_", std::meta::identifier_of(target_part));
+        buf.append(identifier_quote);
+        append_column_name_parts(buf, composite_fk_column_name_parts(fk_member, target_part));
+        buf.append(identifier_quote);
     }
 
     // Composite-aware sibling of append_column_name/column_name_size (#422, widened

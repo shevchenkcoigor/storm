@@ -1128,6 +1128,60 @@ Concept names and logic are unchanged; the one visible difference is that a fail
 constraint text (no test matches on it). The full suite passes (3129 passed, 1
 self-skipped).
 
+### Cheaper column and index name checks (#1110)
+
+`ModelColumnNamesUnique` (#918) and `ModelIndexNamesValid` (#1026) run once per model in every TU
+that uses it. Both rendered every name into a `std::vector<std::string>` and sorted it. Now:
+
+- **Columns:** `column_name_parts` / `composite_fk_column_name_parts` (`field_attr.cppm`) return the
+  pieces of a name, and the DDL writers render those same pieces. A plain lowercase identifier is
+  compared in place; only an FK column or a name with an uppercase letter is rendered. The
+  check no longer instantiates its own function template per member. FK models take the same path.
+- **Indexes:** the members with an automatic index are collected in one scan. With fewer than two
+  indexes nothing can collide, so no name is built. `needs_auto_index` asks for the primary key last.
+
+Cost added per model, in ms: (TU with 17 generated models - TU with 1) / 16, best of 5 per round, median
+of 3 rounds with develop `fe2412b9` and the change interleaved. WSL2, debug with coverage, no other
+busy process. FKs replace plain `int`/`std::string` fields; the FK targets are in both TUs, so they
+are not counted.
+
+| Instantiated per model | fields | FKs | before | after | delta |
+|---|---:|---|---:|---:|---:|
+| `SchemaStatement<M>` class | 3 | none | 25.9 | 25.8 | 0% |
+|  | 12 | none | 55.9 | 48.7 | -13% |
+|  | 12 | 1 | 60.7 | 50.4 | -17% |
+|  | 12 | 3 | 67.2 | 58.5 | -13% |
+|  | 12 | 1 composite | 61.9 | 51.4 | -17% |
+|  | 12 | 2 composite | 63.8 | 54.2 | -15% |
+|  | 40 | none | 153.1 | 114.4 | -25% |
+| + SQLite table and index SQL | 3 | none | 39.0 | 37.8 | -3% |
+|  | 12 | none | 110.3 | 98.3 | -11% |
+|  | 12 | 3 | 136.2 | 125.5 | -8% |
+| only `ModelColumnNamesUnique<M>` | 12 | none | 19.7 | 10.1 | -48% |
+|  | 12 | 3 | 18.9 | 10.2 | -46% |
+| only `ModelIndexNamesValid<M>` | 12 | none | 12.8 | 6.7 | -48% |
+|  | 12 | 3 | 19.5 | 15.1 | -22% |
+
+The percentages are shares of the per-model cost in that row, **not** of a TU or of a build; the build
+time was not measured. The rows with one check alone also pay for the model's first annotation lookups,
+which the class shares with its other checks, so they do not add up to the class rows. With 3 fields the
+rounds of the two trees overlap, so no gain is established there.
+
+A model with two or more indexes (three FKs above) still renders its index names, so it gains less there.
+
+Two things that did not work:
+
+- **Counting the indexes first, then collecting them.** Slower than the code it replaced (15.0 and
+  17.8 ms against 13.1 ms, 12 fields, no FK, one round): the annotation lookups are the cost, and a
+  second scan repeats them.
+- **Comparing the columns pair by pair, without a sort.** About as fast at 12 fields, but the 201
+  columns of `WideInsertRow` hit the constexpr step limit and the model stopped compiling. The sorted
+  version raises that limit: 800 columns with 5-byte names compile, where 400 failed before.
+
+The verdicts are unchanged: 2400 random models (case, 63-byte cut, `_id`, composite, nullable and const FKs,
+relation containers, declared indexes) got the same answer from both concepts on both trees, 845 of them
+rejected for columns and 998 for indexes.
+
 ### Two correctness bugs found along the way
 
 **`#embed` is invisible to the dependency scanner.** Clang does not list an

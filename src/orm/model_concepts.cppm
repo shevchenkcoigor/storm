@@ -722,34 +722,63 @@ export namespace storm::orm::statements {
             });
 
     // Cuts a quoted identifier to what PostgreSQL stores, max_identifier_bytes; a cut name
-    // loses its closing quote. Shared by the index, column and table name checks below.
+    // loses its closing quote. Used by the table name check below.
     consteval void cut_to_stored_name(std::string& name) {
         name.resize(std::min(name.size(), storm::meta::identifier_quote.size() + max_identifier_bytes));
     }
 
-    // True when the quoted identifiers in `names` stay pairwise distinct as PostgreSQL stores them.
-    consteval auto stored_names_distinct(std::vector<std::string> names) -> bool {
-        for (std::string& name : names) {
-            cut_to_stored_name(name);
+    // True when the names, lowercased and WITHOUT quotes, stay pairwise distinct as PostgreSQL
+    // stores them: cut to max_identifier_bytes. Shared by the column, index and junction column
+    // checks below. Sorted rather than compared pair by pair: 200 columns would exceed the
+    // constexpr step limit (#1110).
+    consteval auto stored_names_distinct(std::vector<std::string_view> names) -> bool {
+        for (std::string_view& name : names) {
+            name = name.substr(0, max_identifier_bytes);
         }
         std::ranges::sort(names);
         return std::ranges::adjacent_find(names) == names.end();
     }
 
+    // The same for quoted identifiers.
+    consteval auto stored_names_distinct(const std::vector<std::string>& quoted_names) -> bool {
+        std::vector<std::string_view> names;
+        names.reserve(quoted_names.size());
+        for (const std::string_view name : quoted_names) {
+            names.push_back(
+                    name.substr(storm::meta::identifier_quote.size(), name.size() - storm::meta::identifier_quotes_size)
+            );
+        }
+        return stored_names_distinct(std::move(names));
+    }
+
+    // Appends the names of the declared indexes of T.
+    template <typename T, typename... Idxs>
+    consteval void append_declared_index_names(
+            std::vector<std::string>& names, std::type_identity<std::tuple<Idxs...>> /*unused*/
+    ) {
+        (storm::meta::append_declared_index_name<T>(names.emplace_back(), Idxs::fields), ...);
+    }
+
     // True when every index the schema creates for T has its own name — see
     // ModelIndexNamesValid.
     template <typename T> consteval auto index_names_distinct() -> bool {
-        std::vector<std::string> names;
+        std::vector<std::meta::info> auto_indexed;
         for (const std::meta::info m : storm::meta::data_members_of_v<T>) {
             // A relation container is not a column, so the DDL never indexes it.
-            if (!storm::meta::is_relation_field(m) && storm::meta::needs_auto_index(m)) {
-                storm::meta::append_auto_index_name<T>(names.emplace_back(), m);
+            if (storm::meta::needs_auto_index(m) && !storm::meta::is_relation_field(m)) {
+                auto_indexed.push_back(m);
             }
         }
-        [&names]<typename... Idxs>(std::type_identity<std::tuple<Idxs...>> /*unused*/) {
-            (storm::meta::append_declared_index_name<T>(names.emplace_back(), Idxs::fields), ...);
-        }(std::type_identity<storm::indexes_t<T>>{});
-        return stored_names_distinct(std::move(names));
+        // One index has nothing to collide with, so its name is not built (#1110).
+        if (auto_indexed.size() + std::tuple_size_v<storm::indexes_t<T>> < 2) {
+            return true;
+        }
+        std::vector<std::string> names;
+        for (const std::meta::info m : auto_indexed) {
+            storm::meta::append_auto_index_name<T>(names.emplace_back(), m);
+        }
+        append_declared_index_names<T>(names, std::type_identity<storm::indexes_t<T>>{});
+        return stored_names_distinct(names);
     }
 
     // Evaluated once per T (#686): clang does not memoise consteval calls.
@@ -792,7 +821,7 @@ export namespace storm::orm::statements {
             std::vector<std::string>  names;
             append_junction_side_names<T>(names);
             append_junction_side_names<typename[:related:]>(names);
-            return stored_names_distinct(std::move(names));
+            return stored_names_distinct(names);
         }
         return true;
     }
@@ -872,42 +901,50 @@ export namespace storm::orm::statements {
                 return !meta::is_primary_member(m) && !meta::is_relation_field(m);
             });
 
-    // Appends the column name(s) of the FK `member` to `Target`: "<member>_<part>" per part of a
-    // composite key, else "<member>_id" — through the leaf writers the DDL uses.
-    //
-    // The parts are read from data_members_of_v<Target>, not nonstatic_data_members_of(type_of(member)),
-    // which can crash clang-p2996 — see storm::meta::column_span_of.
-    template <typename Target>
-    consteval void append_fk_member_column_names(std::vector<std::string>& names, std::meta::info member) {
-        const std::size_t size_before = names.size();
-        for (const std::meta::info part : storm::meta::data_members_of_v<Target>) {
-            if (meta::is_primary_part_member(part)) {
-                storm::meta::append_composite_fk_column_name(names.emplace_back(), member, part);
-            }
+    // Appends the column name(s) of `member`: "<member>_<part>" per part of the composite key an
+    // FK refers to, else its one name. None for a relation container.
+    consteval void
+    append_member_column_names(std::vector<storm::meta::ColumnNameParts>& columns, std::meta::info member) {
+        const bool        is_fk = meta::is_fk_field(member);
+        const std::size_t parts = is_fk ? storm::meta::fk_target_part_count(member) : 0;
+        for (std::size_t i = 0; i < parts; ++i) {
+            columns.push_back(
+                    storm::meta::composite_fk_column_name_parts(member, storm::meta::fk_target_part(member, i))
+            );
         }
-        if (names.size() == size_before) {
-            storm::meta::append_column_name(names.emplace_back(), member);
+        if (parts == 0 && (is_fk || !meta::is_relation_field(member))) {
+            columns.push_back(storm::meta::column_name_parts(member));
         }
     }
 
-    // Appends the column name(s) of member I of T; none for a relation container.
-    template <typename T, std::size_t I> consteval void append_member_column_names(std::vector<std::string>& names) {
-        constexpr std::meta::info member = storm::meta::data_members_of_v<T>[I];
-        if constexpr (meta::is_fk_field(member)) {
-            using FieldType = std::remove_cvref_t<typename[:std::meta::type_of(member):]>;
-            append_fk_member_column_names<utilities::optional_inner_type_t<FieldType>>(names, member);
-        } else if constexpr (!meta::is_relation_field(member)) {
-            storm::meta::append_column_name(names.emplace_back(), member);
+    // True when the columns have pairwise distinct names. Most names are a plain lowercase
+    // identifier, which is read in place; only the others are rendered (#1110).
+    consteval auto column_names_distinct_in(const std::vector<storm::meta::ColumnNameParts>& columns) -> bool {
+        std::vector<std::string> rendered;
+        rendered.reserve(columns.size()); // `names` points into it
+        std::vector<std::string_view> names;
+        names.reserve(columns.size());
+        for (const storm::meta::ColumnNameParts& column : columns) {
+            const bool is_plain = column.suffix.empty() && column.target_part.empty() &&
+                                  std::ranges::none_of(column.member, storm::meta::is_ascii_upper);
+            if (is_plain) {
+                names.push_back(column.member);
+            } else {
+                storm::meta::append_column_name_parts(rendered.emplace_back(), column);
+                names.push_back(rendered.back());
+            }
         }
+        return stored_names_distinct(std::move(names));
     }
 
     // True when every column T persists has its own name — see ModelColumnNamesUnique.
     template <typename T> consteval auto column_names_distinct() -> bool {
-        std::vector<std::string> names;
-        [&names]<std::size_t... Is>(std::index_sequence<Is...> /*unused*/) {
-            (append_member_column_names<T, Is>(names), ...);
-        }(std::make_index_sequence<storm::meta::data_members_of_v<T>.size()>{});
-        return stored_names_distinct(std::move(names));
+        std::vector<storm::meta::ColumnNameParts> columns;
+        columns.reserve(storm::meta::data_members_of_v<T>.size());
+        for (const std::meta::info m : storm::meta::data_members_of_v<T>) {
+            append_member_column_names(columns, m);
+        }
+        return column_names_distinct_in(columns);
     }
 
     // Evaluated once per T (#686): clang does not memoise consteval calls.
