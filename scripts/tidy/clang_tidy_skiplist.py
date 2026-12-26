@@ -146,6 +146,7 @@ FRAGMENT_PARENTS = {
 
 KNOWN_UNPARSEABLE = frozenset((
     "fuzz/fuzz_batch_insert.cpp",
+    "fuzz/fuzz_blob.cpp",
     "fuzz/fuzz_connection_string.cpp",
     "fuzz/fuzz_delete.cpp",
     "fuzz/fuzz_like_pattern.cpp",
@@ -153,6 +154,7 @@ KNOWN_UNPARSEABLE = frozenset((
     "fuzz/fuzz_where_double.cpp",
     "fuzz/fuzz_where_int.cpp",
     "fuzz/fuzz_where_int64.cpp",
+    "fuzz/fuzz_where_optional.cpp",
     "fuzz/fuzz_where_string.cpp",
     "fuzz/fuzz_models.h",
     "fuzz/fuzz_update.cpp",

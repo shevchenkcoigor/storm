@@ -102,18 +102,7 @@ namespace {
           const Context&            ctx,
           std::string_view          twin_sql,
           std::span<const RawValue> binds = {}) -> void {
-        if (sqlite3_get_autocommit(ctx.a) == 0) {
-            fuzz_oracle::fuzz_fail("Storm left a transaction open", ctx.a, ctx.b, op);
-        }
-        const auto raw = fuzz_oracle::run(ctx.b, twin_sql, binds);
-        fuzz_oracle::check_agreement(
-                op, storm.has_value(), storm ? std::string() : std::string(storm.error().message()), raw, ctx.a, ctx.b
-        );
-        if (auto diff = fuzz_oracle::first_difference(fuzz_oracle::dump(ctx.a), fuzz_oracle::dump(ctx.b))) {
-            std::string what(op);
-            what += ": DB A and DB B differ";
-            fuzz_oracle::fuzz_fail(what, ctx.a, ctx.b, *diff);
-        }
+        fuzz_oracle::check_write(op, storm, fuzz_oracle::run(ctx.b, twin_sql, binds), ctx.a, ctx.b);
     }
 
     auto run_single(ByteReader& in, const Shape& shape, const Context& ctx) -> void {

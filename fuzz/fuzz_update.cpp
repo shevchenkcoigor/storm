@@ -126,10 +126,6 @@ namespace {
         return fuzz_oracle::epoch_seconds(tp);
     }
 
-    auto rank_raw(const std::optional<int>& rank) -> RawValue {
-        return rank ? RawValue{std::int64_t{*rank}} : RawValue{};
-    }
-
     // ---- Seed ---------------------------------------------------------------------------------
 
     // The same `rows` rows into both databases, by the same raw INSERT, so the seed itself does
@@ -154,7 +150,7 @@ namespace {
                     std::move(name),
                     std::int64_t{static_cast<std::int32_t>(in.u32())},
                     score,
-                    rank_raw(rank),
+                    fuzz_oracle::to_raw(rank),
                     ts_raw(read_time(in)),
             };
             for (sqlite3* db : {a, b}) {
@@ -235,7 +231,7 @@ namespace {
             binds.emplace_back(m.score);
             break;
         case Col::Rank:
-            binds.push_back(rank_raw(m.rank));
+            binds.push_back(fuzz_oracle::to_raw(m.rank));
             break;
         case Col::UpdatedAt: // listed or not, Storm stamps an auto_update column with now()
             sql += '\'';
@@ -318,10 +314,7 @@ namespace {
             return comparison(fields::FuzzUpdateModel.rank, R"("rank")", op, x, y);
         }
         default:
-            if (op % 2 == 0) {
-                return {fields::FuzzUpdateModel.rank.is_null(), R"("rank" IS NULL)", {}};
-            }
-            return {fields::FuzzUpdateModel.rank.is_not_null(), R"("rank" IS NOT NULL)", {}};
+            return fuzz_oracle::null_test(fields::FuzzUpdateModel.rank, R"("rank")", op % fuzz_oracle::NULL_TESTS);
         }
     }
 
