@@ -27,52 +27,17 @@ import std;
 
 #include "fuzz_where.h" // AFTER import storm;
 
-namespace {
-
-    using fuzz_oracle::Where;
-
-    auto value_term(int op, int x, int y) -> Where {
-        return fuzz_oracle::comparison(fields::FuzzModel.value, R"("value")", op, x, y);
-    }
-
-    // v + delta, wrapping at the limits of int.
-    auto offset(int v, std::int64_t delta) -> int {
-        return static_cast<int>(v + delta);
-    }
-
-} // namespace
-
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     fuzz_oracle::ByteReader in(data, size);
     const int               x = static_cast<int>(in.u32());
     const int               y = static_cast<int>(in.u32());
 
     std::vector<FuzzModel> rows;
-    for (const int value :
-         {x,
-          y,
-          offset(x, 1),
-          offset(x, -1),
-          offset(y, 1),
-          offset(y, -1),
-          std::midpoint(x, y),
-          0,
-          std::numeric_limits<int>::min(),
-          std::numeric_limits<int>::max()}) {
+    for (const int value : fuzz_where::related_numbers(x, y)) {
         rows.push_back({.id = static_cast<int>(rows.size()) + 1, .name = "row", .value = value});
     }
     const auto dbs = fuzz_where::open_seeded(rows);
-
-    for (int op = 0; op < fuzz_oracle::COMPARISONS; ++op) {
-        fuzz_where::check_select(dbs, value_term(op, x, y));
-    }
-    fuzz_where::check_select(dbs, value_term(fuzz_oracle::BETWEEN, y, x));
-
-    const std::uint8_t shape  = in.u8();
-    Where              first  = value_term(in.u8() % fuzz_oracle::COMPARISONS, x, y);
-    Where              second = value_term(in.u8() % fuzz_oracle::COMPARISONS, y, x);
-    Where              third  = value_term(in.u8() % fuzz_oracle::COMPARISONS, offset(x, 1), y);
-    fuzz_where::check_select(dbs, fuzz_oracle::nest(std::move(first), std::move(second), std::move(third), shape));
+    fuzz_where::check_numeric(dbs, fields::FuzzModel.value, R"("value")", x, y, in);
     return 0;
 }
 

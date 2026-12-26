@@ -791,15 +791,17 @@ jobs:
         # input as a SQLite path, so the database files it creates land there, not in the checkout
         # or among the crash inputs. libFuzzer exits non-zero on a crash, an ASAN/LSAN report or a
         # timeout, and writes the offending input under -artifact_prefix.
+        # -len_control=0: by default libFuzzer raises the input length slowly, and in 2000 runs without
+        # a corpus few inputs reach 12 bytes, too short for most harnesses' operands.
         run: |
           set -uo pipefail
           bin="$PWD/build/fuzz/fuzz"
           out="$PWD/build/fuzz/smoke"
           failed=""
-          for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
+          for harness in fuzz_where_string fuzz_where_int fuzz_where_int64 fuzz_where_double fuzz_where_bool fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
             mkdir -p "$out/$harness/crashes" "$out/$harness/cwd"
             echo "::group::$harness"
-            if (cd "$out/$harness/cwd" && "$bin/$harness" -runs="$FUZZ_RUNS" -seed=1 \
+            if (cd "$out/$harness/cwd" && "$bin/$harness" -runs="$FUZZ_RUNS" -seed=1 -len_control=0 \
                   -timeout=25 -artifact_prefix="$out/$harness/crashes/") > "$out/$harness/log.txt" 2>&1; then
               status=0
             else

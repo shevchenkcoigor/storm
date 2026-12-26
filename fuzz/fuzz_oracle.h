@@ -289,18 +289,20 @@ inline auto render_cell(const Cell &cell) -> std::string {
     }
 }
 
-inline auto render_value(const RawValue &value) -> std::string {
+inline auto to_cell(const RawValue &value) -> Cell {
     if (const auto *i = std::get_if<std::int64_t>(&value)) {
-        return render_cell(integer_cell(*i));
+        return integer_cell(*i);
     }
     if (const auto *d = std::get_if<double>(&value)) {
-        return render_cell(real_cell(*d));
+        return real_cell(*d);
     }
     if (const auto *s = std::get_if<std::string>(&value)) {
-        return render_cell({.type = SQLITE_TEXT, .bytes = *s});
+        return {.type = SQLITE_TEXT, .bytes = *s};
     }
-    return render_cell({});
+    return {};
 }
+
+inline auto render_value(const RawValue &value) -> std::string { return render_cell(to_cell(value)); }
 
 inline auto render_row(const TableDump &table, const std::vector<Cell> &row) -> std::string {
     std::string out = "(";
@@ -564,6 +566,7 @@ struct Where {
     std::vector<RawValue> binds;
 };
 
+inline constexpr int EQUALITIES = 3;  // how many `op`s equality() takes: ==, !=, IN
 inline constexpr int BETWEEN = 7;     // the last `op` comparison() takes
 inline constexpr int COMPARISONS = 8; // how many there are
 
@@ -576,32 +579,42 @@ template <typename V> auto to_raw(const V &value) -> RawValue {
     }
 }
 
-// One comparison on `field`, chosen by `op`: the six operators, IN (x, y), BETWEEN x AND y.
+// `col` followed by `tail`, the twin's text of one comparison.
+inline auto column_sql(std::string_view col, std::string_view tail) -> std::string {
+    std::string out(col);
+    out += tail;
+    return out;
+}
+
+// The comparisons every column type has, chosen by `op`: ==, !=, IN (x, y).
 template <typename F, typename V>
-auto comparison(const F &field, std::string_view col, int op, const V &x, const V &y) -> Where {
-    const auto sql = [col](std::string_view tail) {
-        std::string out(col);
-        out += tail;
-        return out;
-    };
+auto equality(const F &field, std::string_view col, int op, const V &x, const V &y) -> Where {
     switch (op) {
     case 0:
-        return {field == x, sql(" = ?"), {to_raw(x)}};
+        return {field == x, column_sql(col, " = ?"), {to_raw(x)}};
     case 1:
-        return {field != x, sql(" != ?"), {to_raw(x)}};
-    case 2:
-        return {field < x, sql(" < ?"), {to_raw(x)}};
-    case 3:
-        return {field <= x, sql(" <= ?"), {to_raw(x)}};
-    case 4:
-        return {field > x, sql(" > ?"), {to_raw(x)}};
-    case 5:
-        return {field >= x, sql(" >= ?"), {to_raw(x)}};
-    case 6:
-        return {field.in(x, y), sql(" IN (?, ?)"), {to_raw(x), to_raw(y)}};
-    case BETWEEN:
+        return {field != x, column_sql(col, " != ?"), {to_raw(x)}};
     default:
-        return {field.between(x, y), sql(" BETWEEN ? AND ?"), {to_raw(x), to_raw(y)}};
+        return {field.in(x, y), column_sql(col, " IN (?, ?)"), {to_raw(x), to_raw(y)}};
+    }
+}
+
+// Those of equality(), then the ones an ordered column adds: <, <=, >, >=, BETWEEN x AND y.
+template <typename F, typename V>
+auto comparison(const F &field, std::string_view col, int op, const V &x, const V &y) -> Where {
+    switch (op) {
+    case EQUALITIES:
+        return {field < x, column_sql(col, " < ?"), {to_raw(x)}};
+    case EQUALITIES + 1:
+        return {field <= x, column_sql(col, " <= ?"), {to_raw(x)}};
+    case EQUALITIES + 2:
+        return {field > x, column_sql(col, " > ?"), {to_raw(x)}};
+    case EQUALITIES + 3:
+        return {field >= x, column_sql(col, " >= ?"), {to_raw(x)}};
+    case BETWEEN:
+        return {field.between(x, y), column_sql(col, " BETWEEN ? AND ?"), {to_raw(x), to_raw(y)}};
+    default:
+        return equality(field, col, op, x, y);
     }
 }
 
