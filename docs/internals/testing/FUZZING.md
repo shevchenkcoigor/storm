@@ -8,6 +8,9 @@ Storm uses **libFuzzer** (built into the custom Clang at `../clang-p2996/`) to s
 |---------|--------------|
 | `fuzz_where_string` | String WHERE filters: the six comparisons, `IN`, `BETWEEN`, `LIKE` — **result-checked** against a raw-SQL twin (see [Result-checking harnesses](#result-checking-harnesses-the-oracle)) |
 | `fuzz_where_int` | Integer WHERE filters: the six comparisons, `IN`, `BETWEEN`, and three terms nested with AND / OR — **result-checked** the same way |
+| `fuzz_where_int64` | The same filters on an `int64_t` column — **result-checked** the same way |
+| `fuzz_where_double` | The same filters on a `double` and a `float` column — **result-checked** the same way |
+| `fuzz_where_bool` | `==`, `!=` and `IN` on a `bool` column (it has no ordering and no `BETWEEN`, #997), and three terms nested with AND / OR — **result-checked** the same way |
 | `fuzz_like_pattern` | LIKE patterns with adversarial input (null bytes, `%`, `_`, quotes, unicode, the pattern length limit) — **result-checked** the same way |
 | `fuzz_batch_insert` | Batch insert sizes around the SQLite 999-parameter limit |
 | `fuzz_connection_string` | Malformed connection strings passed to `DefaultConnection::set()` |
@@ -22,6 +25,9 @@ Each harness receives a random byte sequence from libFuzzer and uses it as **run
 |---------|---------------------------|
 | `fuzz_where_string` | Byte 0 → mode (raw bytes, or bytes mapped to an alphabet of wildcards, quotes, both cases, NUL, UTF-8 pieces), the rest → the text every filter is bound to; the seeded names derive from it |
 | `fuzz_where_int` | Bytes 0-7 → two `int` values bound to every filter; the next four → the shape and operators of the nested expression; the seeded values derive from the two ints |
+| `fuzz_where_int64` | As `fuzz_where_int`, with two `int64_t` values in bytes 0-15 |
+| `fuzz_where_double` | Two `double` and two `float` values, each any bit pattern, a special value (NaN, ±infinity, -0.0, the limits) or a small fraction; then the nested expression of each column; the seeded values derive from the four |
+| `fuzz_where_bool` | Bytes 0-1 → two `bool` values; the next four → the nested expression; one true and one false row are seeded |
 | `fuzz_like_pattern` | As `fuzz_where_string`, the text being the LIKE pattern; modes 248-255 repeat it up to SQLite's pattern length limit or one byte past it, and seed a name the whole repeated pattern matches |
 | `fuzz_batch_insert` | Input **size** (mod 1100) → batch count; byte **values** → row field values; probes around the SQLite 999-param boundary |
 | `fuzz_connection_string` | Fuzz bytes → raw connection string passed to `DefaultConnection::set()` |
@@ -71,18 +77,19 @@ The WHERE of a conditional update is one term, two terms joined by AND / OR, or 
 
 The chunk size is `EraseGrammar::MAX_CHUNK_ROWS`: `999 * 4 / 5 = 799` keys for a one-column key, 399 for a two-column one. The harness model has a one-column key, so the composite row-value `IN` list is not fuzzed.
 
-`fuzz_where_int`, `fuzz_where_string` and `fuzz_like_pattern` share `fuzz/fuzz_where.h`, and check for every query:
+The `fuzz_where_*` harnesses and `fuzz_like_pattern` share `fuzz/fuzz_where.h`, and check for every query:
 
 | Property | How |
 |---|---|
 | Exactly the matching rows are returned | Storm's objects, sorted by primary key, against the hand-written `SELECT ... ORDER BY "id"`: every column of every row, so a missing, extra, repeated or misread row fails |
 | Error agreement | `fuzz_like_pattern` crosses `SQLITE_LIMIT_LIKE_PATTERN_LENGTH`, which SQLite reports while stepping: Storm must return the same SQLite error message as the raw SQL, not the rows read so far |
 
-The rows are derived from the operands, because a random int or string matches no unrelated row: ints at, next to and between the two values and at the limits of `int`; names equal to the text, cut, one byte longer, one bit apart, in the other case, cut at the first NUL, and with the wildcards expanded. LIKE stays SQLite's own (ASCII case folding, no escape character, a stop at an embedded NUL), so nothing about it is modelled here.
+The rows are derived from the operands, because a random number or string matches no unrelated row: numbers at, next to and between the two values, zero and the limits of the type; names equal to the text, cut, one byte longer, one bit apart, in the other case, cut at the first NUL, and with the wildcards expanded. LIKE stays SQLite's own (ASCII case folding, no escape character, a stop at an embedded NUL), so nothing about it is modelled here.
+A NaN operand is bound as NULL by SQLite on both sides and matches no row; NaN is never stored, because the column is `NOT NULL`.
 
 ### Adding a result-checking harness
 
-Include `<sqlite3.h>`, `<cstdio>` and `<cstdlib>` (and `<meta>` for selectors) **before** `import storm; import std;`, then `#include "fuzz_oracle.h"` after them. Per input: decode the operation with `ByteReader`, open DB A with `open_storm_db<Model>()`, then `open_twin(a)`, seed both databases with the same raw SQL (`must_run`), run the Storm operation and its raw twin, then `check_agreement`, compare the dumps with `first_difference` (for a SELECT, the returned rows with `check_rows`) and `fuzz_fail` on any mismatch. A WHERE on `FuzzModel` needs only `open_seeded` and `check_select` from `fuzz_where.h`. `check_refused` covers an operation Storm must refuse. Each harness only chooses the operation and writes its twin.
+Include `<sqlite3.h>`, `<cstdio>` and `<cstdlib>` (and `<meta>` for selectors) **before** `import storm; import std;`, then `#include "fuzz_oracle.h"` after them. Per input: decode the operation with `ByteReader`, open DB A with `open_storm_db<Model>()`, then `open_twin(a)`, seed both databases with the same raw SQL (`must_run`), run the Storm operation and its raw twin, then `check_agreement`, compare the dumps with `first_difference` (for a SELECT, the returned rows with `check_rows`) and `fuzz_fail` on any mismatch. A WHERE on `FuzzModel` or `FuzzScalarModel` needs only `open_seeded` and `check_select` from `fuzz_where.h`; `check_numeric` runs every comparison of a numeric column. Another model needs a `Table<Model>` specialization there. `check_refused` covers an operation Storm must refuse. Each harness only chooses the operation and writes its twin.
 
 ## Build
 
@@ -113,6 +120,9 @@ pulls in the libFuzzer runtime and replaces `main()`). The storm library
 ```bash
 ./build/fuzz/fuzz/fuzz_where_string     -runs=100
 ./build/fuzz/fuzz/fuzz_where_int        -runs=100
+./build/fuzz/fuzz/fuzz_where_int64      -runs=100
+./build/fuzz/fuzz/fuzz_where_double     -runs=100
+./build/fuzz/fuzz/fuzz_where_bool       -runs=100
 ./build/fuzz/fuzz/fuzz_like_pattern     -runs=100
 ./build/fuzz/fuzz/fuzz_batch_insert     -runs=50
 ./build/fuzz/fuzz/fuzz_connection_string -runs=100
@@ -123,9 +133,9 @@ pulls in the libFuzzer runtime and replaces `main()`). The storm library
 ### Run all harnesses at once
 
 ```bash
-mkdir -p corpus/where_string corpus/where_int corpus/like_pattern corpus/batch_insert corpus/connection_string corpus/update corpus/delete crashes
+mkdir -p corpus/where_string corpus/where_int corpus/where_int64 corpus/where_double corpus/where_bool corpus/like_pattern corpus/batch_insert corpus/connection_string corpus/update corpus/delete crashes
 
-for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
+for harness in fuzz_where_string fuzz_where_int fuzz_where_int64 fuzz_where_double fuzz_where_bool fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
     ./build/fuzz/fuzz/$harness corpus/${harness#fuzz_}/ -artifact_prefix=crashes/ -max_total_time=60
 done
 ```
@@ -197,7 +207,7 @@ Any per-insert memory leak accumulates across all iterations and becomes large a
 
 ```bash
 # Run all harnesses with exit-time LSAN using saved corpus (fast — reuses prior coverage)
-for harness in fuzz_where_string fuzz_where_int fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
+for harness in fuzz_where_string fuzz_where_int fuzz_where_int64 fuzz_where_double fuzz_where_bool fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
     ASAN_OPTIONS=detect_leaks=1:leak_check_at_exit=1 \
         ./build/fuzz/fuzz/$harness corpus/${harness#fuzz_}/ -runs=50000
 done
@@ -220,7 +230,9 @@ Stack frames show `file:line` for all code compiled with debug info (`-g`). The 
 ## In CI
 
 The `fuzz` job in `.github/workflows/ci.yml` (#531) configures and builds `ninja-fuzz`, then
-smoke-runs every harness for a fixed 2000 inputs (`-runs=2000 -seed=1`: seconds, the same inputs every run, no corpus kept). Any
+smoke-runs every harness for a fixed 2000 inputs (`-runs=2000 -seed=1 -len_control=0`: seconds, the same inputs every run, no corpus kept).
+`-len_control=0` allows long inputs from the start. `fuzz_where_double` reads up to 36 bytes, and with libFuzzer's
+default fewer than 1% of its 2000 inputs had even 12; with the flag 65% had 32 or more (measured without ASAN). Any
 crash, ASAN/LSAN report or timeout fails the job; the per-harness logs and crash inputs are uploaded
 as the `fuzz-smoke` artifact. Each harness runs in a scratch working directory of its own, because
 `fuzz_connection_string` creates a SQLite file for every input it can open.
@@ -238,8 +250,8 @@ dispatch (`gh workflow run fuzz.yml -f seconds=600`). It is not part of `CI gate
 - **Harness list** — read from `fuzz/CMakeLists.txt`, one matrix leg per harness, in parallel.
   A new harness needs no edit to the workflow.
 - **Time** — 600 seconds per harness by default. Measured on 2026-12-25 with 120 seconds: the build job took
-  1 min 12 s, each harness leg 2.5-2.7 min. At 600 seconds that is about 11 min per leg and about 80 runner
-  minutes for seven harnesses (computed, not measured), so the run is weekly.
+  1 min 12 s, each harness leg 2.5-2.7 min. At 600 seconds that is about 11 min per leg and about 110 runner
+  minutes for ten harnesses (computed, not measured), so the run is weekly.
 - **Corpus** — each leg restores the newest `fuzz-corpus-<harness>` artifact of its branch, fuzzes,
   drops inputs that add no coverage (`-merge=1`) and saves it again (kept 90 days). The restore step
   logs how many files it got and from which run. A corpus not refreshed for 90 days is gone.
@@ -265,7 +277,9 @@ The fuzz harnesses are **not registered with CTest**. They will not appear in `c
 2. Add `add_fuzz_harness(fuzz_<name>)` to `fuzz/CMakeLists.txt`
 3. Add it to the `for harness in ...` list of the `fuzz` job's smoke step in `.github/workflows/ci.yml`
    (`scripts/ci/tests/test_fuzz_job.py` fails until both lists agree). The scheduled run needs no edit
-4. Document it in the table at the top of this file
+4. Add the file to `KNOWN_UNPARSEABLE` in `scripts/tidy/clang_tidy_skiplist.py`: harnesses have no
+   `compile_commands.json` entry, so clang-tidy cannot parse one on its own
+5. Document it in the table at the top of this file
 
 ## References
 

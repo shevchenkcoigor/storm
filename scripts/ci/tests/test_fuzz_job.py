@@ -148,6 +148,8 @@ class SmokeScriptTest(unittest.TestCase):
                 # and an unrelated PR cannot go red on a bug found by chance.
                 self.assertIn("-runs=7", args)
                 self.assertIn("-seed=1", args)
+                # The default length ramp leaves most inputs under 12 bytes in a run this short.
+                self.assertIn("-len_control=0", args)
                 self.assertFalse([a for a in args if a.startswith("-max_total_time")], args)
                 # Without -timeout a hung input runs libFuzzer's 1200 s default and the job is
                 # cancelled (no artifact upload) instead of failing with the input kept.

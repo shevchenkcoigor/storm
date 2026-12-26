@@ -1,10 +1,10 @@
 #pragma once
 
-// Shared by the WHERE harnesses on FuzzModel (fuzz_where_int, fuzz_where_string,
-// fuzz_like_pattern): the same rows in DB A and its raw twin, one SELECT ... WHERE through Storm on
-// A and hand-written on B, and the comparison of the rows they return (fuzz_oracle.h).
+// Shared by the WHERE harnesses (fuzz_where_*, fuzz_like_pattern): the same rows in DB A and its raw
+// twin, one SELECT ... WHERE through Storm on A and hand-written on B, and the comparison of the
+// rows they return (fuzz_oracle.h).
 //
-// Every input seeds rows derived from the values it then queries with. A random int or string
+// Every input seeds rows derived from the values it then queries with. A random number or string
 // would match no unrelated row, and a wrong operator or bound value would go unseen.
 //
 // IMPORTANT: include AFTER `import storm; import std;`, with <meta>, <sqlite3.h>, <cstdio> and
@@ -18,25 +18,49 @@
 namespace fuzz_where {
 
 using fuzz_oracle::RawValue;
+using fuzz_oracle::to_raw;
 using fuzz_oracle::Where;
 
-struct Databases {
+// The raw SQL of a model's table, and the column values of one of its rows.
+template <typename Model> struct Table;
+
+template <> struct Table<FuzzModel> {
+    static constexpr std::string_view INSERT = R"(INSERT INTO "fuzzmodel" ("id", "name", "value") VALUES (?, ?, ?))";
+    static constexpr std::string_view SELECT = R"(SELECT "id", "name", "value" FROM "fuzzmodel" WHERE )";
+    static auto columns() -> std::vector<std::string> { return {"id", "name", "value"}; }
+    static auto values(const FuzzModel &row) -> std::vector<RawValue> {
+        return {to_raw(row.id), to_raw(row.name), to_raw(row.value)};
+    }
+};
+
+template <> struct Table<FuzzScalarModel> {
+    static constexpr std::string_view INSERT =
+        R"(INSERT INTO "fuzzscalarmodel" ("id", "real", "single", "flag", "big") VALUES (?, ?, ?, ?, ?))";
+    static constexpr std::string_view SELECT =
+        R"(SELECT "id", "real", "single", "flag", "big" FROM "fuzzscalarmodel" WHERE )";
+    static auto columns() -> std::vector<std::string> { return {"id", "real", "single", "flag", "big"}; }
+    static auto values(const FuzzScalarModel &row) -> std::vector<RawValue> {
+        return {to_raw(row.id), to_raw(row.real), to_raw(row.single), to_raw(row.flag), to_raw(row.big)};
+    }
+};
+
+template <typename Model> struct Databases {
     sqlite3 *a; // Storm's; owned by the thread's DefaultConnection
     fuzz_oracle::DbHandle b;
 };
 
 // The same row into both databases, by the same raw INSERT.
-inline auto insert(const Databases &dbs, const FuzzModel &row) -> void {
-    const std::array<RawValue, 3> values{std::int64_t{row.id}, row.name, std::int64_t{row.value}};
+template <typename Model> auto insert(const Databases<Model> &dbs, const Model &row) -> void {
+    const auto values = Table<Model>::values(row);
     for (sqlite3 *db : {dbs.a, dbs.b.get()}) {
-        fuzz_oracle::must_run(db, R"(INSERT INTO "fuzzmodel" ("id", "name", "value") VALUES (?, ?, ?))", values);
+        fuzz_oracle::must_run(db, Table<Model>::INSERT, values);
     }
 }
 
 // Fresh databases for one input, both holding `rows`.
-inline auto open_seeded(std::span<const FuzzModel> rows) -> Databases {
-    sqlite3 *const a = fuzz_oracle::open_storm_db<FuzzModel>();
-    Databases dbs{.a = a, .b = fuzz_oracle::open_twin(a)};
+template <typename Model> auto open_seeded(const std::vector<Model> &rows) -> Databases<Model> {
+    sqlite3 *const a = fuzz_oracle::open_storm_db<Model>();
+    Databases<Model> dbs{.a = a, .b = fuzz_oracle::open_twin(a)};
     for (const auto &row : rows) {
         insert(dbs, row);
     }
@@ -45,8 +69,8 @@ inline auto open_seeded(std::span<const FuzzModel> rows) -> Databases {
 
 // Run `where` through Storm on A and as hand-written SQL on B: both must return the
 // same rows, cell for cell, or both fail with the same SQLite message.
-inline auto check_select(const Databases &dbs, const Where &where) -> void {
-    std::string sql = R"(SELECT "id", "name", "value" FROM "fuzzmodel" WHERE )";
+template <typename Model> auto check_select(const Databases<Model> &dbs, const Where &where) -> void {
+    std::string sql(Table<Model>::SELECT);
     sql += where.sql;
     sql += R"( ORDER BY "id")";
 
@@ -57,7 +81,7 @@ inline auto check_select(const Databases &dbs, const Where &where) -> void {
         op += fuzz_oracle::render_value(value);
     }
 
-    auto storm = storm::QuerySet<FuzzModel>().where(where.expr).select().execute();
+    auto storm = storm::QuerySet<Model>().where(where.expr).select().execute();
     auto raw = fuzz_oracle::query_rows(dbs.b.get(), sql, where.binds);
     fuzz_oracle::check_agreement(op, storm.has_value(), storm ? std::string() : std::string(storm.error().message()),
                                  raw ? std::expected<void, std::string>{} : std::unexpected(raw.error()), dbs.a,
@@ -74,16 +98,67 @@ inline auto check_select(const Databases &dbs, const Where &where) -> void {
         return;
     }
 
-    std::vector<FuzzModel> found(storm->begin(), storm->end());
-    std::ranges::sort(found, {}, &FuzzModel::id);
+    std::vector<Model> found(storm->begin(), storm->end());
+    std::ranges::sort(found, {}, &Model::id);
     fuzz_oracle::Rows rows;
-    for (auto &row : found) {
-        rows.push_back({fuzz_oracle::integer_cell(row.id),
-                        {.type = SQLITE_TEXT, .bytes = std::move(row.name)},
-                        fuzz_oracle::integer_cell(row.value)});
+    for (const auto &row : found) {
+        rows.push_back(Table<Model>::values(row) | std::views::transform(fuzz_oracle::to_cell) |
+                       std::ranges::to<std::vector>());
     }
-    fuzz_oracle::check_rows(op, {"id", "name", "value"}, {.storm = std::move(rows), .raw = std::move(*raw)}, dbs.a,
+    fuzz_oracle::check_rows(op, Table<Model>::columns(), {.storm = std::move(rows), .raw = std::move(*raw)}, dbs.a,
                             dbs.b.get());
+}
+
+// `term(op, x, y)` builds one comparison, for `op` in [0, ops). Checks each of them, then one
+// expression of three such terms, joined by AND / OR and nested either way, as the input chooses.
+template <typename Model, typename Term, typename V>
+auto check_terms(const Databases<Model> &dbs, const Term &term, int ops, V x, V y, V z, fuzz_oracle::ByteReader &in)
+    -> void {
+    for (int op = 0; op < ops; ++op) {
+        check_select(dbs, term(op, x, y));
+    }
+    const std::uint8_t shape = in.u8();
+    Where first = term(in.u8() % ops, x, y);
+    Where second = term(in.u8() % ops, y, x);
+    Where third = term(in.u8() % ops, z, y);
+    check_select(dbs, fuzz_oracle::nest(std::move(first), std::move(second), std::move(third), shape));
+}
+
+// ---- Numeric operands and the values they can match ---------------------------------------------
+
+// The value next to v: an integer wraps at its limits, a floating value stops at infinity.
+template <typename T> auto next_to(T v, bool above) -> T {
+    if constexpr (std::floating_point<T>) {
+        constexpr T INF = std::numeric_limits<T>::infinity();
+        return std::nextafter(v, above ? INF : -INF);
+    } else {
+        const auto bits = static_cast<std::make_unsigned_t<T>>(v);
+        return static_cast<T>(above ? bits + 1U : bits - 1U);
+    }
+}
+
+// Values at, next to and between x and y, zero and the limits of T.
+template <typename T> auto related_numbers(T x, T y) -> std::array<T, 10> {
+    return {x,
+            y,
+            next_to(x, true),
+            next_to(x, false),
+            next_to(y, true),
+            next_to(y, false),
+            std::midpoint(x, y),
+            T{},
+            std::numeric_limits<T>::lowest(),
+            std::numeric_limits<T>::max()};
+}
+
+// Every comparison of a numeric column with x and y, and BETWEEN both ways round: one of the two
+// ranges is valid, the other empty unless x == y.
+template <typename Model, typename F, typename T>
+auto check_numeric(const Databases<Model> &dbs, const F &field, std::string_view col, T x, T y,
+                   fuzz_oracle::ByteReader &in) -> void {
+    const auto term = [&](int op, T a, T b) { return fuzz_oracle::comparison(field, col, op, a, b); };
+    check_terms(dbs, term, fuzz_oracle::COMPARISONS, x, y, next_to(x, true), in);
+    check_select(dbs, term(fuzz_oracle::BETWEEN, y, x));
 }
 
 // ---- Text operands and the names they can match -------------------------------------------------
