@@ -87,6 +87,34 @@ namespace {
         [[= storm::indexed]] int    Line{};
     };
 
+    // Three names; the equal ones are the first automatic and the last declared index.
+    struct DistantClash {
+        [[= storm::primary]] int id{};
+        [[= storm::indexed]] int code{};
+        [[= storm::unique]] int  other{};
+        using storm_indexes = std::tuple<Index<^^DistantClash::id, ^^DistantClash::other>, Index<^^DistantClash::code>>;
+    };
+
+    // Two composite FKs whose member names differ only in case.
+    struct TwoFkCaseClash {
+        [[= storm::primary]] int    id{};
+        [[= storm::fk<>]] IndexLine line;
+        [[= storm::fk<>]] IndexLine LINE;
+    };
+
+    // One automatic index and an `indexed` relation container, which creates none.
+    struct OneIndexBesideRelation {
+        [[= storm::primary]] int                                                id{};
+        [[= storm::indexed]] int                                                Tags{};
+        [[= storm::indexed]][[= storm::many_to_many<>]] std::vector<IndexOwner> tags;
+    };
+
+    // An `indexed` primary key gets no automatic index, so the declared one is alone.
+    struct IndexedKeyOnly {
+        [[= storm::primary]][[= storm::indexed]] int id{};
+        using storm_indexes = std::tuple<Index<^^IndexedKeyOnly::id>>;
+    };
+
     // Equal in the 63 bytes PostgreSQL keeps; they differ in byte 64.
     struct Cut {
         [[= storm::primary]] int id{};
@@ -190,7 +218,12 @@ static_assert(!ModelIndexNamesValid<TwoAutomaticClash>, "two automatic indexes, 
 static_assert(!ModelIndexNamesValid<Cut>, "names equal within PostgreSQL's 63 bytes");
 static_assert(!ModelIndexNamesValid<TraitClash>, "the Indexes<T> trait form is checked too");
 
+static_assert(!ModelIndexNamesValid<DistantClash>, "every pair of names is compared");
+static_assert(!ModelIndexNamesValid<TwoFkCaseClash>, "two composite FKs, names equal after lowercasing");
+
 static_assert(ModelIndexNamesValid<IndexOwner>, "a model without indexes");
+static_assert(ModelIndexNamesValid<OneIndexBesideRelation>, "one index cannot collide");
+static_assert(ModelIndexNamesValid<IndexedKeyOnly>, "a primary key has no automatic index");
 static_assert(ModelIndexNamesValid<SingleFkUnique>, "a single-column FK index carries the _id suffix");
 static_assert(ModelIndexNamesValid<FkThroughUsing>, "an FK type named through a using-declaration");
 static_assert(ModelIndexNamesValid<PlainFieldUnique>, "no automatic index on the field");
