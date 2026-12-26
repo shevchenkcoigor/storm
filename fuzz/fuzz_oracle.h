@@ -13,7 +13,9 @@
 //     dumps cell by cell (type and bytes, so 1 vs 1.0 vs '1' all differ).
 //   - A read harness compares the rows a SELECT returned instead: check_rows() sets Storm's
 //     objects, as Cells, against the rows of the hand-written SELECT on DB B.
-//   - Where / comparison() / combine() / nest() build a Storm expression and its hand-written SQL
+//   - check_write() checks a write: both sides agree on success, Storm left no transaction open, and
+//     both databases hold the same rows.
+//   - Where / comparison() / null_test() / combine() / nest() build a Storm expression and its hand-written SQL
 //     side by side, so a WHERE harness cannot pair one with the other's text by accident.
 //   - StatementLog records the SQL Storm actually ran on DB A; check_update_set_columns() fails
 //     an UPDATE whose SET list is not exactly the expected columns, each once (a duplicate is
@@ -115,7 +117,8 @@ using StmtHandle = std::unique_ptr<sqlite3_stmt, StmtFinalizer>;
 
 // One bound value of a raw statement. Storm binds int and int64 the same way SQLite stores
 // them (INTEGER), so one integer alternative covers both.
-using RawValue = std::variant<std::monostate, std::int64_t, double, std::string>;
+using Blob = std::vector<std::uint8_t>;
+using RawValue = std::variant<std::monostate, std::int64_t, double, std::string, Blob>;
 
 // Bind `values` to `raw` (1-based, in order), checking every return code.
 // Returns the SQLite error message on failure.
@@ -130,6 +133,10 @@ inline auto bind_all(sqlite3 *db, sqlite3_stmt *raw, std::span<const RawValue> v
             rc = sqlite3_bind_double(raw, index, *d);
         } else if (const auto *s = std::get_if<std::string>(&value)) {
             rc = sqlite3_bind_text(raw, index, s->data(), static_cast<int>(s->size()), SQLITE_TRANSIENT);
+        } else if (const auto *blob = std::get_if<Blob>(&value)) {
+            // SQLite binds a null pointer as NULL, and an empty vector may have one.
+            const void *bytes = blob->empty() ? static_cast<const void *>("") : blob->data();
+            rc = sqlite3_bind_blob(raw, index, bytes, static_cast<int>(blob->size()), SQLITE_TRANSIENT);
         } else {
             rc = sqlite3_bind_null(raw, index);
         }
@@ -298,6 +305,9 @@ inline auto to_cell(const RawValue &value) -> Cell {
     }
     if (const auto *s = std::get_if<std::string>(&value)) {
         return {.type = SQLITE_TEXT, .bytes = *s};
+    }
+    if (const auto *blob = std::get_if<Blob>(&value)) {
+        return {.type = SQLITE_BLOB, .bytes = std::string(blob->begin(), blob->end())};
     }
     return {};
 }
@@ -531,6 +541,21 @@ inline auto check_agreement(std::string_view op, bool storm_ok, std::string_view
     fuzz_fail(what, a, b, detail);
 }
 
+// The checks of one write: `storm` is what Storm returned for it on A, `raw` its twin's result on B.
+template <typename Result>
+auto check_write(std::string_view op, const Result &storm, const std::expected<void, std::string> &raw, sqlite3 *a,
+                 sqlite3 *b) -> void {
+    if (sqlite3_get_autocommit(a) == 0) {
+        fuzz_fail("Storm left a transaction open", a, b, op);
+    }
+    check_agreement(op, storm.has_value(), storm ? std::string() : std::string(storm.error().message()), raw, a, b);
+    if (auto diff = first_difference(dump(a), dump(b))) {
+        std::string what(op);
+        what += ": DB A and DB B differ";
+        fuzz_fail(what, a, b, *diff);
+    }
+}
+
 // ---- Rows returned by a SELECT --------------------------------------------------------------
 
 // The rows both sides returned.
@@ -569,11 +594,14 @@ struct Where {
 inline constexpr int EQUALITIES = 3;  // how many `op`s equality() takes: ==, !=, IN
 inline constexpr int BETWEEN = 7;     // the last `op` comparison() takes
 inline constexpr int COMPARISONS = 8; // how many there are
+inline constexpr int NULL_TESTS = 4;  // how many `op`s null_test() takes
 
-// The value the twin binds for an operand of a Storm expression.
+// The value the twin binds for an operand of a Storm expression or a member of a model.
 template <typename V> auto to_raw(const V &value) -> RawValue {
     if constexpr (std::integral<V>) {
         return static_cast<std::int64_t>(value);
+    } else if constexpr (requires { value.has_value(); }) { // std::optional
+        return value ? to_raw(*value) : RawValue{};
     } else {
         return value;
     }
@@ -615,6 +643,20 @@ auto comparison(const F &field, std::string_view col, int op, const V &x, const 
         return {field.between(x, y), column_sql(col, " BETWEEN ? AND ?"), {to_raw(x), to_raw(y)}};
     default:
         return equality(field, col, op, x, y);
+    }
+}
+
+// The NULL tests of a std::optional column, in both spellings.
+template <typename F> auto null_test(const F &field, std::string_view col, int op) -> Where {
+    switch (op) {
+    case 0:
+        return {field.is_null(), column_sql(col, " IS NULL"), {}};
+    case 1:
+        return {field.is_not_null(), column_sql(col, " IS NOT NULL"), {}};
+    case 2:
+        return {field == std::nullopt, column_sql(col, " IS NULL"), {}};
+    default:
+        return {field != std::nullopt, column_sql(col, " IS NOT NULL"), {}};
     }
 }
 

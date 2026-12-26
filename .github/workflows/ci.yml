@@ -798,7 +798,7 @@ jobs:
           bin="$PWD/build/fuzz/fuzz"
           out="$PWD/build/fuzz/smoke"
           failed=""
-          for harness in fuzz_where_string fuzz_where_int fuzz_where_int64 fuzz_where_double fuzz_where_bool fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
+          for harness in fuzz_where_string fuzz_where_int fuzz_where_int64 fuzz_where_double fuzz_where_bool fuzz_where_optional fuzz_blob fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
             mkdir -p "$out/$harness/crashes" "$out/$harness/cwd"
             echo "::group::$harness"
             if (cd "$out/$harness/cwd" && "$bin/$harness" -runs="$FUZZ_RUNS" -seed=1 -len_control=0 \

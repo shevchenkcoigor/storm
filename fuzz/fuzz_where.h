@@ -1,7 +1,7 @@
 #pragma once
 
-// Shared by the WHERE harnesses (fuzz_where_*, fuzz_like_pattern): the same rows in DB A and its raw
-// twin, one SELECT ... WHERE through Storm on A and hand-written on B, and the comparison of the
+// Shared by the WHERE harnesses (fuzz_where_*, fuzz_like_pattern) and fuzz_blob: the same rows in DB A
+// and its raw twin, one SELECT ... WHERE through Storm on A and hand-written on B, and the comparison of the
 // rows they return (fuzz_oracle.h).
 //
 // Every input seeds rows derived from the values it then queries with. A random number or string
@@ -21,7 +21,9 @@ using fuzz_oracle::RawValue;
 using fuzz_oracle::to_raw;
 using fuzz_oracle::Where;
 
-// The raw SQL of a model's table, and the column values of one of its rows.
+// The raw SQL of a model's table, and the column values of one of its rows. A harness that writes
+// through Storm (open_inserted, check_updates) also needs UPDATE, which sets every column but the key
+// and numbers its parameters in the order of values().
 template <typename Model> struct Table;
 
 template <> struct Table<FuzzModel> {
@@ -65,6 +67,45 @@ template <typename Model> auto open_seeded(const std::vector<Model> &rows) -> Da
         insert(dbs, row);
     }
     return dbs;
+}
+
+// `storm` is what Storm returned for writing `rows` on A. Writes them on B, one `twin_sql` per row, and
+// checks that both databases hold the same rows.
+template <typename Model, typename Result>
+auto check_rows_written(const Databases<Model> &dbs, std::string_view op, const Result &storm,
+                        std::string_view twin_sql, std::span<const Model> rows) -> void {
+    for (const auto &row : rows) {
+        fuzz_oracle::must_run(dbs.b.get(), twin_sql, Table<Model>::values(row));
+    }
+    fuzz_oracle::check_write(op, storm, {}, dbs.a, dbs.b.get());
+}
+
+// open_seeded, with Storm writing the rows of DB A: the first `singles` one by one, the rest in bulk.
+template <typename Model> auto open_inserted(const std::vector<Model> &rows, std::size_t singles) -> Databases<Model> {
+    auto dbs = open_seeded<Model>({});
+    const std::span<const Model> all(rows);
+    for (const auto &row : all.first(singles)) {
+        check_rows_written(dbs, "insert(obj)", storm::QuerySet<Model>().insert(row).execute(), Table<Model>::INSERT,
+                           std::span(&row, 1));
+    }
+    const auto bulk = all.subspan(singles);
+    check_rows_written(dbs, "insert(span)", storm::QuerySet<Model>().insert(bulk).execute(), Table<Model>::INSERT,
+                       bulk);
+    return dbs;
+}
+
+// The three ways to update rows, each checked: `changed()` returns the next new state of a row, and
+// `update_columns(obj)` runs where(id == obj.id).update<every column but the key>(obj).
+template <typename Model, typename Changed, typename UpdateColumns>
+auto check_updates(const Databases<Model> &dbs, const Changed &changed, const UpdateColumns &update_columns) -> void {
+    const auto check = [&](std::string_view op, const auto &storm, std::span<const Model> objs) {
+        check_rows_written(dbs, op, storm, Table<Model>::UPDATE, objs);
+    };
+    const std::array<Model, 5> objs{changed(), changed(), changed(), changed(), changed()};
+    const std::span<const Model> all(objs);
+    check("update(obj)", storm::QuerySet<Model>().update(objs[0]).execute(), all.first(1));
+    check("update(span)", storm::QuerySet<Model>().update(all.subspan(1, 3)).execute(), all.subspan(1, 3));
+    check("where().update<>()", update_columns(objs[4]), all.last(1));
 }
 
 // Run `where` through Storm on A and as hand-written SQL on B: both must return the
@@ -137,8 +178,11 @@ template <typename T> auto next_to(T v, bool above) -> T {
     }
 }
 
+// How many values related_numbers() and related_rows() return, so that a harness can pair them.
+inline constexpr std::size_t RELATED = 10;
+
 // Values at, next to and between x and y, zero and the limits of T.
-template <typename T> auto related_numbers(T x, T y) -> std::array<T, 10> {
+template <typename T> auto related_numbers(T x, T y) -> std::array<T, RELATED> {
     return {x,
             y,
             next_to(x, true),
@@ -168,19 +212,25 @@ struct TextInput {
     std::string text;
 };
 
-// Byte 0 is the mode, the rest of the input is the text. With an even mode the bytes are taken as
-// they are (embedded NULs and invalid UTF-8 included); with an odd one each byte picks from an
-// alphabet of what LIKE and text comparison treat specially, which random bytes rarely hit.
-inline auto read_text(fuzz_oracle::ByteReader &in) -> TextInput {
+// With an even mode the bytes are the text as they are (embedded NULs and invalid UTF-8 included);
+// with an odd one each byte picks from an alphabet of what LIKE and text comparison treat specially,
+// which random bytes rarely hit.
+inline auto text_input(std::uint8_t mode, std::string bytes) -> TextInput {
     // The literal's terminating NUL is a member too.
     static constexpr auto ALPHABET = std::to_array("%_%_aAbBzZ09\\'\"[]*? \xC3\xA9\xC3\x89\xFF");
-    TextInput input{.mode = in.u8(), .text = in.rest()};
+    TextInput input{.mode = mode, .text = std::move(bytes)};
     if (input.mode % 2 != 0) {
         for (char &c : input.text) {
             c = ALPHABET[static_cast<unsigned char>(c) % ALPHABET.size()];
         }
     }
     return input;
+}
+
+// Byte 0 is the mode, the rest of the input is the text.
+inline auto read_text(fuzz_oracle::ByteReader &in) -> TextInput {
+    const std::uint8_t mode = in.u8();
+    return text_input(mode, in.rest());
 }
 
 // `pattern` with each LIKE wildcard replaced by a text: a name the pattern can match.
@@ -217,7 +267,7 @@ inline auto related_rows(const TextInput &input) -> std::vector<FuzzModel> {
         char &c = altered[input.mode % altered.size()];
         c = static_cast<char>(c ^ 1);
     }
-    std::vector<std::string> names{
+    auto names = std::to_array<std::string>({
         text,
         text.substr(0, text.size() / 2),
         std::move(longer),
@@ -228,7 +278,8 @@ inline auto related_rows(const TextInput &input) -> std::vector<FuzzModel> {
         expand(text, "a%b", "\xC3\xA9"), // '_' matches one character, here two bytes
         "",
         "seed",
-    };
+    });
+    static_assert(names.size() == RELATED);
     std::vector<FuzzModel> rows;
     for (auto &name : names) {
         const int id = static_cast<int>(rows.size()) + 1;
