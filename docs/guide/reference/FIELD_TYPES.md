@@ -25,7 +25,8 @@ underlying type's range does not fit `int`: any type wider than `int`, and a 32-
 **unsigned** type such as `std::uint32_t` — the #729 rule for `unsigned int`, applied to enums
 (#973). Before #973 a 32-bit unsigned enumerator above `INT_MAX` was stored as a negative
 number, so `ORDER BY` and range filters disagreed with the C++ values (equality and read-back
-still worked). Every other enum stays on the 32-bit `bind_int`/`extract_int` path.
+still worked). Every other enum stays on the 32-bit `bind_int`/`extract_int` path. An enumerator
+above `INT64_MAX` is a run-time error (#1103, see "Enums" in the note on 64-bit unsigned fields below).
 
 **BREAKING** for existing data: rows written before #973 hold the wrapped negative value. They
 still read back correctly, but no longer match `==`/`IN`. Repair each affected column with
@@ -76,8 +77,13 @@ still read back correctly, but no longer match `==`/`IN`. Repair each affected c
 > **Defaults**: a `signed_storage` member whose default is above `INT64_MAX` has no schema
 > (`ModelDefaultsFitColumns`, a compile error in `SchemaStatement`); it used to emit `DEFAULT -1`.
 >
-> **Enums** with an unsigned 64-bit underlying type take no annotation and are **not** checked: a value
-> above `INT64_MAX` is still stored as a negative number.
+> **Enums** with an unsigned 64-bit underlying type (`enum class Flag : std::uint64_t`) take no annotation
+> and follow the `signed_storage` rule (#1103): an enumerator above `INT64_MAX` is an error on every write
+> and in every filter, and a compile error as a member's default. **BREAKING**: it used to be stored as a
+> negative number. Rows already stored that way still read back as the original enumerator, but `update()` of
+> such an object and a filter on that enumerator are now errors. An enum has no `raw_bits` opt-out: to keep all
+> 64 bits, declare the member as a `raw_bits` `std::uint64_t` (same column type, no migration) and convert with
+> `std::to_underlying`.
 >
 > **`full_unsigned`** stores the value order-preservingly: a 20-character
 > zero-padded decimal string on SQLite (`uint64_max` = `18446744073709551615` is

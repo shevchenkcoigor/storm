@@ -67,11 +67,29 @@ struct RawBitsDefaultModel {
     [[= primary]] int                   id{};
     [[= storm::raw_bits]] std::uint64_t bits{std::numeric_limits<std::uint64_t>::max()};
 };
+// #1103: an enum with an unsigned 64-bit underlying type follows the signed_storage rule.
+enum class DefaultFlag : std::uint64_t { Largest = 0x7FFF'FFFF'FFFF'FFFF, Above = 0x8000'0000'0000'0000 };
+struct EnumAboveDefaultModel {
+    [[= primary]] int id{};
+    DefaultFlag       flag{DefaultFlag::Above};
+};
+struct EnumLargestDefaultModel {
+    [[= primary]] int id{};
+    DefaultFlag       flag{DefaultFlag::Largest};
+};
+// A nullable column has no DEFAULT clause.
+struct EnumOptionalDefaultModel {
+    [[= primary]] int          id{};
+    std::optional<DefaultFlag> flag{DefaultFlag::Above};
+};
 template <typename T>
 concept HasSchema = requires { typename SchemaStatement<T>; };
 static_assert(!HasSchema<SignedStorageDefaultModel>, "a default above INT64_MAX must be rejected");
 static_assert(HasSchema<SignedStorageLargestDefaultModel>, "INT64_MAX itself fits");
 static_assert(HasSchema<RawBitsDefaultModel>, "raw_bits takes any default");
+static_assert(!HasSchema<EnumAboveDefaultModel>, "an enum default above INT64_MAX must be rejected");
+static_assert(HasSchema<EnumLargestDefaultModel>, "INT64_MAX itself fits");
+static_assert(HasSchema<EnumOptionalDefaultModel>, "no DEFAULT clause, nothing to reject");
 
 // #730: a default longer than std::string's inline (SSO) buffer lives on the heap.
 constexpr std::string_view kLongDefault = "it's a default longer than any inline string buffer";
@@ -291,6 +309,10 @@ TYPED_TEST(ColumnDefaultAlterTest, RowInsertedWithoutColumnGetsLongTextDefault) 
 TEST(ColumnDefaultSchema, Unsigned64Defaults) {
     const std::string& largest = SchemaStatement<SignedStorageLargestDefaultModel>::create_table_sql();
     EXPECT_NE(largest.find(R"("amount" INTEGER NOT NULL DEFAULT 9223372036854775807)"), std::string::npos) << largest;
+    const std::string& flag = SchemaStatement<EnumLargestDefaultModel>::create_table_sql();
+    EXPECT_NE(flag.find(R"("flag" INTEGER NOT NULL DEFAULT 9223372036854775807)"), std::string::npos) << flag;
+    const std::string& optional = SchemaStatement<EnumOptionalDefaultModel>::create_table_sql();
+    EXPECT_EQ(optional.find("DEFAULT"), std::string::npos) << optional;
     const std::string& raw = SchemaStatement<RawBitsDefaultModel>::create_table_sql();
     EXPECT_NE(raw.find(R"("bits" INTEGER NOT NULL DEFAULT -1)"), std::string::npos) << raw;
 }

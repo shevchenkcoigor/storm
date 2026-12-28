@@ -374,11 +374,12 @@ export namespace storm::orm::schema {
         template <typename Owner>
         constexpr bool owner_constexpr_constructible = requires { typename std::bool_constant<(Owner{}, true)>; };
 
-        // False when Member's DEFAULT would be an unsigned 64-bit value above INT64_MAX: the clause is
-        // a signed number, so UINT64_MAX was emitted as DEFAULT -1 (#1051). Storing those bits is what
-        // raw_bits means, a full_unsigned column has no DEFAULT, and neither has a column-level primary key.
+        // False when Member's DEFAULT would be an unsigned 64-bit value, or an enum over one (#1103), above
+        // INT64_MAX: the clause is a signed number, so UINT64_MAX was emitted as DEFAULT -1 (#1051). Storing those bits
+        // is what raw_bits means, a full_unsigned column has no DEFAULT, and neither has a column-level primary key.
         template <typename Owner, std::meta::info Member> consteval auto default_fits_column() -> bool {
-            if constexpr (!storm::meta::is_unsigned64_member(Member) || storm::meta::has_raw_bits_attr(Member) ||
+            using FieldType = std::remove_cvref_t<typename[:std::meta::type_of(Member):]>;
+            if constexpr (!utilities::can_exceed_int64<FieldType>() || storm::meta::has_raw_bits_attr(Member) ||
                           storm::meta::has_full_unsigned_attr(Member) ||
                           (storm::meta::is_primary_member(Member) && !storm::meta::is_primary_part_member(Member)) ||
                           !std::meta::has_default_member_initializer(Member) || !owner_constexpr_constructible<Owner>) {
