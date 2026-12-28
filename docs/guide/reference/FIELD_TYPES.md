@@ -566,6 +566,70 @@ there is nothing for `RETURNING` to echo back.
 > `CREATE TABLE` DDL, UPDATE/DELETE by key (#501), INSERT by key (#502), and upsert
 > `ON CONFLICT` targets (#503). Composite foreign keys / JOIN (#504) is still open.
 
+### UUID Spelling (#922)
+
+`storm::UUID` accepts a UUID with or without `{braces}`, in any hex case, with hyphens at any position
+or none. The database always gets one **canonical** spelling: lower case, `8-4-4-4-12`, no braces.
+Every UUID bind writes it — INSERT, UPDATE, upsert, keys, foreign keys and `where()`/`having()`
+operands — so SQLite (`TEXT`) behaves like PostgreSQL (`UUID`):
+
+```cpp
+storm::UUID id{"{ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF}"};
+qs.insert(User{.id = id, .name = "Alice"}).execute();     // stores abcdefab-cdef-4abc-8def-abcdefabcdef
+qs.where(fields::User.id == "abcdefabcdef4abc8defabcdefabcdef").select().execute();  // finds Alice
+```
+
+- **The object you pass in is not changed**: `id.value` keeps your spelling. A row read back holds the
+  canonical one, so compare `storm::UUID` objects, not their `.value` strings: `==` and `std::hash`
+  ignore the spelling. Comparing a `storm::UUID` with a `std::string_view` still compares text.
+- `storm::UUID::canonical(text)` returns the canonical spelling as a `std::array<char, 36>`, or `std::nullopt` for text that is not a UUID.
+- Text that is not a UUID is still a bind error (`Invalid UUID format: '...'`).
+- **Raw SQL on SQLite is not covered**: write the canonical spelling yourself, for example in a junction row
+  or a `like()` pattern.
+
+**BREAKING for an existing SQLite database** with UUIDs in another spelling: they used to be stored as
+written, and a Storm query, UPDATE, DELETE or foreign key no longer matches them. PostgreSQL databases need
+nothing. Rewrite each UUID column once, key and foreign-key columns together. **Back up the database file first.**
+
+1. In every key or unique UUID column, look for two spellings of one UUID (for a composite key, add its other
+   columns to the `GROUP BY`):
+
+   ```sql
+   SELECT lower(replace(replace(replace("id", '-', ''), '{', ''), '}', '')) AS h, count(*), group_concat("id", ' ')
+   FROM "user" GROUP BY h HAVING count(*) > 1;
+   ```
+
+   Merge each pair before going on: point the child and junction rows at the key you keep, then delete the
+   other row. Deleting first loses the children or leaves them without a parent. If a junction already links the kept key to
+   the same row, delete the second link instead of repointing it.
+
+   ```sql
+   UPDATE "message" SET "sender_id" = '<kept spelling>' WHERE "sender_id" = '<other spelling>';
+   DELETE FROM "user" WHERE "id" = '<other spelling>';
+   ```
+
+2. Save this as `uuid.sql`, with one `UPDATE` per UUID column, foreign-key and junction columns included, and run
+   `sqlite3 app.db < uuid.sql`:
+
+   ```sql
+   .bail on
+   PRAGMA foreign_keys = OFF;
+   CREATE TEMP TABLE broken_foreign_keys (n INTEGER CHECK (n = 0));
+   BEGIN;
+   UPDATE "user" SET "id" = (
+       SELECT substr(h, 1, 8) || '-' || substr(h, 9, 4) || '-' || substr(h, 13, 4) || '-' || substr(h, 17, 4) || '-' || substr(h, 21)
+       FROM (SELECT lower(replace(replace(replace("id", '-', ''), '{', ''), '}', '')) AS h)
+   ) WHERE length(replace(replace(replace("id", '-', ''), '{', ''), '}', '')) = 32;
+   -- ... the same UPDATE for "message"."sender_id" and every other UUID column ...
+   INSERT INTO broken_foreign_keys SELECT count(*) FROM pragma_foreign_key_check; -- fails unless there are none
+   COMMIT;
+   ```
+
+`.bail on` stops at the first error, before `COMMIT`, and closing the database then rolls everything back. It is
+a command of the `sqlite3` shell and has no effect on statements typed at its prompt, so run the file as shown.
+Anywhere else, `ROLLBACK` on any error: committing after a failed `UPDATE` leaves child rows pointing at the wrong
+parent. The `length` condition skips `NULL` and text that cannot be a UUID (not 32 characters without hyphens and braces).
+
 ### UUID Primary Keys (#507)
 
 Storm supports `storm::UUID` as a primary key. UUID PKs are **always client-generated** — Storm does not auto-generate them at the database level (unlike integer `AUTOINCREMENT`/`IDENTITY`).

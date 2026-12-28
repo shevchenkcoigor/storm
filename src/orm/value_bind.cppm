@@ -45,7 +45,8 @@ export namespace storm::orm::utilities {
         return std::mt19937{seed};
     }
 
-    // UUID type — thin wrapper for RFC 4122 UUID strings stored as TEXT in SQLite
+    // UUID type — thin wrapper for RFC 4122 UUID strings stored as TEXT in SQLite. `value` keeps the
+    // caller's spelling; a bind writes canonical(), and == and std::hash compare the UUID itself (#922).
     struct UUID {
         std::string value;
 
@@ -54,7 +55,14 @@ export namespace storm::orm::utilities {
         explicit UUID(const char* v) : value(v) {}
         explicit UUID(std::string_view v) : value(v) {}
 
-        auto operator==(const UUID&) const -> bool = default;
+        // Two spellings of one UUID are equal; text that is not a UUID equals only itself.
+        auto operator==(const UUID& other) const noexcept -> bool {
+            if (value == other.value) {
+                return true;
+            }
+            const auto parsed = uuids::uuid::from_string(value);
+            return parsed.has_value() && parsed == uuids::uuid::from_string(other.value);
+        }
         // Intentionally IMPLICIT (C.164, #454): is_text_source_v routes UUID to the
         // text-bind path via is_convertible_v<UUID, string_view>; explicit breaks it.
         operator std::string_view() const noexcept {
@@ -64,6 +72,28 @@ export namespace storm::orm::utilities {
         // Validate UUID using stduuid library (checks RFC 4122 compliance)
         [[nodiscard]] static auto is_valid(std::string_view sv) -> bool {
             return uuids::uuid::from_string(sv).has_value();
+        }
+
+        // The one spelling written to the database: lower case, 8-4-4-4-12, no braces — what PostgreSQL's
+        // uuid type returns. from_string also takes {braces}, upper case and hyphens anywhere or nowhere.
+        // nullopt when `sv` is not a UUID. A stack buffer, not uuids::to_string: this runs on every bind.
+        [[nodiscard]] static auto canonical(std::string_view sv) noexcept -> std::optional<std::array<char, 36>> {
+            const auto parsed = uuids::uuid::from_string(sv);
+            if (!parsed) {
+                return std::nullopt;
+            }
+            constexpr std::string_view HEX = "0123456789abcdef";
+            std::array<char, 36>       text{};
+            std::size_t                pos = 0;
+            for (const std::byte byte : parsed->as_bytes()) {
+                if (pos == 8 || pos == 13 || pos == 18 || pos == 23) {
+                    text[pos++] = '-';
+                }
+                const auto bits = std::to_integer<std::size_t>(byte);
+                text[pos++]     = HEX[bits >> 4U];
+                text[pos++]     = HEX[bits & 0xFU];
+            }
+            return text;
         }
 
         // Generate a random RFC 4122 v4 UUID using stduuid
@@ -411,17 +441,19 @@ export namespace storm::orm::utilities {
         }
     }
 
-    // Helper: validate UUID format. Returns error if invalid, otherwise binds the text.
+    // Helper: validate UUID format. Returns error if invalid, otherwise binds the canonical spelling,
+    // so SQLite's TEXT compare sees one value per UUID (#922). Every UUID bind ends here.
     template <typename StmtType, typename ErrorType>
     [[nodiscard]] auto validate_and_bind_uuid_text(StmtType& stmt, int param_index, std::string_view uuid_value)
             -> std::expected<void, ErrorType> {
-        if (!UUID::is_valid(uuid_value)) {
+        const auto canonical = UUID::canonical(uuid_value);
+        if (!canonical) {
             std::string message{"Invalid UUID format: '"};
             message += uuid_value;
             message += '\'';
             return std::unexpected(ErrorType{-1, std::move(message)});
         }
-        return stmt.bind_text(param_index, uuid_value);
+        return stmt.bind_text(param_index, std::string_view{canonical->data(), canonical->size()});
     }
 
     // UUID bind: auto-generate if empty, validate if provided. Pulled out so the top-level
@@ -551,11 +583,11 @@ export namespace storm::orm::utilities {
 
 } // namespace storm::orm::utilities
 
-// Hash specialization for UUID to enable unordered_map<UUID, T*>
-// LCOV_EXCL_START — used by m2m stitch maps at runtime in integration tests, not direct unit coverage
+// Hash specialization for UUID to enable unordered_map<UUID, T*>. Hashes the parsed UUID, so values
+// equal under operator== hash alike whatever their spelling (#922).
 template <> struct std::hash<storm::orm::utilities::UUID> {
     [[nodiscard]] auto operator()(const storm::orm::utilities::UUID& uuid) const noexcept -> std::size_t {
-        return std::hash<std::string_view>{}(uuid.value);
+        const auto parsed = uuids::uuid::from_string(uuid.value);
+        return parsed ? std::hash<uuids::uuid>{}(*parsed) : std::hash<std::string_view>{}(uuid.value);
     }
 };
-// LCOV_EXCL_STOP

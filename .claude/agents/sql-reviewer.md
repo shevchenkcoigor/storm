@@ -75,6 +75,7 @@ Walk the changed clause against the enumerable SQLite/PostgreSQL differences. Mo
 - `LIMIT ALL` (PG) vs `LIMIT -1` (SQLite)
 - `NULLS FIRST` / `NULLS LAST` ordering
 - `VARCHAR(N)` (PG, `max_length<N>`) vs `TEXT ... CHECK(length(col) <= N)` (SQLite)
+- `UUID` (PG) vs `TEXT` (SQLite): every UUID value must be bound through `utilities::validate_and_bind_uuid_text`, which writes the canonical spelling (#922); a raw `bind_text` of `UUID::value` compares by spelling on SQLite only
 - `NUMERIC(20,0)` (PG, `full_unsigned`) vs zero-padded 20-char `TEXT` (SQLite) — lexicographic order must equal numeric order
 - An unsigned 64-bit value above `INT64_MAX` must never reach `bind_int64` as a negative number, except for a `raw_bits` member (#1051): check that a new bind site passes the member through `BaseStatement::bindable<Member>()` rather than casting it to `int64_t` itself
 - `GENERATED ... AS IDENTITY` (PG) vs `AUTOINCREMENT` (SQLite)

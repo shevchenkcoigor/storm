@@ -153,6 +153,47 @@ TEST(UtilitiesModules, ValueBindExposesUuidAndItsHash) {
     EXPECT_EQ(by_uuid.at(UUID{generated.value}), 7);
 }
 
+// #922: canonical() formats the parsed bytes itself. The literal holds every hex digit as the high and
+// as the low half of a byte; generate() gets its text from uuids::to_string, an independent formatter.
+TEST(UtilitiesModules, UuidCanonicalFormatsEveryDigitAndPosition) {
+    static_assert(noexcept(UUID::canonical(std::string_view{})));
+    const auto canonical = [](std::string_view text) {
+        return UUID::canonical(text).transform([](const auto& chars) {
+            return std::string(chars.begin(), chars.end());
+        });
+    };
+    EXPECT_EQ(canonical("{0123456789ABCDEFFEDCBA9876543210}"), "01234567-89ab-cdef-fedc-ba9876543210");
+    for (int i = 0; i < 100; ++i) {
+        const UUID generated = UUID::generate();
+        EXPECT_EQ(canonical(generated.value), generated.value);
+    }
+    EXPECT_FALSE(canonical("not-a-uuid").has_value());
+    EXPECT_FALSE(canonical("").has_value());
+}
+
+// #922: equality and the hash follow the UUID, not its spelling; text that is not a UUID keeps
+// comparing as text.
+TEST(UtilitiesModules, UuidEqualityAndHashIgnoreTheSpelling) {
+    const UUID canonical{"abcdefab-cdef-4abc-8def-abcdefabcdef"};
+    for (const std::string_view spelling :
+         {"ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF",
+          "{abcdefab-cdef-4abc-8def-abcdefabcdef}",
+          "abcdefabcdef4abc8defabcdefabcdef",
+          "ab-cdefabcdef4abc8defabcdefabcd-ef"}) {
+        EXPECT_TRUE(canonical == UUID{spelling}) << spelling;
+        EXPECT_EQ(std::hash<UUID>{}(canonical), std::hash<UUID>{}(UUID{spelling})) << spelling;
+    }
+    EXPECT_FALSE(canonical == UUID{"abcdefab-cdef-4abc-8def-abcdefabcdee"});
+    EXPECT_FALSE(canonical == UUID{"not-a-uuid"});
+    EXPECT_FALSE(UUID{"not-a-uuid"} == canonical);
+    EXPECT_FALSE(canonical == UUID{});
+
+    EXPECT_TRUE(UUID{} == UUID{});
+    EXPECT_TRUE(UUID{"not-a-uuid"} == UUID{"not-a-uuid"});
+    EXPECT_FALSE(UUID{"not-a-uuid"} == UUID{"NOT-A-UUID"});
+    EXPECT_EQ(std::hash<UUID>{}(UUID{"not-a-uuid"}), std::hash<UUID>{}(UUID{"not-a-uuid"}));
+}
+
 // #921: with one 32-bit seed word there were only 2^32 UUID sequences. Every word up to the
 // engine's full state must reach the seed, so changing any one of them changes the engine.
 TEST(UtilitiesModules, UuidEngineSeedDependsOnAFullStateOfDeviceWords) {

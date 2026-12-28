@@ -635,6 +635,13 @@ an integer column for an integer `rep`, `REAL`/`DOUBLE PRECISION` (the column of
 whose counts might not fit (`long double`, unsigned 64-bit) is a compile error: `ModelDurationRepValid<T>` on
 the `BaseStatement` constraint list. NaN is as in a `double` field: `NULL` on SQLite, stored on PostgreSQL.
 
+**UUID spelling (#922, BREAKING for SQLite data)**: every `storm::UUID` bind ends in `validate_and_bind_uuid_text`
+(`value_bind.cppm`), which binds `UUID::canonical(text)`: lower case, 8-4-4-4-12, no braces. Before, SQLite stored the
+caller's spelling, so two spellings of one UUID were two values. The caller's object is not changed (`UUID::value`
+keeps its text); `UUID::operator==` and `std::hash<UUID>` compare the parsed UUID. Rows already stored in another
+spelling no longer match on SQLite; the one-time `UPDATE` is in
+[FIELD_TYPES.md](docs/guide/reference/FIELD_TYPES.md#uuid-spelling-922).
+
 **Bounded text length (`max_length<N>`) (#493)**: `[[= storm::max_length<50>]] std::string name` bounds a
 text column's length, **DB-enforced on every write path** — PG emits `VARCHAR(N)`, SQLite emits
 `TEXT ... CHECK(length(col) <= N)` (both genuinely enforce; unlike Django/SQLAlchemy, whose `varchar(N)`

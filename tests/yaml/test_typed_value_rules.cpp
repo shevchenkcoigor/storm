@@ -124,8 +124,8 @@ namespace {
     static_assert(ValueFits<Int32, kInt100k> && !ValueFits<Int32, kInt64Big>);
     static_assert(ValueFits<std::optional<Millis>, kInt64Big>);
 
-    // UUID: lower-case hex only. storm::UUID keeps its text verbatim, so an upper-case literal would
-    // not match a stored lower-case UUID on SQLite (TEXT compare) and would not round-trip on PG.
+    // UUID: lower-case hex only, the canonical spelling both backends store and return. storm::UUID
+    // takes any spelling (#922), a YAML literal is written one way.
     constexpr auto kUuidLower = where_case("uuid_field", "==", R"("550e8400-e29b-41d4-a716-446655440000")");
     constexpr auto kUuidUpper = where_case("uuid_field", "==", R"("550E8400-E29B-41D4-A716-446655440000")");
     constexpr auto kUuidMixed = where_case("uuid_field", "==", R"("550e8400-E29b-41d4-a716-446655440000")");

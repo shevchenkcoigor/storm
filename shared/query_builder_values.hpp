@@ -39,8 +39,8 @@ namespace storm::orm::query_builder {
         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     }
 
-    // storm::UUID keeps its text verbatim, so one spelling is accepted: a stored lower-case UUID is never
-    // matched by an upper-case literal on SQLite (TEXT compare), and PostgreSQL returns lower case (#853).
+    // A UUID literal is written one way, the canonical lower-case form both backends store and return
+    // (#853, #922). storm::UUID itself takes any spelling.
     consteval auto is_lower_hex_digit(char c) -> bool {
         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
     }
