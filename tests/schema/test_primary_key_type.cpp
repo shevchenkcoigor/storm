@@ -75,6 +75,10 @@ namespace {
     struct PkUint64SignedStorage {
         [[ = primary, = signed_storage ]] std::uint64_t id{};
     };
+    // raw_bits uses the same int64 path (#1051).
+    struct PkUint64RawBits {
+        [[ = primary, = storm::raw_bits ]] std::uint64_t id{};
+    };
 
     // ---- Rejected: bool ----
     struct PkBool {
@@ -283,6 +287,7 @@ static_assert(PrimaryKeyType<PkInt32>, "std::int32_t PK must be accepted");
 static_assert(PrimaryKeyType<PkInt64>, "std::int64_t PK must be accepted");
 static_assert(PrimaryKeyType<PkPrimaryAutoincrement>, "primary_autoincrement int PK must be accepted");
 static_assert(PrimaryKeyType<PkUint64SignedStorage>, "uint64_t PK annotated signed_storage must be accepted");
+static_assert(PrimaryKeyType<PkUint64RawBits>, "uint64_t PK annotated raw_bits must be accepted");
 
 static_assert(!PrimaryKeyType<PkBool>, "bool PK must be rejected");
 static_assert(!PrimaryKeyType<PkChar>, "char PK must be rejected");

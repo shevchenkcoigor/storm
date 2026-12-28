@@ -43,6 +43,8 @@ export namespace storm::orm::where {
         ValueType   value_;
         // Owning model (#785); see ColumnQualifier. Empty for a hand-built node.
         std::string_view owner_;
+        // An operand was above INT64_MAX (#1051); read only by fails_int64_range.
+        bool exceeds_int64_ = false;
 
         [[nodiscard]] __attribute__((always_inline)) auto to_sql() const -> std::string {
             return to_sql_with_column(field_name_);
@@ -124,6 +126,8 @@ export namespace storm::orm::where {
         ValueType   max_val_;
         // Owning model (#785); see ColumnQualifier. Empty for a hand-built node.
         std::string_view owner_;
+        // An operand was above INT64_MAX (#1051); read only by fails_int64_range.
+        bool exceeds_int64_ = false;
 
         [[nodiscard]] __attribute__((always_inline)) auto to_sql() const -> std::string {
             return to_sql_with_column(field_name_);
@@ -150,6 +154,8 @@ export namespace storm::orm::where {
         std::vector<ValueType> values_;
         // Owning model (#785); see ColumnQualifier. Empty for a hand-built node.
         std::string_view owner_;
+        // An operand was above INT64_MAX (#1051); read only by fails_int64_range.
+        bool exceeds_int64_ = false;
 
         [[nodiscard]] __attribute__((always_inline)) auto to_sql() const -> std::string {
             return to_sql_with_column(field_name_);
@@ -183,6 +189,19 @@ export namespace storm::orm::where {
             return {};
         }
     };
+
+    // True for a node holding an operand that does not fit int64_t (#1051). Constant false for the
+    // other nodes, so they cost nothing. InExpression<int> is here because in() converts each value to
+    // the column's type: UINT64_MAX would become the int -1.
+    template <typename Node> [[nodiscard]] constexpr auto fails_int64_range(const Node& node) noexcept -> bool {
+        if constexpr (std::same_as<Node, ComparisonExpr<std::int64_t>> ||
+                      std::same_as<Node, BetweenExpr<std::int64_t>> || std::same_as<Node, InExpression<std::int64_t>> ||
+                      std::same_as<Node, InExpression<int>>) {
+            return node.exceeds_int64_;
+        } else {
+            return false;
+        }
+    }
 
     // Logical expression: expr1 AND expr2 / expr1 OR expr2 / NOT expr2
     struct LogicalExpr {
@@ -330,6 +349,9 @@ export namespace storm::orm::where {
                         }
                         return bind_params_direct<StmtType, ErrorType>(*node.right, stmt_ptr, param_index);
                     } else {
+                        if (fails_int64_range(node)) [[unlikely]] {
+                            return utilities::exceeds_int64_error<ErrorType>();
+                        }
                         return node
                                 .template bind_impl<StmtType, ErrorType>(static_cast<StmtType*>(stmt_ptr), param_index);
                     }
@@ -407,17 +429,22 @@ export namespace storm::orm::where {
     template <std::meta::info MemberInfo, typename V>
     [[nodiscard]] auto make_comparison_expr(const std::string& field_name, CompOp op, V&& value, std::string_view owner)
             -> Expr {
-        auto stored = normalize_member_operand<MemberInfo>(std::forward<V>(value));
+        const bool exceeds_int64 = operand_exceeds_int64<MemberInfo>(value);
+        auto       stored        = normalize_member_operand<MemberInfo>(std::forward<V>(value));
         return Expr(
                 std::make_shared<ExpressionVariant>(ComparisonExpr<decltype(stored)>{
-                        .field_name_ = std::move(field_name), .op_ = op, .value_ = std::move(stored), .owner_ = owner
+                        .field_name_    = std::move(field_name),
+                        .op_            = op,
+                        .value_         = std::move(stored),
+                        .owner_         = owner,
+                        .exceeds_int64_ = exceeds_int64
                 })
         );
     }
 
     // Build a LikeExpr for `field_name LIKE pattern`. Shared by Field::like and
-    // CollatedField::like so the two bodies cannot drift (same rationale as make_in_expr's
-    // #578 note).
+    // CollatedField::like so the two bodies cannot drift (same rationale as
+    // make_member_in_expr's #578 note).
     [[nodiscard]] inline auto make_like_expr(
             std::string field_name, std::string pattern, std::string_view owner, LikeKind kind = LikeKind::Pattern
     ) -> Expr {
@@ -445,48 +472,17 @@ export namespace storm::orm::where {
     template <std::meta::info MemberInfo, typename V>
     [[nodiscard]] auto
     make_between_expr(const std::string& field_name, V&& min_val, V&& max_val, std::string_view owner) -> Expr {
+        const bool exceeds_int64 =
+                operand_exceeds_int64<MemberInfo>(min_val) || operand_exceeds_int64<MemberInfo>(max_val);
         auto stored_min = normalize_member_operand<MemberInfo>(std::forward<V>(min_val));
         auto stored_max = normalize_member_operand<MemberInfo>(std::forward<V>(max_val));
         return Expr(
                 std::make_shared<ExpressionVariant>(BetweenExpr<decltype(stored_min)>{
-                        .field_name_ = std::move(field_name),
-                        .min_val_    = std::move(stored_min),
-                        .max_val_    = std::move(stored_max),
-                        .owner_      = owner
-                })
-        );
-    }
-
-    // Build a value-owning InExpression from a value pack constructed to TargetType, each element
-    // routed through normalize_operand so the stored element type matches an existing variant arm
-    // for folding categories — enums and narrow/unsigned ints fold to int/int64_t, text to
-    // std::string (#407, same rules as make_comparison_expr). Shared by Field::in and
-    // CollatedField::in so the two bodies cannot drift the way they did for #578: CollatedField::in
-    // used to construct InExpression<FieldType> directly, naming a variant arm that does not exist
-    // for a folding FieldType.
-    //
-    // static_cast, not TargetType{...} (#610): the requires-clause checks constructible_from,
-    // which is direct-init semantics, but a braced TargetType{value} is LIST-init and hard-errors
-    // on a narrowing conversion the constraint already accepted — e.g. an int64_t insert() id
-    // passed to .in() on an int-PK FK member. static_cast<TargetType>(value) is direct-init too,
-    // so the body now matches what the requires-clause actually checked — same truncate-on-
-    // overflow tradeoff as a plain `int x = some_int64;` assignment elsewhere in the codebase,
-    // not a new risk class.
-    template <typename TargetType, typename... Values>
-        requires(std::constructible_from<TargetType, Values> && ...)
-    [[nodiscard]] auto make_in_expr(const std::string& field_name, std::string_view owner, Values&&... values) -> Expr {
-        using StoredType = decltype(normalize_operand(std::declval<TargetType>()));
-        // Also checked HERE, not only in in()'s requires-clause: this function is exported, so a
-        // direct make_in_expr<std::vector<std::byte>>(...) would otherwise still hard-error below.
-        static_assert(
-                std::is_constructible_v<ExpressionVariant, InExpression<StoredType>>,
-                "no InExpression arm exists for this target type — see InStorableTarget"
-        );
-        return Expr(
-                std::make_shared<ExpressionVariant>(InExpression<StoredType>{
-                        .field_name_ = std::move(field_name),
-                        .values_     = {normalize_operand(static_cast<TargetType>(std::forward<Values>(values)))...},
-                        .owner_      = owner
+                        .field_name_    = std::move(field_name),
+                        .min_val_       = std::move(stored_min),
+                        .max_val_       = std::move(stored_max),
+                        .owner_         = owner,
+                        .exceeds_int64_ = exceeds_int64
                 })
         );
     }
@@ -494,8 +490,20 @@ export namespace storm::orm::where {
     // The IN expression of MemberInfo's column — shared by Field::in and CollatedField::in. A
     // full_unsigned column (#924) binds each value as its stored text, the same form
     // make_comparison_expr gives a single operand (InOperandFor has already required an unsigned
-    // integer, so the uint64_t conversion is lossless); every other column goes through
-    // make_in_expr against its InTargetType.
+    // integer, so the uint64_t conversion is lossless).
+    //
+    // Every other column constructs each value as its InTargetType and routes it through
+    // normalize_operand, so the stored element type matches an existing variant arm for folding
+    // categories: enums and narrow/unsigned ints fold to int/int64_t, text to std::string (#407, same
+    // rules as make_comparison_expr). One body for both callers: CollatedField::in used to construct
+    // InExpression<FieldType> directly, naming a variant arm that does not exist for a folding
+    // FieldType (#578).
+    //
+    // static_cast, not TargetType{...} (#610): in()'s requires-clause checks constructible_from,
+    // which is direct-init semantics, but a braced TargetType{value} is LIST-init and hard-errors on a
+    // narrowing conversion the constraint already accepted, e.g. an int64_t insert() id passed to
+    // .in() on an int-PK FK member. A signed value that does not fit is therefore truncated, as in
+    // `int x = some_int64;`; an unsigned one above INT64_MAX is an error (#1051).
     template <std::meta::info MemberInfo, typename... Values>
     [[nodiscard]] auto make_member_in_expr(const std::string& field_name, std::string_view owner, Values&&... values)
             -> Expr {
@@ -508,7 +516,25 @@ export namespace storm::orm::where {
                     })
             );
         } else {
-            return make_in_expr<InTargetType<MemberInfo>>(field_name, owner, std::forward<Values>(values)...);
+            // Asked of the operands as given: after the conversion to a narrower or floating target
+            // there is nothing left to check.
+            const bool exceeds_int64 = (operand_exceeds_int64<MemberInfo>(values) || ...);
+            using TargetType         = InTargetType<MemberInfo>;
+            using StoredType         = decltype(normalize_operand(std::declval<TargetType>()));
+            // Also checked HERE, not only in in()'s requires-clause: this function is exported, so a
+            // direct call for a BLOB member would otherwise still hard-error below.
+            static_assert(
+                    std::is_constructible_v<ExpressionVariant, InExpression<StoredType>>,
+                    "no InExpression arm exists for this target type — see InStorableTarget"
+            );
+            return Expr(
+                    std::make_shared<ExpressionVariant>(InExpression<StoredType>{
+                            .field_name_ = field_name,
+                            .values_ = {normalize_operand(static_cast<TargetType>(std::forward<Values>(values)))...},
+                            .owner_  = owner,
+                            .exceeds_int64_ = exceeds_int64
+                    })
+            );
         }
     }
 

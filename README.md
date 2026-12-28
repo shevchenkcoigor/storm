@@ -303,7 +303,9 @@ Everything else in this README behaves the same on both backends.
 
 `int`, `int64_t`, `double`, `float`, `bool`, `std::string`, `std::string_view`, `std::optional<T>`,
 `std::vector<uint8_t>` (BLOB), `storm::UUID`, enums, `std::chrono` time points and durations.
-A 64-bit unsigned field must say how it is stored: `signed_storage` or `full_unsigned`.
+A 64-bit unsigned field must say how it is stored: `signed_storage`
+(up to `INT64_MAX`, a larger value is an error), `full_unsigned` (full range) or `raw_bits` (hashes: any bits,
+equality only).
 
 Mapping tables: [Field types](docs/guide/reference/FIELD_TYPES.md).
 

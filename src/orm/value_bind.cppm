@@ -236,6 +236,27 @@ export namespace storm::orm::utilities {
 
     template <typename T> constexpr bool is_integer_source_v = is_int_source_v<T> || is_int64_source_v<T>;
 
+    // True for an unsigned 64-bit value above INT64_MAX: bound as int64_t it becomes a negative
+    // number (#1051). Constant false for every other type.
+    template <typename T> [[nodiscard]] constexpr auto exceeds_int64([[maybe_unused]] const T& value) noexcept -> bool {
+        if constexpr (std::unsigned_integral<T> && sizeof(T) >= sizeof(std::int64_t)) {
+            return value > static_cast<T>(std::numeric_limits<std::int64_t>::max());
+        } else {
+            return false;
+        }
+    }
+
+    // The error of a write or a comparison with such a value, whatever the column's type. ErrorType copies the text
+    // into its own buffer.
+    template <typename ErrorType>
+    [[nodiscard]] __attribute__((cold, noinline)) auto exceeds_int64_error() noexcept -> std::unexpected<ErrorType> {
+        return std::unexpected(
+                ErrorType{
+                        -1, "unsigned value above INT64_MAX (9223372036854775807) does not fit a signed 64-bit integer"
+                }
+        );
+    }
+
     // An enum is stored 64-bit when its underlying type's range does not fit int: anything wider
     // than int, and a 32-bit UNSIGNED type (uint32_t, char32_t), whose values above INT_MAX a
     // 32-bit bind wraps negative — the #729 rule for unsigned int, applied to enums (#973).
@@ -260,6 +281,9 @@ export namespace storm::orm::utilities {
     template <typename T, typename StmtType, typename ErrorType>
     [[nodiscard]] auto bind_int_like(StmtType& stmt, int param_index, T value) -> std::expected<void, ErrorType> {
         if constexpr (is_int64_source_v<T>) {
+            if (exceeds_int64(value)) [[unlikely]] {
+                return exceeds_int64_error<ErrorType>();
+            }
             return stmt.bind_int64(param_index, static_cast<std::int64_t>(value));
         } else {
             static_assert(is_int_source_v<T>, "bind_int_like: caller must pre-check storage class");

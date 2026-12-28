@@ -83,6 +83,8 @@ of hard-erroring inside the variant construction, and adding an arm needs no cha
 |---|---|---|---|
 | `int`, `int64_t`, `long`, `long long` | ✅ | all 6, `BETWEEN`, `IN` | |
 | `short`, `unsigned` (`short`/`int`/`long`/…), `char`, `signed`/`unsigned char` | ✅ | all 6, `BETWEEN`, `IN` | Fold to `int` / `int64_t` (like enums) |
+| `std::uint64_t` with `[[= storm::signed_storage]]` | ✅ | all 6, `BETWEEN`, `IN` | An unsigned operand above `INT64_MAX` is a run-time error (#1051), see [Operand types](#operand-types) |
+| `std::uint64_t` with `[[= storm::raw_bits]]` | ✅ | all 6, `BETWEEN`, `IN` | `==`, `!=` and `IN` compare the full 64 bits; ordering and `BETWEEN` compare the stored signed number, so a value above `INT64_MAX` is negative (#1051) |
 | `std::uint64_t` with `[[= storm::full_unsigned]]` | ✅ | all 6, `BETWEEN`, `IN` | The operand is bound as the column's stored text — 20 digits, zero-padded — so it compares as the stored number on both backends across the full `0 .. 2⁶⁴−1` range (#924; before, it was folded to `int64_t` and bound as an INTEGER, which never matched SQLite's TEXT and wrapped above `INT64_MAX`). **The operand must be an unsigned integer** (`5U`, `std::uint64_t{5}`, …): a signed one (`5`), floating, text or `bool` operand is rejected at compile time, because a negative value has no stored form. Applies to `HAVING` too |
 | `double`, `float` | ✅ | all 6, `BETWEEN`, `IN` | |
 | `bool` | ✅ | `==`, `!=`, `IN` | **The operand must be spelled `bool`** for `==`/`!=` and `IN` (also in `HAVING`, on `std::optional<bool>` and after `.collate()`), because `bool` is constructible from almost any scalar or pointer. Ordering and `BETWEEN` are rejected at compile time (#997). **BREAKING** (#658): `is_active == "yes"` and `is_active == 1` used to compile, and `== "yes"` returned no rows on SQLite but `true` rows on PostgreSQL. Write `== true` / `== false`; `== std::nullopt` on a nullable column is still `IS NULL`. `IN` (#625) binds from a `std::vector<bool>`, so `InExpression::bind_impl` iterates by `const ValueType&` |
@@ -168,6 +170,13 @@ PostgreSQL and nothing on SQLite. To migrate:
 
 - text on a date/time column: pass the value (`on_date == year_month_day{…}`, not `== "2024-04-01"`);
 - an integer on a `duration` column: state the unit (`elapsed == 5s`, not `== 5`).
+
+**BREAKING** (#1051): an unsigned 64-bit operand above `INT64_MAX` is an error when the query runs,
+on every column except a `full_unsigned` or `raw_bits` one (or a foreign key to a `raw_bits` key). It used
+to be bound as a negative number, so `signed_num == UINT64_MAX` matched the rows holding `-1`. This
+includes `in()` on an integer column of any width, and on a foreign key to one. The one exception is
+`in()` on a floating column, which converts the value to that floating type. `in()` still cuts a value
+within the `int64_t` range that does not fit a narrower column (#610).
 
 Both bounds of `between()` have the same type: `elapsed.between(1min, 2min)`, not `between(30s, 2min)`.
 

@@ -2070,85 +2070,56 @@ TEST(PgDialectTypesSchemaTest, OptionalSpecialTypesSqliteUnchanged) {
             << "SQLite should use INTEGER for opt bool: " << sql;
 }
 
-// ===== 64-BIT UNSIGNED SIGNED-STORAGE CAVEAT TESTS (#419) =====
+// ===== 64-BIT UNSIGNED SIGNED-STORAGE TESTS (#419, #1051) =====
 //
-// uint64_t / unsigned long / unsigned long long are bound and stored as a signed
-// int64 (SQLite has no unsigned integer; PostgreSQL maps them to BIGINT, also
-// signed). For values <= INT64_MAX everything is exact. For values > INT64_MAX the
-// value wraps to a negative int64 on write. It still round-trips for EQUALITY
-// (the read casts the signed bits back to unsigned), but:
-//   1. ORDER BY / range comparisons sort by the signed reinterpretation, so a huge
-//      uint64 (>= 2^63) sorts *before* a small one.
-//   2. Any external reader (raw SQL, BI tool) sees the negative signed value.
-// These tests PIN that behavior so it is intentional, not accidental. See
-// docs/reference/FIELD_TYPES.md "Signed storage caveat for 64-bit unsigned types".
+// A signed_storage field is stored in a signed column (SQLite INTEGER, PostgreSQL BIGINT), so it
+// holds 0..INT64_MAX. A larger value used to be stored as a negative number; it is an error since
+// #1051. Every write path, filter and key shape, and the raw_bits opt-in to the old storage, are
+// covered in crud/test_unsigned64_storage_range.cpp.
 
 template <typename ConnType> class Uint64SignedStorageTest : public StormTestFixture<ExtendedTypes, ConnType> {};
 TYPED_TEST_SUITE(Uint64SignedStorageTest, DatabaseTypes);
 
-// A uint64 > INT64_MAX round-trips for EQUALITY: the read casts the stored signed
-// bits back to unsigned, recovering the exact value.
-TYPED_TEST(Uint64SignedStorageTest, ValueAboveInt64MaxRoundTripsForEquality) {
-    constexpr std::uint64_t            above_max = (std::uint64_t{1} << 63) + 1; // 2^63 + 1 > INT64_MAX
+TYPED_TEST(Uint64SignedStorageTest, ValueAboveInt64MaxIsError) {
+    constexpr std::uint64_t            above_max = std::uint64_t{1} << 63; // INT64_MAX + 1
     QuerySet<ExtendedTypes, TypeParam> qs;
 
     auto result = qs.insert(ExtendedTypes{.big_unsigned = above_max, .label = "above_max"}).execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_FALSE(result.has_value());
+    EXPECT_TRUE(result.error().message().contains("INT64_MAX")) << result.error().message();
 
-    auto selected = qs.select().execute();
-    ASSERT_TRUE(selected.has_value()) << selected.error().message();
-    ASSERT_EQ(selected.value().size(), 1);
-    EXPECT_EQ(selected.value().begin()->big_unsigned, above_max);
+    auto count = qs.count().execute();
+    ASSERT_TRUE(count.has_value()) << count.error().message();
+    EXPECT_EQ(count.value(), 0);
 }
 
-// The full unsigned 64-bit max also round-trips for equality.
-TYPED_TEST(Uint64SignedStorageTest, Uint64MaxRoundTripsForEquality) {
-    constexpr std::uint64_t            u64_max = std::numeric_limits<std::uint64_t>::max();
-    QuerySet<ExtendedTypes, TypeParam> qs;
-
-    auto result = qs.insert(ExtendedTypes{.big_unsigned = u64_max, .label = "u64_max"}).execute();
-    ASSERT_TRUE(result.has_value()) << result.error().message();
-
-    auto selected = qs.select().execute();
-    ASSERT_TRUE(selected.has_value()) << selected.error().message();
-    EXPECT_EQ(selected.value().begin()->big_unsigned, u64_max);
-}
-
-// DOCUMENTED TRAP: ORDER BY sorts by the SIGNED interpretation. A uint64 >= 2^63 is
-// stored as a negative int64, so it sorts BEFORE a small value — the opposite of
-// unsigned order. This is intentional given signed storage (#419).
-TYPED_TEST(Uint64SignedStorageTest, OrderBySortsBySignedInterpretation) {
-    constexpr std::uint64_t            above_max = (std::uint64_t{1} << 63) + 1; // huge: stored negative
-    constexpr std::uint64_t            small     = 1;                            // stored as +1
+TYPED_TEST(Uint64SignedStorageTest, OrderBySortsInt64MaxLast) {
+    constexpr std::uint64_t            largest = std::numeric_limits<std::int64_t>::max();
     QuerySet<ExtendedTypes, TypeParam> qs;
 
     auto result = qs.insert(std::vector<ExtendedTypes>{
-                                    {.big_unsigned = above_max, .label = "huge"},
-                                    {.big_unsigned = small, .label = "small"},
+                                    {.big_unsigned = largest, .label = "huge"},
+                                    {.big_unsigned = 1, .label = "small"},
                             })
                           .execute();
     ASSERT_TRUE(result.has_value()) << result.error().message();
 
-    // ORDER BY big_unsigned ASC. By unsigned value, "small" (1) < "huge" (2^63+1),
-    // so "small" should come first. But signed storage flips it: the huge value is
-    // a negative int64, so "huge" sorts FIRST. We pin the (wrong-for-unsigned) order.
     auto selected = qs.template order_by<fields::ExtendedTypes.big_unsigned>().select().execute();
     ASSERT_TRUE(selected.has_value()) << selected.error().message();
     ASSERT_EQ(selected.value().size(), 2);
     auto it = selected.value().begin();
-    // uint64 >= 2^63 sorts first (signed storage), not last.
-    EXPECT_EQ(it->label, "huge");
-    ++it;
     EXPECT_EQ(it->label, "small");
+    ++it;
+    EXPECT_EQ(it->label, "huge");
+    EXPECT_EQ(it->big_unsigned, largest);
 }
 
 // ===== 64-BIT UNSIGNED FULL-RANGE STORAGE TESTS (#436) =====
 //
 // full_unsigned stores an unsigned-64 field order-preservingly:
 // PostgreSQL NUMERIC(20,0), SQLite zero-padded 20-char TEXT (lexicographic ==
-// numeric order). Unlike signed_storage (#419), values > INT64_MAX both round-trip
-// AND sort correctly, and external readers see the true unsigned value.
-// signed_storage keeps today's signed BIGINT/INTEGER storage.
+// numeric order). Values > INT64_MAX both round-trip AND sort correctly, and external
+// readers see the true unsigned value; signed_storage refuses them (#1051).
 
 // --- Compile-time refusal: a bare unsigned-64 field is rejected (#436) ---
 // ModelStorageAnnotated<T> is false for a model with an un-annotated uint64 field, so
@@ -2171,6 +2142,14 @@ namespace {
     static_assert(
             !ModelStorageAnnotated<BareUint64Model>,
             "bare unsigned-64 field must NOT satisfy storm::orm::statements::ModelStorageAnnotated"
+    );
+    struct RawBitsModel {
+        [[= primary]] int                   id{};
+        [[= storm::raw_bits]] std::uint64_t value{};
+    };
+    static_assert(
+            ModelStorageAnnotated<RawBitsModel>,
+            "raw_bits uint64 field must satisfy storm::orm::statements::ModelStorageAnnotated"
     );
     static_assert(
             ModelStorageAnnotated<SignedStorageModel>,
@@ -2220,6 +2199,11 @@ TYPED_TEST(NewTypesSchemaTest, SignedStorageKeepsIntegerColumn) {
     // PostgreSQL: signed_storage uint64 stays BIGINT.
     const std::string& pg_sql = SchemaStatement<ExtendedTypes>::create_table_sql<Dialect::PostgreSQL>();
     EXPECT_NE(pg_sql.find(R"("big_unsigned" BIGINT NOT NULL)"), std::string::npos) << pg_sql;
+    // raw_bits has the same columns (#1051).
+    const auto& raw_sqlite_sql = create_table_sql<RawBitsModel>();
+    EXPECT_NE(raw_sqlite_sql.find(R"("value" INTEGER NOT NULL)"), std::string::npos) << raw_sqlite_sql;
+    const std::string& raw_pg_sql = SchemaStatement<RawBitsModel>::create_table_sql<Dialect::PostgreSQL>();
+    EXPECT_NE(raw_pg_sql.find(R"("value" BIGINT NOT NULL)"), std::string::npos) << raw_pg_sql;
 }
 
 TYPED_TEST(NewTypesSchemaTest, FullUnsignedUsesOrderPreservingColumn) {
@@ -2280,7 +2264,7 @@ TYPED_TEST(Uint64FullUnsignedTest, ZeroAndSmallValuesRoundTrip) {
 }
 
 // THE FIX: ORDER BY sorts by the TRUE unsigned value. A uint64 >= 2^63 sorts
-// AFTER a small value — the opposite of the signed_storage trap (#419).
+// AFTER a small value — raw_bits (#1051) would sort it first.
 TYPED_TEST(Uint64FullUnsignedTest, OrderBySortsByUnsignedValue) {
     constexpr std::uint64_t            above_max = (std::uint64_t{1} << 63) + 1; // huge
     constexpr std::uint64_t            small     = 1;

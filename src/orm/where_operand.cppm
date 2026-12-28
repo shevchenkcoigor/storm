@@ -139,6 +139,21 @@ export namespace storm::orm::where {
     template <std::meta::info MemberInfo, typename V>
     concept FullUnsignedOperandFor = !FullUnsignedColumn<MemberInfo> || FullUnsignedOperand<V>;
 
+    // The member whose storage an FK member's column copies: the target's primary key (its first part
+    // for a composite one). nullopt when the target has no primary key.
+    template <std::meta::info MemberInfo>
+        requires(storm::meta::is_fk_field(MemberInfo))
+    consteval auto fk_target_key() -> std::optional<std::meta::info> {
+        using RelatedType =
+                utilities::optional_inner_type_t<std::remove_cvref_t<typename[:std::meta::type_of(MemberInfo):]>>;
+        for (const std::meta::info member : storm::meta::data_members_of_v<RelatedType>) {
+            if (storm::meta::is_primary_member(member)) {
+                return member;
+            }
+        }
+        return std::nullopt;
+    }
+
     // Operand type for in() (#610): a plain member's declared type with std::optional unwrapped
     // (#625), or — for a single-column FK member — the FK TARGET's primary-key type (FieldType
     // is the RELATED MODEL struct, which normalize_operand can never bind). Reimplements find_fk_primary_key's lookup
@@ -151,14 +166,8 @@ export namespace storm::orm::where {
     // type-check on a non-class FieldType (e.g. int).
     template <std::meta::info MemberInfo> consteval auto in_target_pk_info() -> std::optional<std::meta::info> {
         if constexpr (storm::meta::is_fk_field(MemberInfo)) {
-            using RelatedType =
-                    utilities::optional_inner_type_t<std::remove_cvref_t<typename[:std::meta::type_of(MemberInfo):]>>;
-            for (const std::meta::info member : storm::meta::data_members_of_v<RelatedType>) {
-                if (storm::meta::is_primary_member(member)) {
-                    return std::meta::type_of(member);
-                }
-            }
-            return std::nullopt;
+            constexpr std::optional<std::meta::info> key = fk_target_key<MemberInfo>();
+            return key.has_value() ? std::optional{std::meta::type_of(*key)} : std::nullopt;
         } else {
             // Unwrap std::optional exactly as the FK branch above already does (#625). A
             // nullable column's IN operands are its INNER type: ExpressionVariant has no
@@ -246,7 +255,7 @@ export namespace storm::orm::where {
     concept OperandFitsColumn = operand_fits_column<ColumnValueType<MemberInfo>, std::decay_t<V>>();
 
     // Per-operand gate for in(): the value fits the column and converts to its type. Narrowing
-    // between INTEGER widths stays allowed, matching make_in_expr's documented truncate-on-overflow
+    // between INTEGER widths stays allowed, matching make_member_in_expr's documented truncate-on-overflow
     // tradeoff (#610) — except on a full_unsigned column, which takes an unsigned integer only (#924).
     template <std::meta::info MemberInfo, typename V>
     concept InOperandFor = std::constructible_from<InTargetType<MemberInfo>, V> && OperandFitsColumn<MemberInfo, V> &&
@@ -262,6 +271,28 @@ export namespace storm::orm::where {
             return utilities::full_unsigned_text(static_cast<std::uint64_t>(value));
         } else {
             return normalize_column_operand<ComparisonColumnType<MemberInfo>>(std::forward<V>(value));
+        }
+    }
+
+    // A storm::raw_bits column (#1051), or an FK column holding a copy of a raw_bits key: it stores
+    // the bits of any unsigned 64-bit value, so an operand is bound the same way.
+    template <std::meta::info MemberInfo> consteval auto is_raw_bits_column() -> bool {
+        if constexpr (storm::meta::is_fk_field(MemberInfo)) {
+            constexpr std::optional<std::meta::info> key = fk_target_key<MemberInfo>();
+            return key.has_value() && storm::meta::has_raw_bits_attr(*key);
+        } else {
+            return storm::meta::has_raw_bits_attr(MemberInfo);
+        }
+    }
+
+    // True when an operand against MemberInfo's column would turn negative as an int64_t (#1051). An
+    // expression cannot report an error, so it carries this answer to the bind, which does.
+    template <std::meta::info MemberInfo, typename V>
+    [[nodiscard]] constexpr auto operand_exceeds_int64([[maybe_unused]] const V& value) noexcept -> bool {
+        if constexpr (is_raw_bits_column<MemberInfo>()) {
+            return false;
+        } else {
+            return utilities::exceeds_int64(value);
         }
     }
 

@@ -557,9 +557,30 @@ export namespace storm::orm::statements {
                 // the WRONG column. Unreachable before this change (the key was skipped).
                 return bind_pk_scalar_one<ConnType>(stmt, param_index, obj.[:member:]);
             } else {
-                return bind_one<ConnType>(stmt, param_index, obj.[:member:]);
+                return bind_one<ConnType>(stmt, param_index, bindable<member>(obj.[:member:]));
             }
         } // LCOV_EXCL_LINE — see the always_inline note above
+
+        // What the binder is given for a value of `Member`. The binder refuses an unsigned 64-bit
+        // value above INT64_MAX (#1051); a storm::raw_bits member opts out by being handed over as
+        // the int64_t with the same bits. Every other member passes through as the same reference.
+        template <std::meta::info Member, typename V>
+        [[nodiscard]] __attribute__((always_inline)) static constexpr auto bindable(const V& value) noexcept
+                -> decltype(auto) {
+            if constexpr (storm::meta::has_raw_bits_attr(Member)) {
+                static_assert(
+                        storm::meta::is_unsigned64_member(Member),
+                        "[[= storm::raw_bits]] is only valid on a 64-bit unsigned member (or optional of one)"
+                );
+                if constexpr (utilities::is_optional_v<V>) {
+                    return value.has_value() ? std::optional{static_cast<std::int64_t>(*value)} : std::nullopt;
+                } else {
+                    return static_cast<std::int64_t>(value);
+                }
+            } else {
+                return (value);
+            }
+        }
 
         // Bind one value at param_index and advance it on success. Shared tail used by the
         // plain-field and auto-timestamp branches of bind_field_at_index.
@@ -624,7 +645,9 @@ export namespace storm::orm::statements {
                 }
                 if constexpr (fk_primary_key_count<FKType>() == 1) {
                     constexpr auto fk_pk_member = find_fk_primary_key<FKType>();
-                    return bind_one<ConnType>(stmt, param_index, obj.[:member:].value().[:fk_pk_member:]);
+                    return bind_one<ConnType>(
+                            stmt, param_index, bindable<fk_pk_member>(obj.[:member:].value().[:fk_pk_member:])
+                    );
                 } else {
                     return bind_fk_parts<ConnType, FKType>(stmt, obj.[:member:].value(), param_index);
                 }
@@ -638,9 +661,13 @@ export namespace storm::orm::statements {
                     // utilities::bind_uuid, which AUTO-GENERATES a fresh random UUID
                     // and fabricates a foreign key instead of erroring at bind time.
                     if constexpr (is_pk_member(member)) {
-                        return bind_pk_scalar_one<ConnType>(stmt, param_index, obj.[:member:].[:fk_pk_member:]);
+                        return bind_pk_scalar_one<ConnType>(
+                                stmt, param_index, bindable<fk_pk_member>(obj.[:member:].[:fk_pk_member:])
+                        );
                     } else {
-                        return bind_one<ConnType>(stmt, param_index, obj.[:member:].[:fk_pk_member:]);
+                        return bind_one<ConnType>(
+                                stmt, param_index, bindable<fk_pk_member>(obj.[:member:].[:fk_pk_member:])
+                        );
                     }
                 } else {
                     return bind_fk_parts<ConnType, FKType>(stmt, obj.[:member:], param_index);
@@ -668,12 +695,13 @@ export namespace storm::orm::statements {
                 -> std::expected<void, typename ConnType::Error> {
             auto result = [&] {
                 if constexpr (is_fk_field(Member)) {
-                    using PartFKType = std::remove_cvref_t<decltype(fk_obj.[:Member:])>;
+                    using PartFKType              = std::remove_cvref_t<decltype(fk_obj.[:Member:])>;
+                    constexpr auto part_pk_member = find_fk_primary_key<PartFKType>();
                     return bind_value_by_type<ConnType>(
-                            *stmt, param_index, fk_obj.[:Member:].[:find_fk_primary_key<PartFKType>():]
+                            *stmt, param_index, bindable<part_pk_member>(fk_obj.[:Member:].[:part_pk_member:])
                     );
                 } else {
-                    return bind_value_by_type<ConnType>(*stmt, param_index, fk_obj.[:Member:]);
+                    return bind_value_by_type<ConnType>(*stmt, param_index, bindable<Member>(fk_obj.[:Member:]));
                 }
             }();
             if (result.has_value()) {
@@ -851,10 +879,11 @@ export namespace storm::orm::statements {
         bind_one_pk_part(typename ConnType::Statement& stmt, const T& obj, int index) noexcept
                 -> std::expected<void, typename ConnType::Error> {
             if constexpr (is_fk_field(Member)) {
-                using FKType = std::remove_cvref_t<decltype(obj.[:Member:])>;
-                return bind_pk_scalar<ConnType>(stmt, index, obj.[:Member:].[:find_fk_primary_key<FKType>():]);
+                using FKType                = std::remove_cvref_t<decltype(obj.[:Member:])>;
+                constexpr auto fk_pk_member = find_fk_primary_key<FKType>();
+                return bind_pk_scalar<ConnType>(stmt, index, bindable<fk_pk_member>(obj.[:Member:].[:fk_pk_member:]));
             } else {
-                return bind_pk_scalar<ConnType>(stmt, index, obj.[:Member:]);
+                return bind_pk_scalar<ConnType>(stmt, index, bindable<Member>(obj.[:Member:]));
             }
         }
 

@@ -55,12 +55,16 @@ export namespace storm::meta {
     struct AutoUpdate {}; // stamp now() on INSERT and UPDATE (#209)
     // 64-bit unsigned storage opt-ins (#436). A bare unsigned-64 field is a
     // compile-time error; it must carry exactly one of these:
-    //   signed_storage — keep today's signed BIGINT/INTEGER (byte-identical, fast)
-    //                    for values always <= INT64_MAX.
+    //   signed_storage — signed BIGINT/INTEGER (fast) for values <= INT64_MAX; writing or
+    //                    comparing with a larger one is a run-time error (#1051).
     //   full_unsigned  — order-preserving full-range storage: PG NUMERIC(20,0),
     //                    SQLite zero-padded 20-char TEXT (lexicographic == numeric).
+    //   raw_bits       — the same signed column holding the 64 bits as they are, any value
+    //                    (#1051): a value above INT64_MAX is a negative number to the database,
+    //                    so only equality is meaningful. For hashes and bit masks.
     struct SignedStorage {};
     struct FullUnsigned {};
+    struct RawBits {};
 
     // NOLINTBEGIN(readability-identifier-length) — short names are the public annotation spellings
     inline constexpr Primary              primary{};
@@ -73,6 +77,7 @@ export namespace storm::meta {
     inline constexpr AutoUpdate           auto_update{};
     inline constexpr SignedStorage        signed_storage{};
     inline constexpr FullUnsigned         full_unsigned{};
+    inline constexpr RawBits              raw_bits{};
     // NOLINTEND(readability-identifier-length)
 
     // T's non-static data members, computed once per T and held BY VALUE (a std::array,
@@ -280,9 +285,14 @@ export namespace storm::meta {
         return has_annotation_type<FullUnsigned>(member);
     }
 
-    // True when `member` carries storm::signed_storage (legacy signed storage).
+    // True when `member` carries storm::signed_storage (range-checked signed storage).
     consteval auto has_signed_storage_attr(std::meta::info member) -> bool {
         return has_annotation_type<SignedStorage>(member);
+    }
+
+    // True when `member` carries storm::raw_bits (signed storage of the unchecked bits, #1051).
+    consteval auto has_raw_bits_attr(std::meta::info member) -> bool {
+        return has_annotation_type<RawBits>(member);
     }
 
     // Foreign-key annotation (#431). A class-template annotation carries the optional

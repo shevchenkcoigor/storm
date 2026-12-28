@@ -44,8 +44,9 @@ export namespace storm::orm::statements {
     // int64_t (#420), and a full_unsigned column exists to hold values above INT64_MAX — one such
     // value already overflows it, and both backends then returned INT64_MAX with no error. A
     // signed_storage member has the same std::uint64_t type but keeps SUM: its values are
-    // bounded by INT64_MAX by contract. AVG/MIN/MAX return std::optional<double> and stay on
-    // AllNumericAggregateable.
+    // bounded by INT64_MAX by contract. A raw_bits member keeps it too, but SUM adds the stored signed
+    // numbers, so a value above INT64_MAX counts as negative (#1051). AVG/MIN/MAX return std::optional<double> and stay
+    // on AllNumericAggregateable.
     template <std::meta::info... FieldInfos>
     concept AllSummable =
             AllNumericAggregateable<FieldInfos...> && (!storm::meta::has_full_unsigned_attr(FieldInfos) && ...);

@@ -51,6 +51,18 @@ namespace {
             "signed_storage + full_unsigned on one member must NOT satisfy ModelAnnotationsValid"
     );
 
+    // --- Conflict: raw_bits + either of the other two storage modes (#1051) ---
+    struct RawBitsAndSignedModel {
+        [[= primary]] int                                       id{};
+        [[= storm::raw_bits]][[= signed_storage]] std::uint64_t value{};
+    };
+    struct RawBitsAndFullModel {
+        [[= primary]] int                                      id{};
+        [[= storm::raw_bits]][[= full_unsigned]] std::uint64_t value{};
+    };
+    static_assert(!ModelAnnotationsValid<RawBitsAndSignedModel>, "raw_bits + signed_storage must be rejected");
+    static_assert(!ModelAnnotationsValid<RawBitsAndFullModel>, "raw_bits + full_unsigned must be rejected");
+
     // --- Valid: each flag used at most once per member ---
     struct PlainPrimaryModel {
         [[= primary]] int               id{};

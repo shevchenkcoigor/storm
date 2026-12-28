@@ -52,6 +52,27 @@ struct NoDefaultModel {
     std::string       label;
 };
 
+// #1051: the DDL holds the default as a signed number. One above INT64_MAX does not fit a
+// signed_storage column (it was emitted as DEFAULT -1), so the model has no schema; raw_bits stores
+// the bits by contract and keeps the clause.
+struct SignedStorageDefaultModel {
+    [[= primary]] int                         id{};
+    [[= storm::signed_storage]] std::uint64_t amount{std::numeric_limits<std::uint64_t>::max()};
+};
+struct SignedStorageLargestDefaultModel {
+    [[= primary]] int                         id{};
+    [[= storm::signed_storage]] std::uint64_t amount{std::numeric_limits<std::int64_t>::max()};
+};
+struct RawBitsDefaultModel {
+    [[= primary]] int                   id{};
+    [[= storm::raw_bits]] std::uint64_t bits{std::numeric_limits<std::uint64_t>::max()};
+};
+template <typename T>
+concept HasSchema = requires { typename SchemaStatement<T>; };
+static_assert(!HasSchema<SignedStorageDefaultModel>, "a default above INT64_MAX must be rejected");
+static_assert(HasSchema<SignedStorageLargestDefaultModel>, "INT64_MAX itself fits");
+static_assert(HasSchema<RawBitsDefaultModel>, "raw_bits takes any default");
+
 // #730: a default longer than std::string's inline (SSO) buffer lives on the heap.
 constexpr std::string_view kLongDefault = "it's a default longer than any inline string buffer";
 
@@ -265,4 +286,11 @@ TYPED_TEST(ColumnDefaultAlterTest, RowInsertedWithoutColumnGetsLongTextDefault) 
     EXPECT_EQ(rows->begin()->bounded, kLongDefault);
     EXPECT_EQ(rows->begin()->before, 7);
     EXPECT_EQ(rows->begin()->after, "new");
+}
+
+TEST(ColumnDefaultSchema, Unsigned64Defaults) {
+    const std::string& largest = SchemaStatement<SignedStorageLargestDefaultModel>::create_table_sql();
+    EXPECT_NE(largest.find(R"("amount" INTEGER NOT NULL DEFAULT 9223372036854775807)"), std::string::npos) << largest;
+    const std::string& raw = SchemaStatement<RawBitsDefaultModel>::create_table_sql();
+    EXPECT_NE(raw.find(R"("bits" INTEGER NOT NULL DEFAULT -1)"), std::string::npos) << raw;
 }
