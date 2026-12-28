@@ -69,9 +69,10 @@ TYPED_TEST(MultiM2MSqlTest, MultiM2MModifiersBoundTheSharedBaseSet) {
                    .limit(2)
                    .select()
                    .sql();
-    // WHERE/LIMIT appear in Q1 and in BOTH Q2 IN-subqueries.
-    EXPECT_TRUE(sql.contains(R"(SELECT "id", "name", "age" FROM "member" WHERE "age" > ? LIMIT 2; )")) << sql;
-    constexpr std::string_view bounded = R"(IN (SELECT "id" FROM "member" WHERE "age" > ? LIMIT 2))";
+    // WHERE/LIMIT (with its primary-key tiebreak, #903) appear in Q1 and in BOTH Q2 IN-subqueries.
+    EXPECT_TRUE(sql.contains(R"(SELECT "id", "name", "age" FROM "member" WHERE "age" > ? ORDER BY "id" LIMIT 2; )"))
+        << sql;
+    constexpr std::string_view bounded = R"(IN (SELECT "id" FROM "member" WHERE "age" > ? ORDER BY "id" LIMIT 2))";
     std::size_t hits = 0;
     for (std::size_t pos = sql.find(bounded); pos != std::string::npos; pos = sql.find(bounded, pos + 1)) {
         ++hits;

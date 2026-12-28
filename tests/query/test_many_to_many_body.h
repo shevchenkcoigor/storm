@@ -251,19 +251,21 @@ TYPED_TEST(M2MBaseTest, M2MJoinSqlModifiersGoInsideSubquery) {
                    .sql();
     // WHERE / ORDER BY / LIMIT select WHICH base entities load — they appear in
     // Q1 directly AND inside Q2's IN-subquery so both pick the same entities.
+    // LIMIT adds the primary-key tiebreak (#903).
     // PG dialect adds NULLS LAST after DESC (matches SQLite NULL ordering).
     if constexpr (storm::test::is_postgresql<TypeParam>()) {
         EXPECT_TRUE(sql.contains(
-            R"(SELECT "id", "name", "age" FROM "student" WHERE "age" > ? ORDER BY "name" DESC NULLS LAST LIMIT 2; )"))
+            R"(SELECT "id", "name", "age" FROM "student" WHERE "age" > ? ORDER BY "name" DESC NULLS LAST, "id" LIMIT 2; )"))
             << sql;
-        EXPECT_TRUE(
-            sql.contains(R"(IN (SELECT "id" FROM "student" WHERE "age" > ? ORDER BY "name" DESC NULLS LAST LIMIT 2))"))
+        EXPECT_TRUE(sql.contains(
+            R"(IN (SELECT "id" FROM "student" WHERE "age" > ? ORDER BY "name" DESC NULLS LAST, "id" LIMIT 2))"))
             << sql;
     } else {
-        EXPECT_TRUE(
-            sql.contains(R"(SELECT "id", "name", "age" FROM "student" WHERE "age" > ? ORDER BY "name" DESC LIMIT 2; )"))
+        EXPECT_TRUE(sql.contains(
+            R"(SELECT "id", "name", "age" FROM "student" WHERE "age" > ? ORDER BY "name" DESC, "id" LIMIT 2; )"))
             << sql;
-        EXPECT_TRUE(sql.contains(R"(IN (SELECT "id" FROM "student" WHERE "age" > ? ORDER BY "name" DESC LIMIT 2))"))
+        EXPECT_TRUE(
+            sql.contains(R"(IN (SELECT "id" FROM "student" WHERE "age" > ? ORDER BY "name" DESC, "id" LIMIT 2))"))
             << sql;
     }
 }
@@ -275,7 +277,7 @@ TYPED_TEST(M2MBaseTest, M2MJoinSqlMultiFieldOrderByQualifiesAllFields) {
                    .template order_by<fields::Student.age, fields::Student.name>()
                    .sql();
     // Multi-field ORDER BY appears (unqualified — no t1. surgery) in Q1 and the
-    // Q2 IN-subquery; no pk tiebreak (the stitch is a hash map, not adjacency).
+    // Q2 IN-subquery; no pk tiebreak without LIMIT/OFFSET (#903).
     if constexpr (storm::test::is_postgresql<TypeParam>()) {
         EXPECT_TRUE(sql.contains(R"(ORDER BY "age" ASC NULLS FIRST, "name" ASC NULLS FIRST)")) << sql;
     } else {

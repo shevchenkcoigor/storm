@@ -136,7 +136,9 @@ export namespace storm::orm::statements {
 
     // Append the base-entity clauses — WHERE / ORDER BY / LIMIT / OFFSET — to `sql`.
     // Shared by Q1 (the base subquery) and Q2 (its IN-subquery): in both, these
-    // clauses select WHICH base entities load.
+    // clauses select WHICH base entities load. With LIMIT/OFFSET the primary key ends the
+    // ORDER BY (#903): the two statements scan differently (the subquery reads only the key,
+    // so a covering index may serve it), and without a total order each could keep other rows.
     template <typename Base, storm::db::DatabaseConnection ConnType>
     auto append_base_clauses(
             std::string&                            sql,
@@ -150,6 +152,12 @@ export namespace storm::orm::statements {
             sql += orm::where::to_sql(*where_expr);
         }
         Base::template append_order_by<ConnType>(sql, order_by);
+        if (limit.has_value() || offset.has_value()) {
+            static constexpr auto pk_columns =
+                    utilities::write_exact<[](auto& buf) { append_pk_part_list<Base>(buf); }>();
+            sql += order_by.has_value() && !order_by->empty() ? ", " : " ORDER BY ";
+            sql += pk_columns.view();
+        }
         Base::template append_limit_offset<ConnType>(sql, limit, offset);
     }
 
@@ -902,7 +910,8 @@ export namespace storm::orm::statements {
     //     WHERE t2.<owner>_id IN (<the SAME base subquery>)
     //
     // WHERE/ORDER BY/LIMIT/OFFSET select WHICH base entities load — they live in
-    // Q1 and inside Q2's IN-subquery so both pick the same set. No outer ORDER BY,
+    // Q1 and inside Q2's IN-subquery so both pick the same set (LIMIT/OFFSET adds a
+    // primary-key tiebreak, see append_base_clauses). No outer ORDER BY,
     // no pk-adjacency contract: the stitch is a hash map (#391). INNER drops
     // zero-relation entities after the stitch; LEFT keeps them.
     //
