@@ -4,11 +4,41 @@ module;
 // bind_parameter_value dispatcher, split out of storm_orm_utilities, which
 // re-exports this module so existing importers are unchanged.
 
+#include <pthread.h> // pthread_atfork (POSIX, not in `import std;`)
 #include <uuid.h>
 
 export module storm_orm_value_bind;
 
 import std;
+
+// fork() copies the UUID engine of the forking thread, so the child would repeat its parent's UUIDs (#1055).
+namespace {
+
+    // How many forks lie between this process and the one that registered the handler. An engine seeded
+    // under another number was copied by fork().
+    constinit std::atomic<std::uint64_t> fork_generation{0};
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free, "the handler must not take a lock after fork()");
+
+    // LCOV_EXCL_START — runs only in a forked child, which leaves a test with _exit() and writes no profile
+    auto count_fork_in_child() noexcept -> void {
+        fork_generation.fetch_add(1, std::memory_order_relaxed);
+    }
+    // LCOV_EXCL_STOP
+
+    // Makes every later fork() change fork_generation in the child; false when the handler could not be
+    // registered (out of memory). Threads racing here may register it twice, which only counts a fork twice.
+    // Not a function-local static: a fork while another thread initializes one would leave the child
+    // waiting for that thread forever.
+    [[nodiscard]] auto watch_forks() noexcept -> bool {
+        static constinit std::atomic<bool> registered{false};
+        if (!registered.load(std::memory_order_acquire)) {
+            const int error = ::pthread_atfork(nullptr, nullptr, count_fork_in_child);
+            registered.store(error == 0, std::memory_order_release);
+        }
+        return registered.load(std::memory_order_acquire);
+    }
+
+} // namespace
 
 export namespace storm::orm::utilities {
 
@@ -96,10 +126,20 @@ export namespace storm::orm::utilities {
             return text;
         }
 
-        // Generate a random RFC 4122 v4 UUID using stduuid
+        // Generate a random RFC 4122 v4 UUID using stduuid. One engine per thread, seeded on the thread's
+        // first call and again on the first call after a fork (#1055).
         static auto generate() -> UUID {
-            static thread_local std::mt19937 gen{seeded_mt19937(std::random_device{})};
-            uuids::uuid_random_generator     gen_uuid{gen};
+            static constinit thread_local std::optional<std::mt19937> gen;
+            static constinit thread_local std::uint64_t               seeded_in{0};
+
+            const std::uint64_t generation = fork_generation.load(std::memory_order_relaxed);
+            if (!gen || seeded_in != generation) [[unlikely]] {
+                const bool forks_watched = watch_forks(); // before seeding: covers a fork right after it
+                gen                      = seeded_mt19937(std::random_device{});
+                // Without the handler a fork goes unnoticed, so no value matches and every call reseeds.
+                seeded_in = forks_watched ? generation : ~generation;
+            }
+            uuids::uuid_random_generator gen_uuid{*gen};
             return UUID{uuids::to_string(gen_uuid())};
         }
     };

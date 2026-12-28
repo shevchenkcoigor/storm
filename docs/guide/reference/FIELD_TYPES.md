@@ -669,6 +669,9 @@ qs.insert(user).execute();  // std::expected<void, Error> — nothing to return 
   not skipped as if it were an identity column. Same rule as a composite key (#502): neither is
   ever DB-generated.
 - **The caller must call `storm::UUID::generate()`** and assign it before insert — binding an empty UUID PK is an **error**.
+- **`generate()` is safe across `fork()`** (#1055): a forked child reseeds on its next call instead of
+  repeating its parent's UUIDs. This relies on `pthread_atfork`, so a process made by a raw `clone`/`fork`
+  system call or by `_Fork()`, which skip those handlers, is **not covered**.
 - **On PostgreSQL**, emits `id UUID PRIMARY KEY`. **On SQLite**, emits `id TEXT PRIMARY KEY`.
 - **FK columns referencing a UUID-PK model** emit `UUID` (PG) / `TEXT` (SQLite) — **not** INTEGER/BIGINT. The column type matches the referenced primary key type.
 - **m2m auto-junction columns** follow the same rule per side (#565): an m2m between UUID-PK models
