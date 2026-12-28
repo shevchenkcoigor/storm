@@ -256,7 +256,22 @@ WHERE t2."student_id" IN (SELECT "id" FROM "student")
 ```
 
 `WHERE` / `ORDER BY` / `LIMIT` / `OFFSET` are applied to Q1 **and** repeated inside
-Q2's `IN (…)` subquery, so both pick exactly the same base entities.
+Q2's `IN (…)` subquery, so both pick the same base entities.
+
+With `LIMIT` or `OFFSET` (which includes `first()` and `get()`) Storm also ends the
+`ORDER BY` with the primary key, every part of a composite one, in both queries (#903):
+
+```sql
+-- join<fields::Student.courses>().order_by<fields::Student.age>().limit(1)
+SELECT "id", "name", "age" FROM "student" ORDER BY "age" ASC, "id" LIMIT 1;
+-- … WHERE t2."student_id" IN (SELECT "id" FROM "student" ORDER BY "age" ASC, "id" LIMIT 1)
+```
+
+Without it, rows that tie in `ORDER BY` (or a `LIMIT` with no `ORDER BY`) let the database
+keep different rows in each query, because the subquery reads only the key and may use
+another index. An entity then came back without its related rows, `join` dropped it, and
+`first()` could return nothing. So a page of an eager load is ordered by primary key within
+ties. Without `LIMIT`/`OFFSET` nothing is added.
 
 ### Phase 2: Explicit Junction Model (metadata)
 
@@ -329,8 +344,8 @@ auto members = QuerySet<Member>()
 | `join` (INNER) | Drops base entities empty in **any** listed relation (a post-stitch filter) |
 | `left_join` | Keeps them with empty container(s) (the natural case — Q1 already yielded them) |
 | Aggregates (`count()` …) | Count (base, related…) **tuples** over the flat chained join (`get_complete_sql`) — pairs for one relation, cartesian tuples for several |
-| Result order | The order Q1 returns base entities (`order_by` if given) — no pk tiebreak is needed, since the stitch is a hash map, not row-adjacency |
-| Consistency | Q1 + Q2 run inside one transaction (snapshot consistency) |
+| Result order | The order Q1 returns base entities: `order_by` if given, then the primary key when `LIMIT`/`OFFSET` is present (#903). Without them there is no tiebreak: the stitch is a hash map, not row-adjacency |
+| Consistency | Q1 + Q2 run inside one transaction. On SQLite they read one snapshot. PostgreSQL's default isolation level (`READ COMMITTED`) takes a new snapshot per statement, so a write committed between them can be visible to Q2 only |
 
 ### Limitations
 
@@ -368,11 +383,13 @@ The m2m eager load runs as **two queries inside one transaction**, stitched
 client-side by a `pk → entity` hash map (`SelectStatement::execute_m2m_2query`):
 
 1. **Q1** selects the base entities (`build_base_subquery`) — a plain `SELECT`,
-   no join, no sorter. Its results go into a `plf::hive<T>` (stable pointers),
+   no join, no sorter unless `ORDER BY` needs one. Its results go into a `plf::hive<T>` (stable pointers),
    and a `std::unordered_map<int64_t, T*>` indexes them by primary key.
 2. **Q2** — one per eager-loaded relation (#392) — selects `(owner_pk, related.*)`
    from that relation's junction ⋈ related table, filtered by
-   `WHERE owner_id IN (<the same base subquery>)` (`build_q2_sql`).
+   `WHERE owner_id IN (<the same base subquery>)` (`build_q2_sql`). With
+   `LIMIT`/`OFFSET` both end their `ORDER BY` with the primary key, so they keep the
+   same rows (#903).
    Each row is appended to its owner's container via the hash-map lookup.
 3. **INNER** then drops entities whose container stayed empty in any inner
    relation; **LEFT** keeps them. Every Q2 is the *same* shape (an INNER

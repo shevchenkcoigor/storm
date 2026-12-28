@@ -861,7 +861,8 @@ message_qs.left_join<fields::Message.sender, fields::Message.receiver>().select(
 // many_to_many_through<Enrollment> (explicit junction model). Eager load runs as
 // Q1 (base entities) + one Q2 PER relation (owner_pk, related.*) WHERE owner_id
 // IN (base subquery), stitched by one pk→entity hash map, all in one transaction.
-// WHERE/ORDER BY/LIMIT apply to BASE entities. Cost per extra relation is
+// WHERE/ORDER BY/LIMIT apply to BASE entities; with LIMIT/OFFSET (first()/get() too) both
+// queries end ORDER BY with the primary key, so they pick the same rows (#903). Cost per extra relation is
 // additive (no cartesian product). 33-46% faster than the old 1-query 3-table
 // join at fan-out >= 10. See docs/guide/features/JOIN_OPERATIONS.md#execution-strategy-391.
 student_qs.join<fields::Student.courses>().select();      // students with courses aggregated
