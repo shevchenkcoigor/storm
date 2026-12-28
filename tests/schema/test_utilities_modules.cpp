@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <sys/wait.h> // waitpid (POSIX, not in `import std;`)
+#include <unistd.h>   // fork, pipe, _exit
 
 import std;
 import storm_orm_value_bind;
@@ -44,6 +46,53 @@ namespace {
 
     // ── storm_orm_stitch_key ─────────────────────────────────────────────────────
     static_assert(StitchKey::MAX_PARTS == 4, "StitchKey holds at most four 8-byte parts");
+
+    // ── fork helpers (#1055) ─────────────────────────────────────────────────────
+    // Below the static_asserts on purpose: with the PCH, using UUID before the first mention of std::string
+    // makes that name ambiguous (see SKIP_PRECOMPILE_HEADERS in tests/CMakeLists.txt).
+    constexpr std::size_t UUID_TEXT_SIZE = 36;
+
+    // One write of 36 bytes is below PIPE_BUF, so it is atomic: several processes can share the pipe.
+    auto send_new_uuid(int write_fd) -> bool {
+        const UUID uuid = UUID::generate();
+        return ::write(write_fd, uuid.value.data(), uuid.value.size()) == static_cast<ssize_t>(UUID_TEXT_SIZE);
+    }
+
+    auto exited_cleanly(pid_t child) -> bool {
+        int status = 0;
+        return child > 0 && ::waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    }
+
+    enum class ForksChild : std::uint8_t { No, Yes };
+
+    // The whole life of a forked child: no gtest, and _exit, so no destructor touches the parent's
+    // database connections. noexcept: an exception aborts the child, which fails the parent's test.
+    // ForksChild::Yes: it forks a child of its own, then sends a second UUID.
+    [[noreturn]] auto run_uuid_child(int write_fd, ForksChild forks_child) noexcept -> void {
+        ::alarm(60); // a stuck child must not hang the suite
+        bool sent = send_new_uuid(write_fd);
+        if (forks_child == ForksChild::Yes) {
+            const pid_t child = ::fork();
+            if (child == 0) {
+                run_uuid_child(write_fd, ForksChild::No);
+            }
+            const bool sent_after_fork = send_new_uuid(write_fd);
+            const bool child_ok        = exited_cleanly(child);
+            sent                       = sent && sent_after_fork && child_ok;
+        }
+        ::_exit(sent ? 0 : 1);
+    }
+
+    // Everything written to the pipe until every writer has closed it.
+    auto read_to_end(int read_fd) -> std::string {
+        std::string           text;
+        std::array<char, 256> chunk{};
+        ssize_t               count = 0;
+        while ((count = ::read(read_fd, chunk.data(), chunk.size())) > 0) {
+            text.append(chunk.data(), static_cast<std::size_t>(count));
+        }
+        return text;
+    }
 } // namespace
 
 TEST(UtilitiesModules, ValueBindRoundTripsDateThroughChronoConv) {
@@ -202,6 +251,41 @@ TEST(UtilitiesModules, UuidEngineSeedDependsOnAFullStateOfDeviceWords) {
     for (std::uint32_t word = 0; word < std::mt19937::state_size; ++word) {
         EXPECT_FALSE(baseline == seeded_mt19937(FakeRandomDevice{.changed_word = word})) << "seed word " << word;
     }
+}
+
+// #1055: fork() copies the thread's engine. The parent, two sibling children and a grandchild must not
+// continue the same UUID sequence.
+TEST(UtilitiesModules, UuidGenerateDoesNotRepeatAcrossFork) {
+    std::set<std::string, std::less<>> uuids;
+    uuids.insert(UUID::generate().value); // seeds the engine that fork() copies
+
+    std::array<int, 2> pipe_fds{};
+    ASSERT_EQ(::pipe(pipe_fds.data()), 0);
+    const auto [read_fd, write_fd] = pipe_fds;
+
+    const pid_t first_child = ::fork();
+    if (first_child == 0) {
+        run_uuid_child(write_fd, ForksChild::Yes);
+    }
+    const pid_t second_child = ::fork();
+    if (second_child == 0) {
+        run_uuid_child(write_fd, ForksChild::No);
+    }
+    ::close(write_fd);
+    const std::string received = read_to_end(read_fd);
+    ::close(read_fd);
+    EXPECT_TRUE(exited_cleanly(first_child));
+    EXPECT_TRUE(exited_cleanly(second_child));
+
+    // First child before and after its own fork, the grandchild, the second child.
+    constexpr std::size_t RECEIVED_UUIDS = 4;
+    ASSERT_EQ(received.size(), RECEIVED_UUIDS * UUID_TEXT_SIZE);
+    for (std::size_t pos = 0; pos < received.size(); pos += UUID_TEXT_SIZE) {
+        const std::string uuid = received.substr(pos, UUID_TEXT_SIZE);
+        EXPECT_TRUE(UUID::is_valid(uuid)) << uuid;
+        EXPECT_TRUE(uuids.insert(uuid).second) << "repeated in a forked process: " << uuid;
+    }
+    EXPECT_TRUE(uuids.insert(UUID::generate().value).second) << "the parent repeated a child's UUID";
 }
 
 TEST(UtilitiesModules, StitchKeyModuleExposesEqualityHashAndFirstWord) {
