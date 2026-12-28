@@ -12,11 +12,12 @@
 //   - dump() reads every user table ordered by its primary key; first_difference() compares two
 //     dumps cell by cell (type and bytes, so 1 vs 1.0 vs '1' all differ).
 //   - A read harness compares the rows a SELECT returned instead: check_rows() sets Storm's
-//     objects, as Cells, against the rows of the hand-written SELECT on DB B.
+//     objects, as Cells, against the rows of the hand-written SELECT on DB B. check_returned() also
+//     compares the errors when both sides fail.
 //   - check_write() checks a write: both sides agree on success, Storm left no transaction open, and
 //     both databases hold the same rows.
 //   - Where / comparison() / null_test() / combine() / nest() build a Storm expression and its hand-written SQL
-//     side by side, so a WHERE harness cannot pair one with the other's text by accident.
+//     side by side, so a WHERE or HAVING harness cannot pair one with the other's text by accident.
 //   - StatementLog records the SQL Storm actually ran on DB A; check_update_set_columns() fails
 //     an UPDATE whose SET list is not exactly the expected columns, each once (a duplicate is
 //     invisible in SQLite's rows - it keeps the rightmost - while PostgreSQL rejects it).
@@ -180,7 +181,8 @@ inline auto run(sqlite3 *db, std::string_view sql, std::span<const RawValue> val
 struct Cell {
     int type = SQLITE_NULL;
     std::string bytes;
-    auto operator==(const Cell &) const -> bool = default;
+    // The order only puts two result sets into one sequence; it is not SQL's order of values.
+    auto operator<=>(const Cell &) const = default;
 };
 
 using Rows = std::vector<std::vector<Cell>>;
@@ -484,15 +486,18 @@ inline auto must_run(sqlite3 *db, std::string_view sql, std::span<const RawValue
     }
 }
 
-// A fresh in-memory DB A holding Model's table. The thread's DefaultConnection owns the handle.
-template <typename Model> auto open_storm_db() -> sqlite3 * {
+// A fresh in-memory DB A holding the table of each model. The thread's DefaultConnection owns the handle.
+template <typename... Models> auto open_storm_db() -> sqlite3 * {
     if (auto set = storm::db::DefaultConnection<>::set(":memory:"); !set) {
         fuzz_fail("cannot open DB A", nullptr, nullptr, set.error().message());
     }
     const auto conn = storm::db::DefaultConnection<>::get();
-    if (auto created = storm::orm::schema::SchemaStatement<Model>::create_table_if_not_exists(conn); !created) {
-        fuzz_fail("CREATE TABLE failed", nullptr, nullptr, created.error().message());
-    }
+    const auto must_create = [](const auto &created) {
+        if (!created) {
+            fuzz_fail("CREATE TABLE failed", nullptr, nullptr, created.error().message());
+        }
+    };
+    (must_create(storm::orm::schema::SchemaStatement<Models>::create_table_if_not_exists(conn)), ...);
     return conn->get();
 }
 
@@ -569,6 +574,11 @@ struct Selected {
 // writes ORDER BY into the twin.
 inline auto check_rows(std::string_view op, std::vector<std::string> columns, Selected rows, sqlite3 *a, sqlite3 *b)
     -> void {
+    for (const auto &row : std::array{std::span(rows.storm), std::span(rows.raw)} | std::views::join) {
+        if (row.size() != columns.size()) {
+            fuzz_fail("a result row does not have the expected number of columns", a, b, op);
+        }
+    }
     const Dump result_a{{.name = "result", .columns = columns, .rows = std::move(rows.storm)}};
     const Dump result_b{{.name = "result", .columns = std::move(columns), .rows = std::move(rows.raw)}};
     if (auto diff = first_difference(result_a, result_b)) {
@@ -581,6 +591,44 @@ inline auto check_rows(std::string_view op, std::vector<std::string> columns, Se
         what += ": Storm and the raw SQL returned different rows";
         fuzz_fail(what, a, b, detail);
     }
+}
+
+// What one side returned for a SELECT: its rows, or its error message.
+using Returned = std::expected<Rows, std::string>;
+
+struct Outcome {
+    Returned storm;
+    Returned raw;
+};
+
+// Both sides must return the same rows (see check_rows) or fail with the same message.
+inline auto check_returned(std::string_view op, std::vector<std::string> columns, Outcome outcome, sqlite3 *a,
+                           sqlite3 *b) -> void {
+    auto &[storm, raw] = outcome;
+    check_agreement(op, storm.has_value(), storm ? std::string() : storm.error(),
+                    raw ? std::expected<void, std::string>{} : std::unexpected(raw.error()), a, b);
+    if (storm) {
+        check_rows(op, std::move(columns), {.storm = std::move(*storm), .raw = std::move(*raw)}, a, b);
+    } else if (storm.error() != raw.error()) {
+        std::string detail = "Storm: ";
+        detail += storm.error();
+        detail += "\nraw SQL: ";
+        detail += raw.error();
+        std::string what(op);
+        what += ": Storm and the raw SQL failed with different errors";
+        fuzz_fail(what, a, b, detail);
+    }
+}
+
+// A hand-written SELECT and the values bound to it, to name the query in a report.
+inline auto describe(std::string_view sql, std::span<const RawValue> binds) -> std::string {
+    std::string out(sql);
+    out += " -- binds:";
+    for (const auto &value : binds) {
+        out += ' ';
+        out += render_value(value);
+    }
+    return out;
 }
 
 // ---- WHERE: the Storm expression and its SQL, built side by side ------------------------------
@@ -658,6 +706,14 @@ template <typename F> auto null_test(const F &field, std::string_view col, int o
     default:
         return {field != std::nullopt, column_sql(col, " IS NOT NULL"), {}};
     }
+}
+
+// The comparisons of a std::optional column, then its NULL tests.
+inline constexpr int NULLABLE_COMPARISONS = COMPARISONS + NULL_TESTS;
+
+template <typename F, typename V>
+auto nullable_comparison(const F &field, std::string_view col, int op, const V &x, const V &y) -> Where {
+    return op < COMPARISONS ? comparison(field, col, op, x, y) : null_test(field, col, op - COMPARISONS);
 }
 
 // `left AND right` / `left OR right`: Storm's tree from && / ||, the twin's text with both

@@ -36,7 +36,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         return fuzz_oracle::comparison(fields::FuzzModel.name, R"("name")", op, x, y);
     };
     const std::string& text = input.text;
-    const std::string  half = text.substr(0, text.size() / 2);
+    const std::string  half = input.half();
     for (int op = 0; op < fuzz_oracle::COMPARISONS; ++op) {
         fuzz_where::check_select(dbs, name_term(op, text, half));
     }

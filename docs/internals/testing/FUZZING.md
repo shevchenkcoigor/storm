@@ -14,6 +14,9 @@ Storm uses **libFuzzer** (built into the custom Clang at `../clang-p2996/`) to s
 | `fuzz_where_optional` | `std::optional<int>` and `std::optional<std::string>` columns: rows with and without NULLs written by INSERT (single, bulk) and UPDATE (single, bulk, `where().update<cols...>()`), then the filters of `fuzz_where_int`, `is_null()`, `is_not_null()`, `==` / `!=` `std::nullopt` and `LIKE` — **result-checked** the same way |
 | `fuzz_blob` | `std::vector<uint8_t>` and `std::optional` of one through the same five writes, read back, and the NULL tests (a BLOB column has no comparison, #997) — **result-checked** the same way |
 | `fuzz_like_pattern` | LIKE patterns with adversarial input (null bytes, `%`, `_`, quotes, unicode, the pattern length limit) — **result-checked** the same way |
+| `fuzz_having` | `having()` on `group_by<key>().count()`, with an int, `std::string`, `double` and `std::optional<int>` key: the filters of `fuzz_where_int`, `LIKE` and the NULL tests, before and after `count()` — **result-checked** the same way |
+| `fuzz_aggregate_where` | `count`, `count_distinct`, `sum`, `avg`, `min`, `max` and a chain of five, plain, with `where()`, with a join and with both; the chain per group under a `having()` — **result-checked** the same way |
+| `fuzz_group_by_combinations` | Any combination of WHERE, HAVING, LIMIT, OFFSET, ORDER BY (ascending, or descending in the last key) and an INNER or LEFT join on a `group_by()` query, each run twice with other binds — **result-checked** the same way |
 | `fuzz_batch_insert` | Batch insert sizes around the SQLite 999-parameter limit |
 | `fuzz_connection_string` | Malformed connection strings passed to `DefaultConnection::set()` |
 | `fuzz_update` | UPDATE — single object, bulk (`std::span`), `where().update<cols...>()`, `update_all<cols...>()` — **result-checked** the same way |
@@ -33,6 +36,9 @@ Each harness receives a random byte sequence from libFuzzer and uses it as **run
 | `fuzz_where_optional` | Two `int` values, the mode byte of `fuzz_where_string` and a text of up to 24 bytes, the number of rows inserted one by one, the rows each UPDATE changes and the rows their new values come from, then the nested expressions |
 | `fuzz_blob` | Byte 0 → row count (1-8), byte 1 → how many are inserted one by one, then the rows' blobs (empty, from an alphabet with NUL, or any bytes; up to 48 bytes) and those of each UPDATE |
 | `fuzz_like_pattern` | As `fuzz_where_string`, the text being the LIKE pattern; modes 248-255 repeat it up to SQLite's pattern length limit or one byte past it, and seed a name the whole repeated pattern matches |
+| `fuzz_having` | Two `int` values, a mode byte and a text of up to 24 bytes, two `double` values, the values of the summed column, then the nested expressions; the group keys derive from the operands |
+| `fuzz_aggregate_where` | The operands of `fuzz_having`, then the join type, the nested WHERE over four columns, its term on the joined table and the HAVING |
+| `fuzz_group_by_combinations` | Byte 0 → a bitmask of the clauses, byte 1 → the join, byte 2 → the keys, then the operands of `fuzz_having`, the terms and the LIMIT and OFFSET (0-11, `INT_MAX`, or any other `int` from 0 up) |
 | `fuzz_batch_insert` | Input **size** (mod 1100) → batch count; byte **values** → row field values; probes around the SQLite 999-param boundary |
 | `fuzz_connection_string` | Fuzz bytes → raw connection string passed to `DefaultConnection::set()` |
 | `fuzz_update` | Byte 0 → operation, byte 1 → seeded row count (1-8), then the operation's objects / SET-column pack / WHERE expression / prototype, and last the seed rows' values |
@@ -47,7 +53,7 @@ A harness that only checks "no crash" passes a wrong row, a wrong stored value o
 - **Two databases per input.** The operation runs through Storm on DB A (the thread's `DefaultConnection`) and as hand-written SQL, with the same bound values, on DB B — a raw `sqlite3` handle whose schema is replayed from DB A's `sqlite_master` (`open_twin`), so the twin's DDL is exactly what Storm emitted.
 - **Full dump + diff.** `dump()` reads every user table ordered by its primary key; `first_difference()` compares the two dumps cell by cell (storage class and bytes; column affinity converts some values before they are stored, so e.g. `'1'` written to an INTEGER column is stored as `1` and cannot be told apart). SQLite is the reference for WHERE, collation and NULL semantics — nothing is re-implemented in C++.
 - **Writes.** `check_write()` checks one write: both sides agree on success, Storm left no transaction open, and the two dumps are equal.
-- **Returned rows.** A read harness compares what the SELECT returned instead of the databases: `check_rows()` sets Storm's objects against the rows of the hand-written SELECT on DB B, cell by cell.
+- **Returned rows.** A read harness compares what the SELECT returned instead of the databases: `check_rows()` sets Storm's objects against the rows of the hand-written SELECT on DB B, cell by cell. `check_returned()` adds that both sides fail together, with the same message.
 - **`Where`, `comparison()`, `null_test()`, `combine()`, `nest()`** build a Storm expression and its hand-written SQL side by side.
 - **Fresh state per input.** Both databases are rebuilt and reseeded at the start of every input, so a crash file reproduces on its own.
 - **`fuzz_fail(...)`** prints the reason and both dumps, then `std::abort()`s. The result-checking harnesses have no `catch (...)` at all (Storm reports errors through `std::expected`, so an escaping exception is itself a finding), and libFuzzer keeps the input as a `crash-*` reproducer.
@@ -94,9 +100,20 @@ A NaN operand is bound as NULL by SQLite on both sides and matches no row; NaN i
 
 `fuzz_where_optional` and `fuzz_blob` check the writes as well: Storm, not raw SQL, inserts and updates the rows of DB A (`open_inserted`, `check_updates`), and `check_write()` runs after every write. That is what tells an empty text or BLOB from NULL (#881), a NULL left over from the previous row, and a BLOB cut at a NUL byte. A `std::nullopt` operand compiles only in `==` and `!=`, where it means `IS NULL` / `IS NOT NULL`; `in(std::nullopt)`, an ordering against it and a `std::optional` operand are compile errors, so they are not fuzzed.
 
+The three aggregate harnesses share `fuzz/fuzz_aggregate.h`, and check for every query:
+
+| Property | How |
+|---|---|
+| Exactly the right groups and totals | Every key and aggregate, cell by cell, against the hand-written `SELECT`. A row with more or fewer columns than Storm's result type fails too. Without ORDER BY both results are sorted first; with it (always, under a LIMIT or OFFSET) the order must match. SQLite returns groups in ascending key order even without an ORDER BY, so only the descending form in `fuzz_group_by_combinations` can show that Storm lost the clause |
+| Binding order | WHERE and HAVING have operands of different types and values, and `fuzz_group_by_combinations` runs each query again with the operands swapped, on the cached statement |
+| Column names in a join | The joined table has columns named like the base one's, and the twin qualifies every column, so an unqualified name fails as ambiguous |
+| SUM overflow | One input in four sums values near the limits of `int64_t`. Both sides must fail with `integer overflow`. When a single row's `a + b` overflows, SQLite returns a REAL instead, and the twin counts that as the error Storm must report (#1011). Any other error of the raw SQL fails, even if Storm reports the same one |
+
+A HAVING operand is a grouped column, because Storm has no expression for an aggregate (`HAVING COUNT(*) > n`). The twin writes `COALESCE(SUM(x), 0)`, since Storm returns 0 for the SUM of no values, and `CAST(MIN(x) AS REAL)`, since MIN and MAX return `std::optional<double>`. That COALESCE also covers a SUM of +∞ and -∞, which is NULL in SQLite and 0 in Storm.
+
 ### Adding a result-checking harness
 
-Include `<sqlite3.h>`, `<cstdio>` and `<cstdlib>` (and `<meta>` for selectors) **before** `import storm; import std;`, then `#include "fuzz_oracle.h"` after them. Per input: decode the operation with `ByteReader`, open DB A with `open_storm_db<Model>()`, then `open_twin(a)`, seed both databases with the same raw SQL (`must_run`), run the Storm operation and its raw twin, then `check_write` (for a SELECT, `check_agreement` and `check_rows`). A WHERE on `FuzzModel` or `FuzzScalarModel` needs only `open_seeded` and `check_select` from `fuzz_where.h`; `check_numeric` runs every comparison of a numeric column. Another model needs a `Table<Model>` specialization, there or in the harness. `check_refused` covers an operation Storm must refuse. Each harness only chooses the operation and writes its twin.
+Include `<sqlite3.h>`, `<cstdio>` and `<cstdlib>` (and `<meta>` for selectors) **before** `import storm; import std;`, then `#include "fuzz_oracle.h"` after them. Per input: decode the operation with `ByteReader`, open DB A with `open_storm_db<Model>()`, then `open_twin(a)`, seed both databases with the same raw SQL (`must_run`), run the Storm operation and its raw twin, then `check_write` (for a SELECT, `check_returned`). A WHERE on `FuzzModel` or `FuzzScalarModel` needs only `open_seeded` and `check_select` from `fuzz_where.h`; `check_numeric` runs every comparison of a numeric column. Another model needs a `Table<Model>` specialization, there or in the harness. `check_refused` covers an operation Storm must refuse. Each harness only chooses the operation and writes its twin.
 
 ## Build
 
@@ -133,6 +150,9 @@ pulls in the libFuzzer runtime and replaces `main()`). The storm library
 ./build/fuzz/fuzz/fuzz_where_optional   -runs=100
 ./build/fuzz/fuzz/fuzz_blob             -runs=100
 ./build/fuzz/fuzz/fuzz_like_pattern     -runs=100
+./build/fuzz/fuzz/fuzz_having           -runs=100
+./build/fuzz/fuzz/fuzz_aggregate_where  -runs=100
+./build/fuzz/fuzz/fuzz_group_by_combinations -runs=100
 ./build/fuzz/fuzz/fuzz_batch_insert     -runs=50
 ./build/fuzz/fuzz/fuzz_connection_string -runs=100
 ./build/fuzz/fuzz/fuzz_update            -runs=100
@@ -142,9 +162,9 @@ pulls in the libFuzzer runtime and replaces `main()`). The storm library
 ### Run all harnesses at once
 
 ```bash
-mkdir -p corpus/where_string corpus/where_int corpus/where_int64 corpus/where_double corpus/where_bool corpus/where_optional corpus/blob corpus/like_pattern corpus/batch_insert corpus/connection_string corpus/update corpus/delete crashes
+mkdir -p corpus/where_string corpus/where_int corpus/where_int64 corpus/where_double corpus/where_bool corpus/where_optional corpus/blob corpus/like_pattern corpus/having corpus/aggregate_where corpus/group_by_combinations corpus/batch_insert corpus/connection_string corpus/update corpus/delete crashes
 
-for harness in fuzz_where_string fuzz_where_int fuzz_where_int64 fuzz_where_double fuzz_where_bool fuzz_where_optional fuzz_blob fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
+for harness in fuzz_where_string fuzz_where_int fuzz_where_int64 fuzz_where_double fuzz_where_bool fuzz_where_optional fuzz_blob fuzz_like_pattern fuzz_having fuzz_aggregate_where fuzz_group_by_combinations fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
     ./build/fuzz/fuzz/$harness corpus/${harness#fuzz_}/ -artifact_prefix=crashes/ -max_total_time=60
 done
 ```
@@ -216,7 +236,7 @@ Any per-insert memory leak accumulates across all iterations and becomes large a
 
 ```bash
 # Run all harnesses with exit-time LSAN using saved corpus (fast — reuses prior coverage)
-for harness in fuzz_where_string fuzz_where_int fuzz_where_int64 fuzz_where_double fuzz_where_bool fuzz_where_optional fuzz_blob fuzz_like_pattern fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
+for harness in fuzz_where_string fuzz_where_int fuzz_where_int64 fuzz_where_double fuzz_where_bool fuzz_where_optional fuzz_blob fuzz_like_pattern fuzz_having fuzz_aggregate_where fuzz_group_by_combinations fuzz_batch_insert fuzz_connection_string fuzz_update fuzz_delete; do
     ASAN_OPTIONS=detect_leaks=1:leak_check_at_exit=1 \
         ./build/fuzz/fuzz/$harness corpus/${harness#fuzz_}/ -runs=50000
 done
@@ -260,7 +280,7 @@ dispatch (`gh workflow run fuzz.yml -f seconds=600`). It is not part of `CI gate
   A new harness needs no edit to the workflow.
 - **Time** — 600 seconds per harness by default. Measured on 2026-12-25 with 120 seconds: the build job took
   1 min 12 s, each harness leg 2.5-2.7 min. At 600 seconds that is about 11 min per leg and about 130 runner
-  minutes for twelve harnesses (computed, not measured), so the run is weekly.
+  minutes for the twelve harnesses of that day (computed, not measured), so the run is weekly.
 - **Corpus** — each leg restores the newest `fuzz-corpus-<harness>` artifact of its branch, fuzzes,
   drops inputs that add no coverage (`-merge=1`) and saves it again (kept 90 days). The restore step
   logs how many files it got and from which run. A corpus not refreshed for 90 days is gone.

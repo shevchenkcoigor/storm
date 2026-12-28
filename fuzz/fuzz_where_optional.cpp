@@ -65,14 +65,7 @@ namespace {
 
     using Model = FuzzOptionalModel;
 
-    constexpr int TERMS = fuzz_oracle::COMPARISONS + fuzz_oracle::NULL_TESTS;
-
-    // The comparisons of a nullable column, then its NULL tests.
-    template <typename F, typename V>
-    auto term(const F& field, std::string_view col, int op, const V& x, const V& y) -> fuzz_oracle::Where {
-        return op < fuzz_oracle::COMPARISONS ? fuzz_oracle::comparison(field, col, op, x, y)
-                                             : fuzz_oracle::null_test(field, col, op - fuzz_oracle::COMPARISONS);
-    }
+    constexpr int TERMS = fuzz_oracle::NULLABLE_COMPARISONS;
 
     // Both columns set in ten rows, then a NULL in both, in the text and in the number.
     auto related_rows(int x, int y, const fuzz_where::TextInput& input) -> std::vector<Model> {
@@ -111,12 +104,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         return storm::QuerySet<Model>().where(f.id == obj.id).update<f.number, f.text>(obj).execute();
     });
 
-    const auto number_term = [&](int op, int a, int b) { return term(f.number, R"("number")", op, a, b); };
-    const auto text_term   = [&](int op, const std::string& a, const std::string& b) {
-        return term(f.text, R"("text")", op, a, b);
+    const auto number_term = [&](int op, int a, int b) {
+        return fuzz_oracle::nullable_comparison(f.number, R"("number")", op, a, b);
+    };
+    const auto text_term = [&](int op, const std::string& a, const std::string& b) {
+        return fuzz_oracle::nullable_comparison(f.text, R"("text")", op, a, b);
     };
     const std::string& text = input.text;
-    const std::string  half = text.substr(0, text.size() / 2);
+    const std::string  half = input.half();
     fuzz_where::check_terms(dbs, number_term, TERMS, x, y, fuzz_where::next_to(x, true), in);
     fuzz_where::check_select(dbs, number_term(fuzz_oracle::BETWEEN, y, x));
     fuzz_where::check_terms(dbs, text_term, TERMS, text, half, std::string(), in);

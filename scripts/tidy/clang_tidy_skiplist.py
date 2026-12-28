@@ -130,11 +130,11 @@ from typing import Iterable, Iterator
 #   message match, not a reviewed skip-list entry). Listing them explicitly
 #   is what #550 changed the mechanism to require.
 #
-#   fuzz/fuzz_oracle.h and fuzz/fuzz_where.h (#120) - textual headers included
-#   AFTER their includer's `import storm; import std;`. They name std:: types they
-#   never declare (those come from that `import std;`), so a standalone parse fails
-#   with `use of undeclared identifier 'std'`; like the harnesses, they have no
-#   compile_commands entry either.
+#   fuzz/fuzz_oracle.h, fuzz/fuzz_where.h and fuzz/fuzz_aggregate.h (#120) -
+#   textual headers included AFTER their includer's `import storm; import std;`.
+#   They name std:: types they never declare (those come from that `import std;`),
+#   so a standalone parse fails with `use of undeclared identifier 'std'`; like
+#   the harnesses, they have no compile_commands entry either.
 # src/ #include fragments (#671) -> the module unit whose purview #includes them.
 # Never linted standalone (they are KNOWN_UNPARSEABLE below), only through the
 # parent's compile command.
@@ -145,10 +145,13 @@ FRAGMENT_PARENTS = {
 }
 
 KNOWN_UNPARSEABLE = frozenset((
+    "fuzz/fuzz_aggregate_where.cpp",
     "fuzz/fuzz_batch_insert.cpp",
     "fuzz/fuzz_blob.cpp",
     "fuzz/fuzz_connection_string.cpp",
     "fuzz/fuzz_delete.cpp",
+    "fuzz/fuzz_group_by_combinations.cpp",
+    "fuzz/fuzz_having.cpp",
     "fuzz/fuzz_like_pattern.cpp",
     "fuzz/fuzz_where_bool.cpp",
     "fuzz/fuzz_where_double.cpp",
@@ -158,6 +161,7 @@ KNOWN_UNPARSEABLE = frozenset((
     "fuzz/fuzz_where_string.cpp",
     "fuzz/fuzz_models.h",
     "fuzz/fuzz_update.cpp",
+    "fuzz/fuzz_aggregate.h",
     "fuzz/fuzz_oracle.h",
     "fuzz/fuzz_where.h",
     "shared/query_builder.hpp",
