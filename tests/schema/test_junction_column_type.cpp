@@ -355,6 +355,33 @@ TYPED_TEST(UuidM2MJunctionTest, EagerLoadThroughUuidJunction) {
     EXPECT_EQ(loaded->begin()->tags.begin()->label, "draft");
 }
 
+// #922: objects saved with another spelling of their key still meet the canonical junction row,
+// in the FK check and in the two-query eager load.
+TYPED_TEST(UuidM2MJunctionTest, EagerLoadFindsKeysWrittenInAnotherSpelling) {
+    auto doc = (InsertStatement<UuidDoc, TypeParam>{})
+                       .query(UuidDoc{.id = UUID{"ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF"}, .title = "Spec"})
+                       .execute();
+    ASSERT_TRUE(doc.has_value()) << doc.error().message();
+    auto tag = (InsertStatement<UuidTag, TypeParam>{})
+                       .query(UuidTag{.id = UUID{"{fedcbafedcba4fed8cbafedcbafedcba}"}, .label = "draft"})
+                       .execute();
+    ASSERT_TRUE(tag.has_value()) << tag.error().message();
+    auto linked = DefaultConnection<TypeParam>::get()->execute(
+            "INSERT INTO UuidDoc_tags (UuidDoc_id, UuidTag_id) VALUES "
+            "('abcdefab-cdef-4abc-8def-abcdefabcdef', 'fedcbafe-dcba-4fed-8cba-fedcbafedcba')"
+    );
+    ASSERT_TRUE(linked.has_value()) << linked.error().message();
+
+    auto loaded = (SelectStatement<UuidDoc, TypeParam>{})
+                          .where(fields::UuidDoc.id == "{ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF}")
+                          .template join<fields::UuidDoc.tags>()
+                          .execute();
+    ASSERT_TRUE(loaded.has_value()) << loaded.error().message();
+    ASSERT_EQ(loaded->size(), 1U);
+    ASSERT_EQ(loaded->begin()->tags.size(), 1U);
+    EXPECT_EQ(loaded->begin()->tags.begin()->label, "draft");
+}
+
 // Mixed integer-owner / UUID-related junction, executed end to end: the two
 // column types must coexist in one table and both FKs must enforce.
 template <typename ConnType> class MixedPkM2MJunctionTest : public StormTestFixture<IntShelf, ConnType, UuidLabel> {};

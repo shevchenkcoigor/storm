@@ -13,6 +13,7 @@ import storm_orm_schema;
 import storm_orm_statements_erase;
 import storm_orm_statements_insert;
 import storm_orm_statements_select;
+import storm_orm_statements_update;
 import storm_orm_transaction;
 import storm_orm_utilities;
 import std;
@@ -21,10 +22,12 @@ import std;
 #include "test_fixture.h"
 using storm::field_specs_for;
 using storm::primary;
+using storm::selector_info;
 using storm::UUID;
 using storm::orm::statements::EraseStatement;
 using storm::orm::statements::InsertStatement;
 using storm::orm::statements::SelectStatement;
+using storm::orm::statements::UpdateStatement;
 using storm::orm::utilities::Collate;
 
 // ── #609: WHERE-clause filter comparisons against a UUID column still auto-generate on empty ──
@@ -49,9 +52,10 @@ namespace {
     // A UUID primary key plus a plain (non-PK) UUID column — proves the fix isn't limited to PK
     // columns, unlike #573's by-key path which only ever sees the PK.
     struct UuidFilterDoc {
-        [[= primary]] UUID id{};
-        UUID               related_uuid{};
-        std::string        title;
+        [[= primary]] UUID  id{};
+        UUID                related_uuid{};
+        std::string         title;
+        std::optional<UUID> reviewer{};
     };
 
     constexpr std::string_view kDocUuid      = "55555555-5555-4555-8555-555555555555";
@@ -357,6 +361,125 @@ TYPED_TEST(UuidFilterDocTest, SelectFilteredByEmptyStringCollatedUuidIsRejected)
                           .execute();
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().message(), kExpectedFilterError);
+}
+
+// ── #922: every accepted spelling of one UUID is the same value ──────────────────────────────────
+// UUID::is_valid accepts braces, any hex case and hyphens at any position, but the text used to be
+// bound as spelled: SQLite (TEXT) then kept six "different" values for one UUID, while PostgreSQL
+// (native uuid) returned the lower-case dashed form. Now the bind writes that form on both.
+namespace {
+
+    constexpr std::string_view kCanonicalRelated = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+
+    constexpr std::array<std::string_view, 6> kRelatedSpellings{
+            kCanonicalRelated,
+            "ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF",
+            "{abcdefab-cdef-4abc-8def-abcdefabcdef}",
+            "abcdefabcdef4abc8defabcdefabcdef",
+            "{ABCDEFABCDEF4ABC8DEFABCDEFABCDEF}",
+            "ab-cdefabcdef4abc8defabcdefabcd-ef",
+    };
+
+    // One new row per spelling of the related UUID, each under its own key.
+    auto docs_in_every_spelling() -> std::vector<UuidFilterDoc> {
+        std::vector<UuidFilterDoc> docs;
+        for (const std::string_view spelling : kRelatedSpellings) {
+            docs.push_back({.id = UUID::generate(), .related_uuid = UUID{spelling}, .title = std::string{spelling}});
+        }
+        return docs;
+    }
+
+} // namespace
+
+TYPED_TEST(UuidFilterDocTest, BulkInsertStoresTheCanonicalSpelling) {
+    const auto docs = docs_in_every_spelling();
+    auto inserted = (InsertStatement<UuidFilterDoc, TypeParam>{}).query(std::span<const UuidFilterDoc>(docs)).execute();
+    ASSERT_TRUE(inserted.has_value()) << inserted.error().message();
+    EXPECT_EQ(docs[1].related_uuid.value, kRelatedSpellings[1]) << "the caller's object must not be rewritten";
+
+    for (const std::string_view spelling : kRelatedSpellings) {
+        auto row =
+                (SelectStatement<UuidFilterDoc, TypeParam>{}).where(fields::UuidFilterDoc.title == spelling).execute();
+        ASSERT_TRUE(row.has_value()) << row.error().message();
+        ASSERT_EQ(row->size(), 1U);
+        EXPECT_EQ(row->begin()->related_uuid.value, kCanonicalRelated) << "written as " << spelling;
+        EXPECT_TRUE(row->begin()->related_uuid == UUID{spelling}) << "written must equal read: " << spelling;
+    }
+}
+
+TYPED_TEST(UuidFilterDocTest, OptionalUuidStoresTheCanonicalSpelling) {
+    ASSERT_TRUE((InsertStatement<UuidFilterDoc, TypeParam>{})
+                        .query(UuidFilterDoc{
+                                .id = UUID::generate(), .title = "Reviewed", .reviewer = UUID{kRelatedSpellings[4]}
+                        })
+                        .execute()
+                        .has_value());
+    auto row = (SelectStatement<UuidFilterDoc, TypeParam>{})
+                       .where(fields::UuidFilterDoc.reviewer == kRelatedSpellings[1])
+                       .execute();
+    ASSERT_TRUE(row.has_value()) << row.error().message();
+    ASSERT_EQ(row->size(), 1U);
+    ASSERT_TRUE(row->begin()->reviewer.has_value());
+    EXPECT_EQ(row->begin()->reviewer->value, kCanonicalRelated);
+}
+
+TYPED_TEST(UuidFilterDocTest, AFilterMatchesInAnySpelling) {
+    const auto docs = docs_in_every_spelling();
+    ASSERT_TRUE((InsertStatement<UuidFilterDoc, TypeParam>{})
+                        .query(std::span<const UuidFilterDoc>(docs))
+                        .execute()
+                        .has_value());
+
+    constexpr auto related = fields::UuidFilterDoc.related_uuid;
+    for (const std::string_view spelling : kRelatedSpellings) {
+        const auto count_where = [&](auto&& filter) -> std::int64_t {
+            auto count = (SelectStatement<UuidFilterDoc, TypeParam>{}).where(filter).count().execute();
+            EXPECT_TRUE(count.has_value()) << count.error().message();
+            return count.value_or(-1);
+        };
+        // The six rows above, never the two seeded by the fixture.
+        EXPECT_EQ(count_where(related == UUID{spelling}), 6) << spelling;
+        EXPECT_EQ(count_where(related == spelling), 6) << "text operand " << spelling;
+        EXPECT_EQ(count_where(related != UUID{spelling}), 2) << spelling;
+        EXPECT_EQ(count_where(related.in(UUID{spelling}, UUID{kRelatedUuid})), 7) << spelling;
+        EXPECT_EQ(count_where(related.collate(Collate::None) == spelling), 6) << spelling;
+    }
+}
+
+TYPED_TEST(UuidFilterDocTest, ConditionalUpdateStoresTheCanonicalSpelling) {
+    const UuidFilterDoc proto{.related_uuid = UUID{kRelatedSpellings[4]}};
+    auto                updated = (UpdateStatement<UuidFilterDoc, TypeParam>{})
+                           .template query_where<selector_info<fields::UuidFilterDoc.related_uuid>()>(
+                                   proto, fields::UuidFilterDoc.id == UUID{kDocUuid}
+                           )
+                           .execute();
+    ASSERT_TRUE(updated.has_value()) << updated.error().message();
+
+    auto row = (SelectStatement<UuidFilterDoc, TypeParam>{}).where(fields::UuidFilterDoc.id == kDocUuid).execute();
+    ASSERT_TRUE(row.has_value()) << row.error().message();
+    ASSERT_EQ(row->size(), 1U);
+    EXPECT_EQ(row->begin()->related_uuid.value, kCanonicalRelated);
+}
+
+// The FK column follows the target's key: both sides of the constraint and the filter agree.
+TYPED_TEST(UuidFkChildTest, FkToUuidKeyMatchesInAnySpelling) {
+    ASSERT_TRUE((InsertStatement<UuidFkOwner, TypeParam>{})
+                        .query(UuidFkOwner{.id = UUID{kRelatedSpellings[1]}, .name = "Upper"})
+                        .execute()
+                        .has_value());
+    auto child = (InsertStatement<UuidFkChild, TypeParam>{})
+                         .query(UuidFkChild{.owner = {.id = UUID{kRelatedSpellings[2]}}, .label = "Braced"})
+                         .execute();
+    ASSERT_TRUE(child.has_value()) << child.error().message();
+
+    auto joined = (SelectStatement<UuidFkChild, TypeParam>{})
+                          .where(fields::UuidFkChild.owner == kRelatedSpellings[3])
+                          .template join<fields::UuidFkChild.owner>()
+                          .execute();
+    ASSERT_TRUE(joined.has_value()) << joined.error().message();
+    ASSERT_EQ(joined->size(), 1U);
+    EXPECT_EQ(joined->begin()->label, "Braced");
+    EXPECT_EQ(joined->begin()->owner.name, "Upper");
 }
 
 // NOLINTEND(readability-implicit-bool-conversion)

@@ -442,4 +442,90 @@ TYPED_TEST(UuidRefEntryTest, BatchInsertWithOneEmptyOwnerKeyRollsBackTheEarlierR
             << "the earlier successful INSERT in the same batch must be rolled back";
 }
 
+// ============================================================================
+// #922: a key matches its row in any accepted spelling
+// ============================================================================
+
+namespace {
+
+    constexpr std::string_view kMixedKey       = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    constexpr std::string_view kMixedKeyUpper  = "ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF";
+    constexpr std::string_view kMixedKeyBraced = "{abcdefab-cdef-4abc-8def-abcdefabcdef}";
+    constexpr std::string_view kMixedKeyPlain  = "abcdefabcdef4abc8defabcdefabcdef";
+
+} // namespace
+
+TYPED_TEST(UuidKeyedDocTest, KeyMatchesInAnySpelling) {
+    auto inserted = (InsertStatement<UuidKeyedDoc, TypeParam>{})
+                            .query(UuidKeyedDoc{.id = UUID{kMixedKeyUpper}, .title = "New"})
+                            .execute();
+    ASSERT_TRUE(inserted.has_value()) << inserted.error().message();
+
+    auto updated = (UpdateStatement<UuidKeyedDoc, TypeParam>{})
+                           .query(UuidKeyedDoc{.id = UUID{kMixedKeyBraced}, .title = "Updated"})
+                           .execute();
+    ASSERT_TRUE(updated.has_value()) << updated.error().message();
+    EXPECT_EQ(this->title_of(kMixedKey), "Updated");
+
+    const std::vector<UuidKeyedDoc> batch{{.id = UUID{kMixedKeyPlain}, .title = "Batch"}};
+    auto batched = (UpdateStatement<UuidKeyedDoc, TypeParam>{}).query(std::span<const UuidKeyedDoc>(batch)).execute();
+    ASSERT_TRUE(batched.has_value()) << batched.error().message();
+    EXPECT_EQ(this->title_of(kMixedKey), "Batch");
+
+    auto erased = (EraseStatement<UuidKeyedDoc, TypeParam>{}).query(std::span<const UuidKeyedDoc>(batch)).execute();
+    ASSERT_TRUE(erased.has_value()) << erased.error().message();
+    EXPECT_EQ((count_rows<UuidKeyedDoc, TypeParam>()), 2) << "only the row named by the key goes";
+    EXPECT_EQ(this->title_of(kMixedKey), "<missing>");
+}
+
+// Two spellings of one key are a duplicate, not two rows. Last statement of the test: on PostgreSQL
+// the violation aborts the per-test transaction.
+TYPED_TEST(UuidKeyedDocTest, SecondSpellingOfAKeyViolatesThePrimaryKey) {
+    ASSERT_TRUE((InsertStatement<UuidKeyedDoc, TypeParam>{})
+                        .query(UuidKeyedDoc{.id = UUID{kMixedKey}, .title = "First"})
+                        .execute()
+                        .has_value());
+    auto duplicate = (InsertStatement<UuidKeyedDoc, TypeParam>{})
+                             .query(UuidKeyedDoc{.id = UUID{kMixedKeyUpper}, .title = "Second"})
+                             .execute();
+    ASSERT_FALSE(duplicate.has_value());
+    const std::string message{duplicate.error().message()};
+    EXPECT_TRUE(message.contains("UNIQUE constraint") || message.contains("unique constraint")) << message;
+}
+
+TYPED_TEST(UuidCompositeTest, UuidPartMatchesInAnySpelling) {
+    ASSERT_TRUE((InsertStatement<UuidComposite, TypeParam>{})
+                        .query(UuidComposite{.doc_id = UUID{kMixedKeyUpper}, .version = 7, .content = "New"})
+                        .execute()
+                        .has_value());
+    auto updated = (UpdateStatement<UuidComposite, TypeParam>{})
+                           .query(UuidComposite{.doc_id = UUID{kMixedKeyBraced}, .version = 7, .content = "Updated"})
+                           .execute();
+    ASSERT_TRUE(updated.has_value()) << updated.error().message();
+    EXPECT_EQ(this->content_of(kMixedKey, 7), "Updated");
+
+    auto erased = (EraseStatement<UuidComposite, TypeParam>{})
+                          .query(UuidComposite{.doc_id = UUID{kMixedKeyPlain}, .version = 7})
+                          .execute();
+    ASSERT_TRUE(erased.has_value()) << erased.error().message();
+    EXPECT_EQ((count_rows<UuidComposite, TypeParam>()), 2);
+}
+
+TYPED_TEST(UuidRefEntryTest, FkPartMatchesInAnySpelling) {
+    ASSERT_TRUE((InsertStatement<UuidOwner, TypeParam>{})
+                        .query(UuidOwner{.id = UUID{kMixedKeyUpper}, .name = "Mixed"})
+                        .execute()
+                        .has_value());
+    auto inserted = (InsertStatement<UuidRefEntry, TypeParam>{})
+                            .query(UuidRefEntry{.owner = {.id = UUID{kMixedKeyBraced}}, .sku = 50, .qty = 1})
+                            .execute();
+    ASSERT_TRUE(inserted.has_value()) << inserted.error().message();
+
+    auto updated = (UpdateStatement<UuidRefEntry, TypeParam>{})
+                           .query(UuidRefEntry{.owner = {.id = UUID{kMixedKeyPlain}}, .sku = 50, .qty = 2})
+                           .execute();
+    ASSERT_TRUE(updated.has_value()) << updated.error().message();
+    EXPECT_EQ(this->qty_of(kMixedKey, 50), 2);
+}
+
 // NOLINTEND(readability-implicit-bool-conversion)

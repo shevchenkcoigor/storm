@@ -530,7 +530,7 @@ so it can never read a member the value did not set (a Double or Bool on an inte
 | integer / floating | a number (an int64 literal needs a 64-bit field; a fraction needs a floating field; an integer written for a `float` must be exact in it: `16777217` is rejected) | out of range for the field, a string |
 | bool | `true` / `false`, or the integer `0` / `1` | any other integer (`7`), a string |
 | `std::chrono::duration` | an integer in the range of the duration's `rep`, `Int` or `Int64` alike (`expected.first` only, see below) | out of range for the `rep`, a fraction, a string |
-| `storm::UUID` | `'550e8400-e29b-41d4-a716-446655440000'` (8-4-4-4-12 **lower-case** hex) | upper-case hex (`storm::UUID` keeps its text verbatim: SQLite compares TEXT case-sensitively, PostgreSQL returns lower case), any other string or a number |
+| `storm::UUID` | `'550e8400-e29b-41d4-a716-446655440000'` (8-4-4-4-12 **lower-case** hex) | upper-case hex (a YAML literal is written in the canonical spelling both backends store and return, #922), any other string or a number |
 | `std::chrono::year_month_day` | `'2024-01-15'` (ISO date; the day must exist) | `'2023-02-29'`, words, a number |
 | `std::chrono::system_clock::time_point` | `'2024-01-15T10:30:00'` (UTC) | an out-of-range time, a number |
 | enum | the enumerator **name** (`Green`) | an unknown name, a number |

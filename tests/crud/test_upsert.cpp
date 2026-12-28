@@ -404,6 +404,27 @@ TYPED_TEST(UuidUpsertTimestampTest, DoUpdateRefreshesAutoUpdateTimestampWithUuid
     EXPECT_GE(after.value().begin()->updated_at, started);     // ... to now(), not just past the backdated value
 }
 
+// #922: the second spelling of a key conflicts with the first instead of adding a row.
+TYPED_TEST(UuidUpsertTimestampTest, UuidKeyConflictsInAnySpelling) {
+    QuerySet<UuidTimestampedUpsertRecord, TypeParam> qs;
+    const auto                                       upsert = [&qs](std::string_view key, std::string label) {
+        const UuidTimestampedUpsertRecord record{.id = UUID{key}, .label = std::move(label)};
+        return qs.insert(record)
+                .template on_conflict<fields::UuidTimestampedUpsertRecord.id>()
+                .template update<fields::UuidTimestampedUpsertRecord.label>()
+                .execute();
+    };
+    ASSERT_TRUE(upsert("ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF", "first").has_value());
+    auto second = upsert("{abcdefabcdef4abc8defabcdefabcdef}", "second");
+    ASSERT_TRUE(second.has_value()) << second.error().message();
+
+    auto rows = qs.select().execute();
+    ASSERT_TRUE(rows.has_value()) << rows.error().message();
+    ASSERT_EQ(rows->size(), 1U);
+    EXPECT_EQ(rows->begin()->id.value, "abcdefab-cdef-4abc-8def-abcdefabcdef");
+    EXPECT_EQ(rows->begin()->label, "second");
+}
+
 // ── #898: a field that is both `unique` and `fk<>` ──────────────────────────────────
 // Its column is "owner_id". The unique index named the bare "owner" (no such column, so
 // CREATE TABLE's index step failed), and the column carried no UNIQUE of its own.
