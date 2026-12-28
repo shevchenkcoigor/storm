@@ -51,6 +51,7 @@ export namespace storm {
     using meta::primary_assigned;      // NOLINT(misc-unused-using-decls)
     using meta::primary_autoincrement; // NOLINT(misc-unused-using-decls)
     using meta::primary_part;          // NOLINT(misc-unused-using-decls)
+    using meta::raw_bits;              // NOLINT(misc-unused-using-decls)
     using meta::signed_storage;        // NOLINT(misc-unused-using-decls)
     using meta::unique;                // NOLINT(misc-unused-using-decls)
 

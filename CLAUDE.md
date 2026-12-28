@@ -428,7 +428,7 @@ still works (re-exports are additive). Internal reflection helpers (`is_fk_field
 **Free-standing flag annotations (#492)**: the column flags are free-standing tag-object
 annotations — `primary`, `primary_autoincrement`, `indexed`,
 `unique`, `storm::auto_create`, `storm::auto_update`, `storm::signed_storage`,
-`storm::full_unsigned` (plus `primary_part`, #500) — replacing the former `enum class FieldAttr` (breaking, no
+`storm::full_unsigned` (plus `primary_part`, #500, and `storm::raw_bits`, #1051) — replacing the former `enum class FieldAttr` (breaking, no
 dual-spelling). Each is an empty tag struct + `inline constexpr` object in the
 `storm_orm_field_attr` leaf (`storm::meta`), mirroring `fk<>`; detection scans
 `annotations_of(m)` for the tag type (`has_annotation_type<Tag>`), the same pattern as
@@ -438,7 +438,7 @@ names/signatures; PK detection routes through `is_primary_member(info)` (matches
 `primary_autoincrement`, OR `primary_part`). The exclusivity the enum gave for free is restored by the
 `ModelAnnotationsValid<T>` concept (in `model_concepts.cppm`, ANDed into the `BaseStatement<T>`
 constraint list), which rejects per member: `primary` + `primary_autoincrement`, or
-`signed_storage` + `full_unsigned`. DDL is byte-identical — pure spelling change.
+two of `signed_storage` / `full_unsigned` / `raw_bits`. DDL is byte-identical — pure spelling change.
 
 **Composite & non-integer primary keys (#500-#537, #507, #565)** — `[[= primary_part]]` on
 two or more members declares a multi-column PK; `storm::UUID` is also accepted as a key. Both are
@@ -602,9 +602,10 @@ migration, not just new schemas; accepted because no production Storm database e
 
 **64-bit unsigned storage (#436)**: a bare `uint64_t` / `unsigned long` / `unsigned long long` field
 is a **compile-time error** (`ModelStorageAnnotated<T>` constraint on `BaseStatement`). Annotate with
-exactly one: `[[= storm::signed_storage]]` keeps today's signed `INTEGER`/`BIGINT` (byte-identical,
-same `bind_int64`/`extract_int64` hot path, zero perf change) for values ≤ INT64_MAX; or
-`[[= storm::full_unsigned]]` for order-preserving full-range `0..2⁶⁴−1` storage — SQLite zero-padded
+exactly one: `[[= storm::signed_storage]]`, a signed `INTEGER`/`BIGINT` (`bind_int64`/`extract_int64`)
+for values ≤ INT64_MAX, a larger one being a run-time error (#1051, below);
+`[[= storm::raw_bits]]`, the same column with no check (a value above INT64_MAX is stored negative, only
+equality is meaningful: hashes); or `[[= storm::full_unsigned]]` for order-preserving full-range `0..2⁶⁴−1` storage — SQLite zero-padded
 20-char `TEXT` (lexicographic == numeric order), PG `NUMERIC(20,0)`, slower string bind/extract. Both
 the `full_unsigned` bind/extract branches and the concept gate are compile-time-dispatched, so unrelated
 types and signed-64/smaller integers are unaffected. Signed-64 types stay correct as `BIGINT`/`INTEGER`.
@@ -615,6 +616,17 @@ and a `where()`/`having()` operand is bound as the same zero-padded text via `no
 (#924) and must be an **unsigned** integer (`> 5U`; `> 5` is a compile error). `sum<>()` on a
 `full_unsigned` field is a compile error (`AllSummable`: its `int64_t` result cannot hold the values the
 annotation exists for); `avg`/`min`/`max` stay allowed, they return `double`.
+
+**Range check of unsigned 64-bit values (#1051, BREAKING)**: a value above `INT64_MAX` used to be bound as a
+negative number with no error. The check is in `utilities::bind_int_like`, by the C++ type, so every write path
+gets it without asking; a `raw_bits` member opts out in `BaseStatement::bindable<Member>()`, which hands the
+binder an `int64_t`. A new site that binds a spliced member must go through `bindable<Member>()` (for an FK, with
+the target's key member): forgetting it makes a `raw_bits` value an error, never a silent wrap. A
+`where()`/`having()` operand is already an `int64_t` when it is bound, so the expression node carries
+`exceeds_int64_` (set by `operand_exceeds_int64<Member>`, checked once in `bind_params_direct`, for the `int64_t`
+nodes and `InExpression<int>`). A `signed_storage` default above `INT64_MAX` is a compile error
+(`ModelDefaultsFitColumns<T>` on `SchemaStatement<T>`; it was emitted as `DEFAULT -1`). Inside a caller's
+transaction the rows or chunks before the refused one stay applied until the caller rolls back. Enums with an unsigned 64-bit underlying type are not checked.
 
 **Duration storage (#1065, BREAKING)**: a `std::chrono::duration` field is stored as its count in its own unit —
 an integer column for an integer `rep`, `REAL`/`DOUBLE PRECISION` (the column of the `rep` itself) for a `float`/

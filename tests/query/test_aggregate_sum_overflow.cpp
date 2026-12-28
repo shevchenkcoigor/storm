@@ -24,6 +24,7 @@ struct SumRec {
     std::int64_t                              big{};
     std::int64_t                              other{};
     [[= storm::signed_storage]] std::uint64_t unsigned_big{};
+    [[= storm::raw_bits]] std::uint64_t       bits{};
     std::optional<std::int64_t>               opt_big;
     std::optional<double>                     opt_real;
     std::optional<float>                      opt_float;
@@ -294,21 +295,20 @@ TYPED_TEST(SumOverflowTest, SameQueryWorksAfterOverflowError) {
     expect_sum(qs.template sum<fields::SumRec.big>().execute(), kInt64Max);
 }
 
-// ── signed_storage above INT64_MAX: characterisation, not a promise ────────────────────────
-// The value is outside the documented 0..INT64_MAX range. It is bound as its two's-complement
-// negative, so select() round-trips it (Uint64SignedStorageTest in schema/test_types.cpp also
-// pins the ORDER BY side) but the database compares and sums a negative number — with no error,
-// identically on both backends.
+// ── raw_bits above INT64_MAX: characterisation, not a promise ──────────────────────────────
+// raw_bits stores such a value as its two's-complement negative (#1051), so the database compares
+// and sums a negative number, identically on both backends. signed_storage refuses the value
+// (crud/test_unsigned64_storage_range.cpp).
 
-TYPED_TEST(SumOverflowTest, SignedStorageAboveInt64MaxIsComparedAndSummedAsNegative) {
-    this->insert({{.unsigned_big = kAboveMax}, {.unsigned_big = 5}});
+TYPED_TEST(SumOverflowTest, RawBitsAboveInt64MaxIsComparedAndSummedAsNegative) {
+    this->insert({{.bits = kAboveMax}, {.bits = 5}});
     typename TestFixture::Qs qs;
 
-    auto positive = qs.where(fields::SumRec.unsigned_big > 0).count().execute();
+    auto positive = qs.where(fields::SumRec.bits > 0).count().execute();
     ASSERT_TRUE(positive.has_value()) << positive.error().message();
     EXPECT_EQ(positive.value(), 1);
 
-    expect_sum(qs.template sum<fields::SumRec.unsigned_big>().execute(), kInt64Min + 5);
+    expect_sum(qs.template sum<fields::SumRec.bits>().execute(), kInt64Min + 5);
 }
 
 // NOLINTEND(misc-const-correctness)

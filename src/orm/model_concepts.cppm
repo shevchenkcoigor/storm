@@ -37,6 +37,7 @@ export namespace storm::orm::statements {
         // Per-attribute predicates (#421) re-exposed from the leaf so statement modules
         // keep the meta:: qualifier.
         using storm::meta::has_full_unsigned_attr;  // NOLINT(misc-unused-using-decls)
+        using storm::meta::has_raw_bits_attr;       // NOLINT(misc-unused-using-decls)
         using storm::meta::has_signed_storage_attr; // NOLINT(misc-unused-using-decls)
         using storm::meta::is_auto_create;
         using storm::meta::is_auto_update;
@@ -239,7 +240,7 @@ export namespace storm::orm::statements {
         // #475). std::optional<T> is rejected outright — a nullable primary key is
         // meaningless, so unlike is_unsigned64_member this does NOT unwrap optional
         // first. A bare 64-bit unsigned type is rejected unless
-        // annotated storm::signed_storage: that annotation routes through the same
+        // annotated storm::signed_storage or storm::raw_bits: both route through the same
         // bind_int64/extract_int64 path every hardcoded-int64 PK site already uses
         // (select.cppm, join.cppm, insert.cppm); storm::full_unsigned stores as
         // zero-padded TEXT and would silently misread through those same sites, so it
@@ -253,7 +254,7 @@ export namespace storm::orm::statements {
                 return true;
             }
             if (t == ^^unsigned long || t == ^^unsigned long long) {
-                return meta::has_signed_storage_attr(member);
+                return meta::has_signed_storage_attr(member) || meta::has_raw_bits_attr(member);
             }
             if (t == ^^storm::orm::utilities::UUID) {
                 return true;
@@ -396,10 +397,10 @@ export namespace storm::orm::statements {
     concept ValidForeignKey = ModelWithPrimaryKey<utilities::optional_inner_type_t<FieldType>>;
 
     // Concept: every 64-bit unsigned field of T must carry an explicit storage
-    // annotation — storm::signed_storage or storm::full_unsigned (#436). A bare
-    // unsigned-64 field would silently store > INT64_MAX values as a negative int64
-    // (equality round-trips, but ORDER BY and external readers see the signed value),
-    // so we refuse it at the call site instead. Signed-64 and all smaller types are
+    // annotation — storm::signed_storage, storm::full_unsigned (#436) or storm::raw_bits
+    // (#1051). Neither database has an unsigned 64-bit integer, and the three differ in what
+    // happens to a value above INT64_MAX (error / slower storage / a negative number), so a
+    // bare field is refused at the call site instead of picking one. Signed-64 and all smaller types are
     // exempt. optional<uint64_t> is checked on its inner type. The annotation is read
     // directly on T's own members from data_members_of_v<T> (the ModelWithPrimaryKey
     // pattern), which is BMI-safe (#262, #694).
@@ -407,7 +408,7 @@ export namespace storm::orm::statements {
     concept ModelStorageAnnotated =
             std::ranges::all_of(storm::meta::data_members_of_v<T>, [](std::meta::info m) consteval {
                 return !storm::meta::is_unsigned64_member(m) || meta::has_signed_storage_attr(m) ||
-                       meta::has_full_unsigned_attr(m);
+                       meta::has_full_unsigned_attr(m) || meta::has_raw_bits_attr(m);
             });
 
     // Concept: every std::chrono::duration field of T has a rep whose counts all fit the column
@@ -445,7 +446,7 @@ export namespace storm::orm::statements {
     // stacked, so this concept restores the exclusivity guarantee at compile time,
     // rejecting per member:
     //   * both primary and primary_autoincrement (two primary-key modes),
-    //   * both signed_storage and full_unsigned (two 64-bit storage modes).
+    //   * two of signed_storage, full_unsigned and raw_bits (one 64-bit storage mode each).
     // Scope is exactly those two mutually-exclusive mode pairs; other flag properties
     // are validated by the sibling concepts (storage-type presence by ModelStorageAnnotated,
     // FK-policy nullability by ModelFkPoliciesValid, timestamp field type by the
@@ -460,8 +461,10 @@ export namespace storm::orm::statements {
                                 storm::meta::has_annotation_type<storm::meta::PrimaryAutoincrement>(m)
                         ) +
                         static_cast<std::size_t>(storm::meta::has_annotation_type<storm::meta::PrimaryAssigned>(m));
-                const bool storage_conflict = meta::has_signed_storage_attr(m) && meta::has_full_unsigned_attr(m);
-                return pk_mode_count <= 1 && !storage_conflict;
+                const std::size_t storage_mode_count = static_cast<std::size_t>(meta::has_signed_storage_attr(m)) +
+                                                       static_cast<std::size_t>(meta::has_full_unsigned_attr(m)) +
+                                                       static_cast<std::size_t>(meta::has_raw_bits_attr(m));
+                return pk_mode_count <= 1 && storage_mode_count <= 1;
             });
 
     // Counts of each primary-key annotation flavour on T (#500), computed in one pass

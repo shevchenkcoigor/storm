@@ -51,17 +51,33 @@ still read back correctly, but no longer match `==`/`IN`. Repair each affected c
 >
 > | Annotation | Column type | Range with correct ordering | Cost |
 > |---|---|---|---|
-> | `storm::signed_storage` | `INTEGER` (SQLite) / `BIGINT` (PG) | `0 .. INT64_MAX` (2⁶³−1) | none — same `bind_int64`/`extract_int64` hot path |
+> | `storm::signed_storage` | `INTEGER` (SQLite) / `BIGINT` (PG) | `0 .. INT64_MAX` (2⁶³−1); a larger value is a **run-time error** (#1051) | one comparison per written value |
 > | `storm::full_unsigned` | zero-padded 20-char `TEXT` (SQLite) / `NUMERIC(20,0)` (PG) | `0 .. 2⁶⁴−1` (full range) | slower string bind/extract, wider column |
+> | `storm::raw_bits` | `INTEGER` (SQLite) / `BIGINT` (PG) | none above `INT64_MAX`: any value round-trips, but only equality is meaningful (#1051) | none |
 >
-> **`signed_storage`** keeps today's behavior. It is byte-identical to a plain
-> signed 8-byte column and routes through the same `bind_int64`/`extract_int64`
-> calls, so there is **zero performance change**. Use it when the values are
-> always ≤ `INT64_MAX`. **Caveat:** a value > `INT64_MAX` is stored as a negative
-> `int64` — equality still round-trips (the read casts the signed bits back), but
-> `ORDER BY` / `>` / `<` / `BETWEEN` sort by the signed interpretation (so `2⁶³+1`
-> sorts *before* `1`) and any external reader (raw SQL, a BI tool) sees a negative
-> number. Pinned by `Uint64SignedStorageTest` in `tests/schema/test_types.cpp`.
+> **`signed_storage`** is a plain signed 8-byte column (`bind_int64`/`extract_int64`). Use it when
+> the values are always ≤ `INT64_MAX`. A larger value does not fit, so `execute()` returns an error
+> and nothing is written: single and bulk `insert()`, `update()`, upsert, `erase()` by object, and a
+> foreign key to such a key. A filter operand above `INT64_MAX` (`==`, `<`, `between()`, `in()`, …)
+> is the same error — see [WHERE_CLAUSES.md](../features/WHERE_CLAUSES.md#operand-types). Pinned by
+> `tests/crud/test_unsigned64_storage_range.cpp`.
+>
+> **BREAKING** (#1051): such a value used to be stored as a negative number with no error. To keep
+> that, change the annotation to `storm::raw_bits`: the column type is the same, so the database
+> needs no migration. Rows already stored negative still read back as the original large value, but
+> `update()` with such a value, `erase()` by such a key and a filter on it are errors until the field is
+> `raw_bits`.
+>
+> **Inside your own transaction** (`storm::begin()`), a refused value does not undo what ran before it:
+> the rows of a bulk `update()` and the finished chunks of a bulk `insert()`/`erase()` stay applied until
+> you roll back. Return without `commit()` and the guard does that. With no outer transaction the
+> statement rolls itself back.
+>
+> **Defaults**: a `signed_storage` member whose default is above `INT64_MAX` has no schema
+> (`ModelDefaultsFitColumns`, a compile error in `SchemaStatement`); it used to emit `DEFAULT -1`.
+>
+> **Enums** with an unsigned 64-bit underlying type take no annotation and are **not** checked: a value
+> above `INT64_MAX` is still stored as a negative number.
 >
 > **`full_unsigned`** stores the value order-preservingly: a 20-character
 > zero-padded decimal string on SQLite (`uint64_max` = `18446744073709551615` is
@@ -69,7 +85,8 @@ still read back correctly, but no longer match `==`/`IN`. Repair each affected c
 > PostgreSQL. The **full `0 .. 2⁶⁴−1` range round-trips for equality AND sorts
 > correctly**, and external readers see the true unsigned value. It pays a string
 > bind/extract on every access, so reach for it only when you actually need values
-> above `INT64_MAX`. Pinned by `Uint64FullUnsignedTest` in the same file.
+> above `INT64_MAX`. Pinned by `Uint64FullUnsignedTest` in
+> `tests/schema/test_types.cpp`.
 > `values()`, `distinct()` and `group_by()` keys read the stored value too (#1009 —
 > they used to return `INT64_MAX` for every value above it). A `where()`/`having()`
 > filter binds the same zero-padded text and takes an **unsigned** operand only
@@ -82,9 +99,13 @@ still read back correctly, but no longer match `==`/`IN`. Repair each affected c
 > it — both backends returned `INT64_MAX` with no error. A `signed_storage` field keeps
 > `sum<>()`, because its values are bounded by `INT64_MAX`; a *total* that does not fit
 > is a run-time error, as for any integer column (see
-> [SUM overflow](#sum-overflow-1011)). Storm does not check the bound on write: a
-> `signed_storage` value above `INT64_MAX` is stored negative with no error, and `SUM`
-> then adds that negative number.
+> [SUM overflow](#sum-overflow-1011)).
+>
+> **`raw_bits`** (#1051) is for values that are only bits: a 64-bit hash, a mask. The column is the
+> same as for `signed_storage`, with no range check: a value above `INT64_MAX` is stored as the
+> negative number with the same bits. `select()` returns the original value and `==` / `!=` / `in()`
+> work over the full range, but `ORDER BY`, `<`, `>`, `BETWEEN`, `SUM`, `MIN`, `MAX` and any external
+> reader see the negative number (`2⁶³` sorts *before* `1`).
 >
 > Signed 64-bit types (`int64_t` / `long` / `long long`) and all smaller integer
 > types are unaffected — no annotation needed.
@@ -95,7 +116,11 @@ struct Account {
     [[=primary]] int id;
     [[=storm::signed_storage]] std::uint64_t small_id;   // ≤ INT64_MAX
     [[=storm::full_unsigned]]  std::uint64_t full_range; // 0 .. 2⁶⁴−1
+    [[=storm::raw_bits]]       std::uint64_t hash;       // any 64 bits, equality only
 };
+
+qs.insert(Account{.small_id = UINT64_MAX}).execute(); // ❌ error() — nothing is written
+qs.insert(Account{.hash = UINT64_MAX}).execute();     // ✅ stored as -1, read back as UINT64_MAX
 ```
 
 **Usage:**
@@ -147,7 +172,7 @@ PostgreSQL, and a SQLite `STRICT` table, reject a fractional value in the old in
 
 Any other `rep` is a compile-time error (`ModelDurationRepValid<T>`, a `BaseStatement<T>` constraint),
 because a count might not fit the column: `long double`, and the unsigned 64-bit types — use a signed
-`rep` there, the `storm::signed_storage` / `storm::full_unsigned` annotations do not apply to a duration.
+`rep` there, the 64-bit storage annotations above do not apply to a duration.
 Also **BREAKING** (#1065): both used to compile.
 
 A floating default is written into the DDL with 6 fractional digits, as for a `double` field, so
@@ -366,7 +391,7 @@ Every `primary_part` member's type is checked at compile time by `PrimaryKeyType
 | Part type | Verdict |
 |---|---|
 | `short`, `int`, `long`, `long long` + `std::int16_t`/`int32_t`/`int64_t` | ✅ accepted |
-| `std::uint64_t` / `unsigned long` / `unsigned long long` | ✅ **only** with `[[= storm::signed_storage]]` |
+| `std::uint64_t` / `unsigned long` / `unsigned long long` | ✅ **only** with `[[= storm::signed_storage]]` or `[[= storm::raw_bits]]` |
 | `storm::UUID` | ✅ accepted |
 | `std::string` | ✅ accepted — **composite parts only** |
 | `std::string_view` | ✅ accepted, but see the note below — it cannot be read back |
@@ -1116,7 +1141,7 @@ primary-key member (the field annotated `primary` / `primary_autoincrement`).
 **Supported primary-key types: `short`, `int`, `long`, `long long`**, their fixed-width
 spellings (`std::int16_t`, `std::int32_t`, `std::int64_t`, …), and **`storm::UUID`** (#507).
 A `uint64_t` (or `unsigned long` / `unsigned long long`) primary key is
-accepted only when explicitly annotated `storm::signed_storage`; `storm::full_unsigned` is
+accepted only when explicitly annotated `storm::signed_storage` or `storm::raw_bits`; `storm::full_unsigned` is
 rejected even though it is a storage annotation, because it stores as zero-padded `TEXT`,
 which would silently misread through every hardcoded-`int64` primary-key extraction site
 (`select.cppm`, `join.cppm`, `insert.cppm`).
@@ -1126,7 +1151,7 @@ Rejected, each for a specific reason:
   two-valued primary key is nonsense. Same carve-out `NumericAggregateable` makes (#475).
 - **`char` / `signed char`** — a 1-byte identity is a pathological primary key; not in the
   accepted width list.
-- **Unsigned types without `storm::signed_storage`** — a bare `uint64_t` primary key is
+- **Unsigned types without `storm::signed_storage` or `storm::raw_bits`** — a bare `uint64_t` primary key is
   already a compile error via `ModelStorageAnnotated` (#436); this concept additionally
   rejects `full_unsigned` specifically as a primary-key type (see above).
 - **`std::optional<T>`** — a nullable primary key is meaningless; rejected outright, unlike

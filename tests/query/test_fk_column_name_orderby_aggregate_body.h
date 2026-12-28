@@ -165,7 +165,7 @@ TYPED_TEST(FkColumnNameTest, WhereFkMemberInExecutes) {
     }
 }
 
-// #610: make_in_expr must accept an operand WIDER than the FK target's PK type — the natural
+// #610: make_member_in_expr must accept an operand WIDER than the FK target's PK type — the natural
 // shape of insert()'s own return type (int64_t) against Person::id (int). Regression test for
 // a narrowing hard error: the requires-clause checks constructible_from (direct-init, permits
 // narrowing) but the old body used list-init (TargetType{value}), which rejects it — a bug the

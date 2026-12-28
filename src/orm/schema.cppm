@@ -374,6 +374,26 @@ export namespace storm::orm::schema {
         template <typename Owner>
         constexpr bool owner_constexpr_constructible = requires { typename std::bool_constant<(Owner{}, true)>; };
 
+        // False when Member's DEFAULT would be an unsigned 64-bit value above INT64_MAX: the clause is
+        // a signed number, so UINT64_MAX was emitted as DEFAULT -1 (#1051). Storing those bits is what
+        // raw_bits means, a full_unsigned column has no DEFAULT, and neither has a column-level primary key.
+        template <typename Owner, std::meta::info Member> consteval auto default_fits_column() -> bool {
+            if constexpr (!storm::meta::is_unsigned64_member(Member) || storm::meta::has_raw_bits_attr(Member) ||
+                          storm::meta::has_full_unsigned_attr(Member) ||
+                          (storm::meta::is_primary_member(Member) && !storm::meta::is_primary_part_member(Member)) ||
+                          !std::meta::has_default_member_initializer(Member) || !owner_constexpr_constructible<Owner>) {
+                return true;
+            } else {
+                const Owner def{}; // not constexpr: see append_default_clause
+                return !utilities::exceeds_int64(def.[:Member:]);
+            }
+        }
+
+        template <typename Owner>
+        inline constexpr bool defaults_fit_columns_v = []<std::size_t... I>(std::index_sequence<I...>) consteval {
+            return (default_fits_column<Owner, storm::meta::data_members_of_v<Owner>[I]>() && ...);
+        }(std::make_index_sequence<storm::meta::data_members_of_v<Owner>.size()>{});
+
         // Render the bool DEFAULT literal for the dialect (split out so the
         // dispatcher below stays at a single branch per storage class).
         template <Dialect D, typename SqlT> consteval void append_bool_default(SqlT& col, bool value) {
@@ -981,12 +1001,17 @@ export namespace storm::orm::schema {
 
     } // namespace detail
 
+    // Every DEFAULT clause of T's table holds the member's own default value (#1051).
+    template <typename T>
+    concept ModelDefaultsFitColumns = detail::defaults_fit_columns_v<T>;
+
     // ModelIndexNamesValid sits here, not on BaseStatement: this class is the only place an
     // index name is emitted, so TUs that only query pay nothing for the check (#1026).
     // ModelM2MJunctionColumnsUnique likewise: only this class creates a junction table (#1066).
+    // So does ModelDefaultsFitColumns: only this class writes a DEFAULT clause.
     template <typename T>
         requires storm::orm::statements::ModelIndexNamesValid<T> &&
-                 storm::orm::statements::ModelM2MJunctionColumnsUnique<T>
+                 storm::orm::statements::ModelM2MJunctionColumnsUnique<T> && ModelDefaultsFitColumns<T>
     class SchemaStatement : private storm::orm::statements::BaseStatement<T> {
         using Base = storm::orm::statements::BaseStatement<T>;
 

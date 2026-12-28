@@ -88,7 +88,9 @@ static_assert(CanInScore<int>, ".in() on a nullable int column must compile (#62
 template <typename V>
 concept CanInOptUuid = requires(V v) { fields::InNullableRow.opt_uuid.in(v); };
 static_assert(CanInOptUuid<storm::UUID>, ".in() on a nullable UUID column must compile (#625)");
-static_assert(CanInOptUuid<std::string_view>, "a string operand converts to UUID via make_in_expr's static_cast");
+static_assert(
+        CanInOptUuid<std::string_view>, "a string operand converts to UUID via make_member_in_expr's static_cast"
+);
 static_assert(!CanInOptUuid<int>, ".in(5) on a UUID column must be rejected — UUID is not int-constructible");
 
 // std::nullopt as an IN operand: SQL's `x IN (1, NULL)` never matches NULL rows (it is
@@ -114,7 +116,7 @@ static_assert(CanInIsActive<bool>, ".in() on a bool column must compile");
 static_assert(!CanInIsActive<const char*>, ".in(\"yes\") on a bool column must not coerce to true");
 static_assert(!CanInIsActive<std::nullptr_t>, ".in(nullptr) on a bool column must be rejected");
 static_assert(!CanInIsActive<double>, ".in(3.7) on a bool column must be rejected");
-// ...and integer narrowing stays allowed on an integer column, matching make_in_expr's documented
+// ...and integer narrowing stays allowed on an integer column, matching make_member_in_expr's documented
 // truncate-on-overflow tradeoff (#610).
 static_assert(CanInScore<std::int64_t>, "an int column accepts a wider integer operand");
 
@@ -243,7 +245,7 @@ TYPED_TEST(InNullableTest, InOnNullableUuidWithUuidOperand) {
     EXPECT_EQ(result.value().begin()->id, 1);
 }
 
-// make_in_expr static_casts each operand to TargetType before normalizing, so a string operand
+// make_member_in_expr static_casts each operand to TargetType before normalizing, so a string operand
 // becomes UUID(str) by construction — which is why .in() never needed #622's comparison-side fix.
 TYPED_TEST(InNullableTest, InOnNullableUuidWithStringOperand) {
     storm::QuerySet<InNullableRow, TypeParam> qs;
