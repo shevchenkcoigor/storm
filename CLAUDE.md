@@ -618,15 +618,17 @@ and a `where()`/`having()` operand is bound as the same zero-padded text via `no
 annotation exists for); `avg`/`min`/`max` stay allowed, they return `double`.
 
 **Range check of unsigned 64-bit values (#1051, BREAKING)**: a value above `INT64_MAX` used to be bound as a
-negative number with no error. The check is in `utilities::bind_int_like`, by the C++ type, so every write path
+negative number with no error. The check is in `utilities::bind_int_like` and, for an enum with an unsigned
+64-bit underlying type (#1103), `bind_enum`; it is by the C++ type (`can_exceed_int64<T>()`), so every write path
 gets it without asking; a `raw_bits` member opts out in `BaseStatement::bindable<Member>()`, which hands the
 binder an `int64_t`. A new site that binds a spliced member must go through `bindable<Member>()` (for an FK, with
 the target's key member): forgetting it makes a `raw_bits` value an error, never a silent wrap. A
 `where()`/`having()` operand is already an `int64_t` when it is bound, so the expression node carries
 `exceeds_int64_` (set by `operand_exceeds_int64<Member>`, checked once in `bind_params_direct`, for the `int64_t`
-nodes and `InExpression<int>`). A `signed_storage` default above `INT64_MAX` is a compile error
+nodes and `InExpression<int>`). A `signed_storage` or enum default above `INT64_MAX` is a compile error
 (`ModelDefaultsFitColumns<T>` on `SchemaStatement<T>`; it was emitted as `DEFAULT -1`). Inside a caller's
-transaction the rows or chunks before the refused one stay applied until the caller rolls back. Enums with an unsigned 64-bit underlying type are not checked.
+transaction the rows or chunks before the refused one stay applied until the caller rolls back. An enum takes no
+storage annotation, so it has no `raw_bits` opt-out.
 
 **Duration storage (#1065, BREAKING)**: a `std::chrono::duration` field is stored as its count in its own unit —
 an integer column for an integer `rep`, `REAL`/`DOUBLE PRECISION` (the column of the `rep` itself) for a `float`/

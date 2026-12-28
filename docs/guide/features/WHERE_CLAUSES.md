@@ -89,7 +89,7 @@ of hard-erroring inside the variant construction, and adding an arm needs no cha
 | `double`, `float` | ✅ | all 6, `BETWEEN`, `IN` | |
 | `bool` | ✅ | `==`, `!=`, `IN` | **The operand must be spelled `bool`** for `==`/`!=` and `IN` (also in `HAVING`, on `std::optional<bool>` and after `.collate()`), because `bool` is constructible from almost any scalar or pointer. Ordering and `BETWEEN` are rejected at compile time (#997). **BREAKING** (#658): `is_active == "yes"` and `is_active == 1` used to compile, and `== "yes"` returned no rows on SQLite but `true` rows on PostgreSQL. Write `== true` / `== false`; `== std::nullopt` on a nullable column is still `IS NULL`. `IN` (#625) binds from a `std::vector<bool>`, so `InExpression::bind_impl` iterates by `const ValueType&` |
 | `std::string`, `std::string_view` | ✅ | all 6, `BETWEEN`, `IN`, `LIKE`, `ILIKE` (#814), `startswith`/`endswith`/`contains` (#950), `COLLATE` | `like()` and the literal matchers have backend-defined case sensitivity; `ilike()` does not |
-| enum | ✅ | all 6, `BETWEEN`, `IN` | Folds to `int`, or `int64_t` when the underlying type's range does not fit `int` (wider than `int`, or 32-bit unsigned) — the width INSERT binds it with (#923, #973) |
+| enum | ✅ | all 6, `BETWEEN`, `IN` | Folds to `int`, or `int64_t` when the underlying type's range does not fit `int` (wider than `int`, or 32-bit unsigned) — the width INSERT binds it with (#923, #973). An enumerator above `INT64_MAX` is a run-time error (#1103), see [Operand types](#operand-types) |
 | `std::chrono::year_month_day` | ✅ | all 6, `BETWEEN`, `IN` | Compared as `"YYYY-MM-DD"` TEXT (lexicographic == chronological) |
 | `std::chrono::system_clock::time_point` | ✅ | all 6, `BETWEEN`, `IN` | Compared as `"YYYY-MM-DD HH:MM:SS"` TEXT |
 | `storm::UUID` | ✅ | `==`, `!=`, `IN` | Equality/IN only — ordering/`BETWEEN` rejected at compile time (#609/#407), including a string-spelled operand against a UUID column (#622, **BREAKING**: this used to compile as a plain TEXT compare). Applies to a direct column or a single-column FK to a UUID-PK model alike. An unset (empty) `==`/`!=`/`IN` comparison value is rejected at bind time rather than silently matching nothing, and a non-empty value is validated as RFC-4122 text and bound in its canonical spelling, so any accepted spelling matches (#922, [FIELD_TYPES.md](../reference/FIELD_TYPES.md#uuid-spelling-922)). For `==`/`!=` (not yet `IN`/`BETWEEN` via the YAML/JSON query builder), a plain string/string_view operand is accepted and converted to `storm::UUID` before that same validation (#622); a non-UUID-constructible operand (e.g. `== 5`) is rejected at compile time |
@@ -176,7 +176,8 @@ on every column except a `full_unsigned` or `raw_bits` one (or a foreign key to 
 to be bound as a negative number, so `signed_num == UINT64_MAX` matched the rows holding `-1`. This
 includes `in()` on an integer column of any width, and on a foreign key to one. The one exception is
 `in()` on a floating column, which converts the value to that floating type. `in()` still cuts a value
-within the `int64_t` range that does not fit a narrower column (#610).
+within the `int64_t` range that does not fit a narrower column (#610). An enumerator above `INT64_MAX`
+of an enum with an unsigned 64-bit underlying type is the same error (#1103, **BREAKING**).
 
 Both bounds of `between()` have the same type: `elapsed.between(1min, 2min)`, not `between(30s, 2min)`.
 

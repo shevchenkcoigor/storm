@@ -266,11 +266,21 @@ export namespace storm::orm::utilities {
 
     template <typename T> constexpr bool is_integer_source_v = is_int_source_v<T> || is_int64_source_v<T>;
 
-    // True for an unsigned 64-bit value above INT64_MAX: bound as int64_t it becomes a negative
-    // number (#1051). Constant false for every other type.
+    // True for a type holding values above INT64_MAX: an unsigned 64-bit integer (#1051), or an enum
+    // whose underlying type is one (#1103).
+    template <typename T> [[nodiscard]] consteval auto can_exceed_int64() noexcept -> bool {
+        if constexpr (std::is_enum_v<T>) {
+            return can_exceed_int64<std::underlying_type_t<T>>();
+        } else {
+            return std::unsigned_integral<T> && sizeof(T) == sizeof(std::int64_t);
+        }
+    }
+
+    // True for a value above INT64_MAX: bound as int64_t it becomes a negative number (#1051, #1103).
+    // Constant false for every type that cannot hold one.
     template <typename T> [[nodiscard]] constexpr auto exceeds_int64([[maybe_unused]] const T& value) noexcept -> bool {
-        if constexpr (std::unsigned_integral<T> && sizeof(T) >= sizeof(std::int64_t)) {
-            return value > static_cast<T>(std::numeric_limits<std::int64_t>::max());
+        if constexpr (can_exceed_int64<T>()) {
+            return static_cast<std::uint64_t>(value) > std::uint64_t{std::numeric_limits<std::int64_t>::max()};
         } else {
             return false;
         }
@@ -325,6 +335,9 @@ export namespace storm::orm::utilities {
     [[nodiscard]] auto bind_enum(StmtType& stmt, int param_index, T value) -> std::expected<void, ErrorType> {
         using Underlying = std::underlying_type_t<T>;
         if constexpr (enum_stored_as_int64_v<T>) {
+            if (exceeds_int64(value)) [[unlikely]] {
+                return exceeds_int64_error<ErrorType>();
+            }
             return stmt.bind_int64(param_index, static_cast<std::int64_t>(static_cast<Underlying>(value)));
         } else {
             return stmt.bind_int(param_index, static_cast<int>(static_cast<Underlying>(value)));

@@ -9,6 +9,8 @@
 // and SUM saw the negative one. Now every write of, and every comparison with, such a value is an
 // error. [[= storm::raw_bits]] is the opt-in to the old storage, for values that are only bits
 // (hashes, masks).
+// #1103: the same rule for an enum whose underlying type is an unsigned 64-bit one. It takes no
+// annotation, so it has no opt-out.
 
 import storm;
 import std;
@@ -108,16 +110,43 @@ struct RangeOwner {
     [[= storm::many_to_many<>]] std::vector<RangeTag> tags;
 };
 
+enum class RangeFlag : std::uint64_t {
+    None    = 0,
+    Five    = 5,
+    Largest = 0x7FFF'FFFF'FFFF'FFFF, // INT64_MAX
+    Above   = 0x8000'0000'0000'0000, // wrapped to INT64_MIN
+    Top     = 0xFFFF'FFFF'FFFF'FFFF, // wrapped to -1
+};
+enum class RangeULongFlag : unsigned long { None = 0, Largest = 0x7FFF'FFFF'FFFF'FFFF, Above = 0x8000'0000'0000'0000 };
+enum class RangeULLongFlag : unsigned long long {
+    None    = 0,
+    Largest = 0x7FFF'FFFF'FFFF'FFFF,
+    Above   = 0x8000'0000'0000'0000
+};
+// Signed: every value fits, and -1 is not an overflow.
+enum class RangeSignedFlag : std::int64_t { None = 0, Minus = -1 };
+
+struct RangeEnumRec {
+    [[= storm::primary]] int        id{};
+    [[= storm::unique]] std::string name;
+    RangeFlag                       flag{};
+    std::optional<RangeFlag>        opt_flag;
+    RangeULongFlag                  ulong_flag{};
+    RangeULLongFlag                 ullong_flag{};
+    RangeSignedFlag                 signed_flag{};
+};
+
 namespace fields {
-    inline constexpr auto IntChild   = storm::fields_of<::IntChild>;
-    inline constexpr auto RangeOwner = storm::fields_of<::RangeOwner>;
-    inline constexpr auto RangeRec   = storm::fields_of<::RangeRec>;
-    inline constexpr auto BitsRec    = storm::fields_of<::BitsRec>;
-    inline constexpr auto RangeKey   = storm::fields_of<::RangeKey>;
-    inline constexpr auto RangeParts = storm::fields_of<::RangeParts>;
-    inline constexpr auto RangeChild = storm::fields_of<::RangeChild>;
-    inline constexpr auto BitsKey    = storm::fields_of<::BitsKey>;
-    inline constexpr auto BitsChild  = storm::fields_of<::BitsChild>;
+    inline constexpr auto RangeEnumRec = storm::fields_of<::RangeEnumRec>;
+    inline constexpr auto IntChild     = storm::fields_of<::IntChild>;
+    inline constexpr auto RangeOwner   = storm::fields_of<::RangeOwner>;
+    inline constexpr auto RangeRec     = storm::fields_of<::RangeRec>;
+    inline constexpr auto BitsRec      = storm::fields_of<::BitsRec>;
+    inline constexpr auto RangeKey     = storm::fields_of<::RangeKey>;
+    inline constexpr auto RangeParts   = storm::fields_of<::RangeParts>;
+    inline constexpr auto RangeChild   = storm::fields_of<::RangeChild>;
+    inline constexpr auto BitsKey      = storm::fields_of<::BitsKey>;
+    inline constexpr auto BitsChild    = storm::fields_of<::BitsChild>;
 } // namespace fields
 
 namespace {
@@ -373,6 +402,163 @@ TYPED_TEST(SignedStorageM2MTest, FilterErrorLeavesTheConnectionUsable) {
     ASSERT_TRUE(rows.has_value()) << rows.error().message();
     ASSERT_EQ(rows->size(), 1);
     EXPECT_EQ(rows->begin()->tags.size(), 1);
+}
+
+// ── enums with an unsigned 64-bit underlying type (#1103) ──────────────────────────────────
+
+template <typename ConnType> class EnumStorageRangeTest : public StormTestFixture<RangeEnumRec, ConnType> {
+  public:
+    using Qs = QuerySet<RangeEnumRec, ConnType>;
+};
+TYPED_TEST_SUITE(EnumStorageRangeTest, DatabaseTypes);
+
+TYPED_TEST(EnumStorageRangeTest, InsertAboveInt64MaxIsErrorForEveryUnderlyingType) {
+    typename TestFixture::Qs qs;
+    expect_out_of_range(qs.insert(RangeEnumRec{.name = "a", .flag = RangeFlag::Above}).execute());
+    expect_out_of_range(qs.insert(RangeEnumRec{.name = "b", .flag = RangeFlag::Top}).execute());
+    expect_out_of_range(qs.insert(RangeEnumRec{.name = "c", .opt_flag = RangeFlag::Above}).execute());
+    expect_out_of_range(qs.insert(RangeEnumRec{.name = "d", .ulong_flag = RangeULongFlag::Above}).execute());
+    expect_out_of_range(qs.insert(RangeEnumRec{.name = "e", .ullong_flag = RangeULLongFlag::Above}).execute());
+    expect_count(qs, 0);
+}
+
+TYPED_TEST(EnumStorageRangeTest, Int64MaxRoundTripsAfterARefusedInsert) {
+    typename TestFixture::Qs qs;
+    expect_out_of_range(qs.insert(RangeEnumRec{.name = "a", .flag = RangeFlag::Above}).execute());
+    expect_ok(qs.insert(RangeEnumRec{
+                                .name        = "a",
+                                .flag        = RangeFlag::Largest,
+                                .opt_flag    = RangeFlag::Largest,
+                                .ulong_flag  = RangeULongFlag::Largest,
+                                .ullong_flag = RangeULLongFlag::Largest,
+                                .signed_flag = RangeSignedFlag::Minus
+                        })
+                      .execute());
+
+    auto rows = qs.where(fields::RangeEnumRec.flag == RangeFlag::Largest).select().execute();
+    ASSERT_TRUE(rows.has_value()) << rows.error().message();
+    ASSERT_EQ(rows->size(), 1);
+    EXPECT_EQ(rows->begin()->flag, RangeFlag::Largest);
+    EXPECT_EQ(rows->begin()->opt_flag, RangeFlag::Largest);
+    EXPECT_EQ(rows->begin()->ulong_flag, RangeULongFlag::Largest);
+    EXPECT_EQ(rows->begin()->ullong_flag, RangeULLongFlag::Largest);
+    EXPECT_EQ(rows->begin()->signed_flag, RangeSignedFlag::Minus);
+    expect_count(qs.where(fields::RangeEnumRec.signed_flag == RangeSignedFlag::Minus), 1);
+}
+
+TYPED_TEST(EnumStorageRangeTest, BulkInsertAboveInt64MaxStoresNothing) {
+    typename TestFixture::Qs qs;
+    expect_out_of_range(qs.insert(
+                                  std::vector<RangeEnumRec>{
+                                          {.name = "a", .flag = RangeFlag::Five}, {.name = "b", .flag = RangeFlag::Top}
+                                  }
+    ).execute());
+    expect_count(qs, 0);
+}
+
+TYPED_TEST(EnumStorageRangeTest, UpdateAboveInt64MaxLeavesTheRow) {
+    typename TestFixture::Qs qs;
+    auto                     id = qs.insert(RangeEnumRec{.name = "a", .flag = RangeFlag::Five}).execute();
+    ASSERT_TRUE(id.has_value()) << id.error().message();
+    const int key = static_cast<int>(id.value());
+
+    expect_out_of_range(qs.update(RangeEnumRec{.id = key, .name = "a", .flag = RangeFlag::Above}).execute());
+    expect_out_of_range(qs.update(RangeEnumRec{.id = key, .name = "a", .opt_flag = RangeFlag::Above}).execute());
+    expect_out_of_range(qs.update(std::vector<RangeEnumRec>{
+                                          {.id = key, .name = "a", .flag = RangeFlag::None},
+                                          {.id = key, .name = "a", .flag = RangeFlag::Above},
+                                  })
+                                .execute());
+    expect_count(qs.where(fields::RangeEnumRec.flag == RangeFlag::Five), 1);
+}
+
+TYPED_TEST(EnumStorageRangeTest, ConditionalUpdateAboveInt64MaxLeavesTheRow) {
+    typename TestFixture::Qs qs;
+    expect_ok(qs.insert(RangeEnumRec{.name = "a", .flag = RangeFlag::Five}).execute());
+    const RangeEnumRec above{.flag = RangeFlag::Above, .opt_flag = RangeFlag::Above};
+
+    expect_out_of_range(
+            qs.where(fields::RangeEnumRec.name == "a").template update<fields::RangeEnumRec.flag>(above).execute()
+    );
+    expect_out_of_range(qs.template update_all<fields::RangeEnumRec.flag>(above).execute());
+    expect_out_of_range(qs.template update_all<fields::RangeEnumRec.opt_flag>(above).execute());
+    // The out-of-range value in the filter.
+    expect_out_of_range(qs.where(fields::RangeEnumRec.flag != RangeFlag::Top)
+                                .template update<fields::RangeEnumRec.flag>(RangeEnumRec{})
+                                .execute());
+    expect_count(qs.where(fields::RangeEnumRec.flag == RangeFlag::Five), 1);
+}
+
+TYPED_TEST(EnumStorageRangeTest, UpsertAboveInt64MaxLeavesTheRow) {
+    typename TestFixture::Qs qs;
+    expect_ok(qs.insert(RangeEnumRec{.name = "a", .flag = RangeFlag::Five}).execute());
+
+    const RangeEnumRec above{.name = "a", .flag = RangeFlag::Above};
+    expect_out_of_range(qs.insert(above)
+                                .template on_conflict<fields::RangeEnumRec.name>()
+                                .template update<fields::RangeEnumRec.flag>()
+                                .execute());
+    expect_out_of_range(qs.insert(above).template on_conflict<fields::RangeEnumRec.name>().nothing().execute());
+    expect_count(qs.where(fields::RangeEnumRec.flag == RangeFlag::Five), 1);
+}
+
+TYPED_TEST(EnumStorageRangeTest, EveryComparisonAboveInt64MaxIsError) {
+    typename TestFixture::Qs qs;
+    expect_ok(qs.insert(RangeEnumRec{.name = "a", .flag = RangeFlag::Five}).execute());
+    constexpr auto flag = fields::RangeEnumRec.flag;
+
+    expect_out_of_range(qs.where(flag == RangeFlag::Above).select().execute());
+    expect_out_of_range(qs.where(flag != RangeFlag::Above).select().execute());
+    expect_out_of_range(qs.where(flag > RangeFlag::Above).select().execute());
+    expect_out_of_range(qs.where(flag >= RangeFlag::Above).select().execute());
+    expect_out_of_range(qs.where(flag < RangeFlag::Above).select().execute());
+    expect_out_of_range(qs.where(flag <= RangeFlag::Top).select().execute());
+    expect_out_of_range(qs.where(flag.in(RangeFlag::Five, RangeFlag::Above)).select().execute());
+    expect_out_of_range(qs.where(flag.between(RangeFlag::None, RangeFlag::Above)).select().execute());
+    expect_out_of_range(qs.where(flag.between(RangeFlag::Above, RangeFlag::Top)).select().execute());
+    expect_out_of_range(qs.where(fields::RangeEnumRec.opt_flag == RangeFlag::Above).select().execute());
+    expect_out_of_range(qs.where(fields::RangeEnumRec.opt_flag.in(RangeFlag::Above)).select().execute());
+    expect_out_of_range(qs.where(fields::RangeEnumRec.ulong_flag == RangeULongFlag::Above).select().execute());
+    expect_out_of_range(qs.where(fields::RangeEnumRec.ullong_flag == RangeULLongFlag::Above).select().execute());
+
+    // The largest value that fits still works in each form.
+    expect_count(qs.where(flag < RangeFlag::Largest), 1);
+    expect_count(qs.where(flag.in(RangeFlag::Five, RangeFlag::Largest)), 1);
+    expect_count(qs.where(flag.between(RangeFlag::None, RangeFlag::Largest)), 1);
+}
+
+TYPED_TEST(EnumStorageRangeTest, FilterErrorReachesEveryQueryForm) {
+    typename TestFixture::Qs qs;
+    expect_ok(qs.insert(RangeEnumRec{.name = "a", .flag = RangeFlag::Five}).execute());
+    const auto above = fields::RangeEnumRec.flag < RangeFlag::Above;
+    const auto fits  = fields::RangeEnumRec.flag == RangeFlag::Five;
+
+    expect_out_of_range(qs.where(fits && above).select().execute());
+    expect_out_of_range(qs.where(!above).count().execute());
+    expect_out_of_range(qs.where(above).erase().execute());
+    expect_out_of_range(qs.template group_by<fields::RangeEnumRec.flag>()
+                                .having(fields::RangeEnumRec.flag < RangeFlag::Above)
+                                .count()
+                                .execute());
+    expect_out_of_range(qs.template group_by<fields::RangeEnumRec.flag>()
+                                .having(fields::RangeEnumRec.flag.in(RangeFlag::Above))
+                                .count()
+                                .execute());
+    expect_count(qs, 1);
+}
+
+// Rows written before #1103 hold the negative number; reading them back is unchanged.
+TYPED_TEST(EnumStorageRangeTest, StoredNegativeNumberReadsBackAsTheOriginalValue) {
+    typename TestFixture::Qs qs;
+    auto                     conn = storm::db::DefaultConnection<TypeParam>::get();
+    expect_ok(conn->execute(
+            R"(INSERT INTO "rangeenumrec" ("name", "flag", "ulong_flag", "ullong_flag", "signed_flag"))"
+            R"( VALUES ('old', -1, 0, 0, 0))"
+    ));
+    auto rows = qs.select().execute();
+    ASSERT_TRUE(rows.has_value()) << rows.error().message();
+    ASSERT_EQ(rows->size(), 1);
+    EXPECT_EQ(rows->begin()->flag, RangeFlag::Top);
 }
 
 // ── raw_bits: today's storage, unchanged ───────────────────────────────────────────────────
