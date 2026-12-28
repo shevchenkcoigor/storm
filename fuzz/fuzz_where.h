@@ -1,8 +1,8 @@
 #pragma once
 
-// Shared by the WHERE harnesses (fuzz_where_*, fuzz_like_pattern) and fuzz_blob: the same rows in DB A
-// and its raw twin, one SELECT ... WHERE through Storm on A and hand-written on B, and the comparison of the
-// rows they return (fuzz_oracle.h).
+// Shared by the WHERE harnesses (fuzz_where_*, fuzz_like_pattern), fuzz_blob and, through
+// fuzz_aggregate.h, the aggregate ones: the same rows in DB A and its raw twin, one SELECT ... WHERE through
+// Storm on A and hand-written on B, and the comparison of the rows they return (fuzz_oracle.h).
 //
 // Every input seeds rows derived from the values it then queries with. A random number or string
 // would match no unrelated row, and a wrong operator or bound value would go unseen.
@@ -52,16 +52,16 @@ template <typename Model> struct Databases {
 };
 
 // The same row into both databases, by the same raw INSERT.
-template <typename Model> auto insert(const Databases<Model> &dbs, const Model &row) -> void {
-    const auto values = Table<Model>::values(row);
+template <typename Model, typename Row = Model> auto insert(const Databases<Model> &dbs, const Row &row) -> void {
+    const auto values = Table<Row>::values(row);
     for (sqlite3 *db : {dbs.a, dbs.b.get()}) {
-        fuzz_oracle::must_run(db, Table<Model>::INSERT, values);
+        fuzz_oracle::must_run(db, Table<Row>::INSERT, values);
     }
 }
 
-// Fresh databases for one input, both holding `rows`.
-template <typename Model> auto open_seeded(const std::vector<Model> &rows) -> Databases<Model> {
-    sqlite3 *const a = fuzz_oracle::open_storm_db<Model>();
+// Fresh databases for one input, both holding `rows` and an empty table of each Related model.
+template <typename Model, typename... Related> auto open_seeded(const std::vector<Model> &rows) -> Databases<Model> {
+    sqlite3 *const a = fuzz_oracle::open_storm_db<Model, Related...>();
     Databases<Model> dbs{.a = a, .b = fuzz_oracle::open_twin(a)};
     for (const auto &row : rows) {
         insert(dbs, row);
@@ -115,54 +115,51 @@ template <typename Model> auto check_select(const Databases<Model> &dbs, const W
     sql += where.sql;
     sql += R"( ORDER BY "id")";
 
-    std::string op = sql;
-    op += " -- binds:";
-    for (const auto &value : where.binds) {
-        op += ' ';
-        op += fuzz_oracle::render_value(value);
-    }
-
-    auto storm = storm::QuerySet<Model>().where(where.expr).select().execute();
-    auto raw = fuzz_oracle::query_rows(dbs.b.get(), sql, where.binds);
-    fuzz_oracle::check_agreement(op, storm.has_value(), storm ? std::string() : std::string(storm.error().message()),
-                                 raw ? std::expected<void, std::string>{} : std::unexpected(raw.error()), dbs.a,
-                                 dbs.b.get());
-    if (!storm) {
-        if (storm.error().message() != raw.error()) {
-            std::string detail = "Storm: ";
-            detail += storm.error().message();
-            detail += "\nraw SQL: ";
-            detail += raw.error();
-            op += ": Storm and the raw SQL failed with different errors";
-            fuzz_oracle::fuzz_fail(op, dbs.a, dbs.b.get(), detail);
+    const auto to_rows = [](const auto &objects) {
+        std::vector<Model> found(objects.begin(), objects.end());
+        std::ranges::sort(found, {}, &Model::id);
+        fuzz_oracle::Rows rows;
+        for (const auto &row : found) {
+            rows.push_back(Table<Model>::values(row) | std::views::transform(fuzz_oracle::to_cell) |
+                           std::ranges::to<std::vector>());
         }
-        return;
-    }
-
-    std::vector<Model> found(storm->begin(), storm->end());
-    std::ranges::sort(found, {}, &Model::id);
-    fuzz_oracle::Rows rows;
-    for (const auto &row : found) {
-        rows.push_back(Table<Model>::values(row) | std::views::transform(fuzz_oracle::to_cell) |
-                       std::ranges::to<std::vector>());
-    }
-    fuzz_oracle::check_rows(op, Table<Model>::columns(), {.storm = std::move(rows), .raw = std::move(*raw)}, dbs.a,
-                            dbs.b.get());
+        return rows;
+    };
+    const auto storm = storm::QuerySet<Model>().where(where.expr).select().execute();
+    fuzz_oracle::check_returned(fuzz_oracle::describe(sql, where.binds), Table<Model>::columns(),
+                                {.storm = storm ? fuzz_oracle::Returned(to_rows(*storm))
+                                                : std::unexpected(std::string(storm.error().message())),
+                                 .raw = fuzz_oracle::query_rows(dbs.b.get(), sql, where.binds)},
+                                dbs.a, dbs.b.get());
 }
 
-// `term(op, x, y)` builds one comparison, for `op` in [0, ops). Checks each of them, then one
-// expression of three such terms, joined by AND / OR and nested either way, as the input chooses.
-template <typename Model, typename Term, typename V>
-auto check_terms(const Databases<Model> &dbs, const Term &term, int ops, V x, V y, V z, fuzz_oracle::ByteReader &in)
-    -> void {
-    for (int op = 0; op < ops; ++op) {
-        check_select(dbs, term(op, x, y));
-    }
+// Three terms, joined by AND / OR and nested either way, as the input chooses. `term(op, x, y)`
+// builds one comparison, for `op` in [0, ops).
+template <typename Term, typename V>
+auto nested_terms(const Term &term, int ops, const V &x, const V &y, const V &z, fuzz_oracle::ByteReader &in) -> Where {
     const std::uint8_t shape = in.u8();
     Where first = term(in.u8() % ops, x, y);
     Where second = term(in.u8() % ops, y, x);
     Where third = term(in.u8() % ops, z, y);
-    check_select(dbs, fuzz_oracle::nest(std::move(first), std::move(second), std::move(third), shape));
+    return fuzz_oracle::nest(std::move(first), std::move(second), std::move(third), shape);
+}
+
+// Passes each comparison of `term` to `check`, then nested_terms().
+template <typename Check, typename Term, typename V>
+    requires std::invocable<const Check &, Where>
+auto check_terms(const Check &check, const Term &term, int ops, V x, V y, V z, fuzz_oracle::ByteReader &in) -> void {
+    for (int op = 0; op < ops; ++op) {
+        check(term(op, x, y));
+    }
+    check(nested_terms(term, ops, x, y, z, in));
+}
+
+// The same, each as the WHERE of a check_select().
+template <typename Model, typename Term, typename V>
+auto check_terms(const Databases<Model> &dbs, const Term &term, int ops, V x, V y, V z, fuzz_oracle::ByteReader &in)
+    -> void {
+    check_terms([&](const Where &where) { check_select(dbs, where); }, term, ops, std::move(x), std::move(y),
+                std::move(z), in);
 }
 
 // ---- Numeric operands and the values they can match ---------------------------------------------
@@ -177,6 +174,30 @@ template <typename T> auto next_to(T v, bool above) -> T {
         return static_cast<T>(above ? bits + 1U : bits - 1U);
     }
 }
+
+// Any bit pattern (one in four), a special value random bits rarely hit (one in four), or a small
+// number with a fraction.
+template <typename T> auto read_real(fuzz_oracle::ByteReader &in) -> T {
+    using Limits = std::numeric_limits<T>;
+    static constexpr auto SPECIAL =
+        std::to_array<T>({Limits::quiet_NaN(), Limits::infinity(), -Limits::infinity(), T{-0.0}, T{0},
+                          Limits::denorm_min(), Limits::min(), Limits::max()});
+    switch (in.u8() % 4) {
+    case 0:
+        if constexpr (std::same_as<T, float>) {
+            return std::bit_cast<float>(in.u32());
+        } else {
+            return std::bit_cast<double>(in.u64());
+        }
+    case 1:
+        return SPECIAL[in.u8() % SPECIAL.size()];
+    default:
+        return static_cast<T>(static_cast<std::int16_t>(in.u16())) / T{10};
+    }
+}
+
+// A value a NOT NULL column can store: SQLite turns a NaN into NULL.
+template <typename T> auto or_zero(T v) -> T { return std::isnan(v) ? T{} : v; }
 
 // How many values related_numbers() and related_rows() return, so that a harness can pair them.
 inline constexpr std::size_t RELATED = 10;
@@ -210,6 +231,9 @@ auto check_numeric(const Databases<Model> &dbs, const F &field, std::string_view
 struct TextInput {
     std::uint8_t mode;
     std::string text;
+
+    // The other operand of a text comparison.
+    [[nodiscard]] auto half() const -> std::string { return text.substr(0, text.size() / 2); }
 };
 
 // With an even mode the bytes are the text as they are (embedded NULs and invalid UTF-8 included);
@@ -269,7 +293,7 @@ inline auto related_rows(const TextInput &input) -> std::vector<FuzzModel> {
     }
     auto names = std::to_array<std::string>({
         text,
-        text.substr(0, text.size() / 2),
+        input.half(),
         std::move(longer),
         std::move(altered),
         swap_ascii_case(text),
