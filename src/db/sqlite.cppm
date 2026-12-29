@@ -194,6 +194,10 @@ export namespace storm::db::sqlite {
         [[nodiscard]] auto begin_transaction() noexcept -> std::expected<void, Error> {
             return step_and_reset(txn_statements_.begin);
         }
+        // A SQLite transaction already reads one snapshot, so this is a plain BEGIN (#1127).
+        [[nodiscard]] auto begin_read_snapshot() noexcept -> std::expected<void, Error> {
+            return begin_transaction();
+        }
         [[nodiscard]] auto commit_transaction() noexcept -> std::expected<void, Error> {
             return step_and_reset(txn_statements_.commit);
         }

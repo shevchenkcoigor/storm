@@ -40,6 +40,10 @@ namespace fake_pq {
 
         // PQexecPrepared: failed status.
         std::optional<int> exec_prepared_status;
+        // Runs once, just before the Nth call (1-based) is sent: lets a second connection
+        // commit between two statements of one ORM operation (#1127).
+        std::function<void()> exec_prepared_hook;
+        int                   exec_prepared_hook_on = -1;
 
         // PQexec: exec_null returns null on EVERY call, the Nth included. Otherwise
         // exec_fail_on fails only the Nth call (1-based) with PGRES_FATAL_ERROR, and
@@ -140,6 +144,9 @@ namespace fake_pq {
                 int                result_format
         ) noexcept -> PGresult* {
             ++plan.exec_prepared_calls;
+            if (plan.exec_prepared_hook_on == plan.exec_prepared_calls) {
+                std::exchange(plan.exec_prepared_hook, nullptr)();
+            }
             if (plan.exec_prepared_status) {
                 return PQmakeEmptyPGresult(conn, static_cast<ExecStatusType>(*plan.exec_prepared_status));
             }
@@ -179,6 +186,14 @@ namespace fake_pq {
         }
         static auto exec_prepared_status(int status) -> void {
             FakePqApi::plan.exec_prepared_status = status;
+        }
+        // `hook` runs just before the Nth prepared execution from now, once.
+        static auto before_exec_prepared(int nth, std::function<void()> hook) -> void {
+            FakePqApi::plan.exec_prepared_hook    = std::move(hook);
+            FakePqApi::plan.exec_prepared_hook_on = FakePqApi::plan.exec_prepared_calls + nth;
+        }
+        static auto exec_prepared_hook_pending() -> bool {
+            return static_cast<bool>(FakePqApi::plan.exec_prepared_hook);
         }
         static auto exec_returns_null() -> void {
             FakePqApi::plan.exec_null = true;

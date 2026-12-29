@@ -148,6 +148,8 @@ export namespace storm::db {
         { conn.enter_transaction() } noexcept;
         { conn.leave_transaction() } noexcept;
         { conn.begin_transaction() } noexcept -> std::same_as<std::expected<void, typename ConnType::Error>>;
+        // Read-only use; every statement of the transaction reads one snapshot (#1127).
+        { conn.begin_read_snapshot() } noexcept -> std::same_as<std::expected<void, typename ConnType::Error>>;
         { conn.commit_transaction() } noexcept -> std::same_as<std::expected<void, typename ConnType::Error>>;
         { conn.rollback_transaction() } noexcept -> std::same_as<std::expected<void, typename ConnType::Error>>;
     };

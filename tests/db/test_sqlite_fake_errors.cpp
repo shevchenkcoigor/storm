@@ -2940,6 +2940,9 @@ namespace {
             ++begin_calls;
             return outcome(fail_begin, SQLITE_BUSY);
         }
+        [[nodiscard]] auto begin_read_snapshot() noexcept -> std::expected<void, Error> {
+            return begin_transaction();
+        }
         [[nodiscard]] auto commit_transaction() noexcept -> std::expected<void, Error> {
             ++commit_calls;
             return outcome(fail_commit, SQLITE_BUSY);

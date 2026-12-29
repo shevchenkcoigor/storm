@@ -981,8 +981,9 @@ namespace {
 
     // #742: the connection's own transaction commands, one row per method.
     using TxnCommand = std::expected<void, PgError> (FakeConn::*)() noexcept;
-    constexpr std::array<std::pair<std::string_view, TxnCommand>, 3> kTxnCommands = {{
+    constexpr std::array<std::pair<std::string_view, TxnCommand>, 4> kTxnCommands = {{
             {"BEGIN TRANSACTION", &FakeConn::begin_transaction},
+            {"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", &FakeConn::begin_read_snapshot},
             {"COMMIT", &FakeConn::commit_transaction},
             {"ROLLBACK", &FakeConn::rollback_transaction},
     }};

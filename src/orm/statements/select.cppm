@@ -578,15 +578,16 @@ export namespace storm::orm::statements {
         // M2M two-query predicate-pushdown execution (#391, #392). Q1 loads the
         // base entities once; each relation's Q2 loads (owner_pk, related.*)
         // filtered by the same base subquery; all are stitched client-side
-        // through one pk→entity map. Everything runs inside one transaction. On
-        // SQLite that is one snapshot; PostgreSQL's default READ COMMITTED takes
-        // a new one per statement, so a write committed between Q1 and Q2 can be
-        // visible to Q2 only. INNER drops entities empty in any inner relation
-        // after the stitch; LEFT keeps them.
+        // through one pk→entity map. Everything runs inside one transaction that
+        // reads one snapshot, so Q2's subquery selects the rows Q1 returned even
+        // if another session commits in between (#1127). Inside a caller's
+        // transaction the caller's isolation level applies: PostgreSQL's default
+        // READ COMMITTED takes a new snapshot per statement. INNER drops entities
+        // empty in any inner relation after the stitch; LEFT keeps them.
         [[nodiscard]] auto execute_m2m_2query(const QueryClauses& c) noexcept -> std::expected<plf::hive<T>, Error> {
             const auto& wrapper = *c.join_wrapper;
 
-            auto txn = storm::orm::utilities::TransactionGuard<ConnType>::begin(conn_);
+            auto txn = storm::orm::utilities::TransactionGuard<ConnType>::begin_read_snapshot(conn_);
             if (!txn) {
                 return std::unexpected(txn.error());
             }
