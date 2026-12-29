@@ -170,7 +170,7 @@ for (auto& obj : objects) {
 
 Prefer `storm::begin(conn)` over raw `conn->execute("BEGIN TRANSACTION")`: the
 guard rolls back on failure and cooperates with batch ops' inner transactions
-(no nested-BEGIN collision, #9).
+(#9), which are refused inside a raw `BEGIN` (#1134).
 
 #### Benchmark Results (10,000 inserts, in-memory SQLite)
 
@@ -211,25 +211,20 @@ This optimization is **universal** - it works for PostgreSQL, MySQL, SQLite, and
 #### Error Handling with Manual Transactions
 
 ```cpp
-const auto& conn = DefaultConnection<>::get();
-
-if (auto result = conn->execute("BEGIN TRANSACTION"); !result) {
+auto txn = storm::begin(DefaultConnection<>::get());
+if (!txn) {
     // Handle error
     return;
 }
 
-bool success = true;
 for (auto& obj : objects) {
-    if (auto result = qs.insert(obj); !result) {
-        success = false;
-        break;
+    if (auto result = qs.insert(obj).execute(); !result) {
+        return; // the guard rolls back
     }
 }
 
-if (success) {
-    conn->execute("COMMIT");
-} else {
-    conn->execute("ROLLBACK");
+if (auto committed = txn->commit(); !committed) {
+    // Handle error
 }
 ```
 
@@ -259,13 +254,14 @@ prepare_and_transact(conn, true,
 ```cpp
 // ✅ FAST: Flat code (93-94% efficiency)
 auto* stmt = *conn_->prepare_cached(sql);  // Connection cache: one prepare, reused by SQL text
-conn_->execute("BEGIN TRANSACTION");
+auto txn = TransactionGuard<ConnType>::begin(conn_);
+if (!txn) return std::unexpected(txn.error());
 for (const auto& obj : objects) {
     stmt->reset();
     bind(...);
     stmt->execute();
 }
-conn_->execute("COMMIT");
+return txn->commit();
 ```
 
 #### Why Lambdas Are Slower

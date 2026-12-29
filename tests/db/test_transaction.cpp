@@ -14,9 +14,12 @@ import storm_orm_statements_select;
 import storm_orm_statements_update;
 import storm_orm_transaction;
 import storm_orm_utilities;
+import storm_plf_hive;
 import std;
 
-#include "../../shared/models/person.h" // NOSONAR cpp:S954
+#include "../../shared/models/person.h"      // NOSONAR cpp:S954
+#include "../query/test_m2m_models.h"        // NOSONAR cpp:S954
+#include "../query/test_reverse_fk_models.h" // NOSONAR cpp:S954
 #include "test_fixture.h"
 #include "test_seed_helpers.h"
 using storm::db::DefaultConnection;
@@ -412,4 +415,102 @@ TYPED_TEST(PublicTransactionApiTest, NestedChunkedEraseCooperatesAndCommits) {
     ASSERT_TRUE(txn->commit().has_value());
 
     EXPECT_EQ(this->countPersons(), 0) << "all rows erased and persisted with the outer commit";
+}
+
+// ── a transaction Storm did not open (#1134) ────────────────────────────────────
+// Inside a raw BEGIN, PostgreSQL answers a second BEGIN with only a warning, so Storm's COMMIT
+// would store the caller's writes early. Every Storm transaction must be refused there and leave
+// the caller's one as it was. SQLite rejects a nested BEGIN itself.
+template <typename ConnType> class RawTransactionTest : public PublicTransactionApiTest<ConnType> {
+  protected:
+    auto on_setup(const std::shared_ptr<ConnType>& conn) -> void override {
+        ASSERT_TRUE((storm::test::ensure_tables<ConnType, Person, Course, Student, RfPerson, RfTask>(conn)));
+    }
+
+    // All persons, and those whose age seed_bumped() raised.
+    static auto counts() -> std::pair<int, std::int64_t> {
+        auto bumped = (SelectStatement<Person, ConnType>{}).where(fields::Person.age >= 100).count().execute();
+        return {PublicTransactionApiTest<ConnType>::countPersons(), bumped.value_or(-1)};
+    }
+
+    // Runs `op` as the first statement of a raw transaction, then after a write in one.
+    static auto expect_refused_in_raw_transaction(const auto& op) -> void {
+        constexpr std::string_view kRefusal =
+                storm::test::is_postgresql<ConnType>() ? "BEGIN refused" : "within a transaction";
+        auto const conn = PublicTransactionApiTest<ConnType>::conn();
+
+        for (const bool write_first : {false, true}) {
+            const std::string when = write_first ? "after a write" : "as the first statement";
+            SCOPED_TRACE(when);
+            auto const before       = counts();
+            auto const caller_write = [&when] {
+                Person const caller{.name = when, .age = 40};
+                return (InsertStatement<Person, ConnType>{}).query(caller).execute().has_value();
+            };
+            ASSERT_TRUE(conn->execute("BEGIN").has_value());
+            if (write_first) {
+                EXPECT_TRUE(caller_write());
+            }
+            {
+                auto const result = op();
+                EXPECT_FALSE(result.has_value()) << "it would commit the caller's transaction";
+                if (!result.has_value()) {
+                    EXPECT_TRUE(std::string_view{result.error().message()}.contains(kRefusal))
+                            << result.error().message();
+                }
+            }
+            EXPECT_FALSE(conn->in_transaction()) << "a refused begin must not leak the nesting depth";
+            if (!write_first) {
+                EXPECT_TRUE(caller_write()) << "the caller's transaction must stay usable";
+            }
+            EXPECT_EQ(counts().first, before.first + 1) << "only the caller's row was added";
+
+            EXPECT_TRUE(conn->execute("ROLLBACK").has_value());
+            EXPECT_EQ(counts(), before) << "the caller's ROLLBACK must undo everything";
+        }
+        EXPECT_TRUE(op().has_value()) << "it works again once the raw transaction is over";
+    }
+};
+
+TYPED_TEST_SUITE(RawTransactionTest, DatabaseTypes);
+
+TYPED_TEST(RawTransactionTest, BeginIsRefused) {
+    this->expect_refused_in_raw_transaction([&] { return storm::begin(this->conn()); });
+}
+
+TYPED_TEST(RawTransactionTest, ChunkedInsertIsRefused) {
+    auto const batch = this->make_people(5); // 3 chunks via chunked_opts().
+    this->expect_refused_in_raw_transaction([&] {
+        return (InsertStatement<Person, TypeParam>{})
+                .query(std::span<const Person>(batch), this->chunked_opts())
+                .execute();
+    });
+}
+
+TYPED_TEST(RawTransactionTest, BatchUpdateIsRefused) {
+    auto const rows = this->seed_bumped(3);
+    this->expect_refused_in_raw_transaction([&] {
+        return (UpdateStatement<Person, TypeParam>{}).query(std::span<const Person>(rows)).execute();
+    });
+}
+
+TYPED_TEST(RawTransactionTest, ChunkedEraseIsRefused) {
+    auto const rows = this->seed_with_ids(850); // > 799 → chunked erase
+    this->expect_refused_in_raw_transaction([&] {
+        return (EraseStatement<Person, TypeParam>{}).query(std::span<const Person>(rows)).execute();
+    });
+}
+
+TYPED_TEST(RawTransactionTest, ManyToManyLoadIsRefused) {
+    ASSERT_NO_FATAL_FAILURE(storm::test::seed_students<TypeParam>());
+    this->expect_refused_in_raw_transaction([] {
+        return (SelectStatement<Student, TypeParam>{}).all().template join<fields::Student.courses>().execute();
+    });
+}
+
+TYPED_TEST(RawTransactionTest, ReverseFkLoadIsRefused) {
+    ASSERT_NO_FATAL_FAILURE(storm::test::seed_rf_people<TypeParam>());
+    this->expect_refused_in_raw_transaction([] {
+        return (SelectStatement<RfPerson, TypeParam>{}).all().template join<fields::RfPerson.tasks>().execute();
+    });
 }

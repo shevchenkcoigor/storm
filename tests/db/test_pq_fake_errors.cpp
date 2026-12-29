@@ -988,14 +988,22 @@ namespace {
             {"ROLLBACK", &FakeConn::rollback_transaction},
     }};
 
+    // A BEGIN is sent only outside a transaction (#1134), a COMMIT only inside one (#1080).
+    auto open_transaction_for_commit(FakeConn& conn, std::string_view sql) -> void {
+        if (sql == "COMMIT") {
+            FakePqConfig::reset();
+            ASSERT_TRUE(conn.begin_transaction().has_value());
+        }
+    }
+
     TEST_F(PgConnectionAccessorTest, TransactionCommandsReturnTheExecError) {
         auto conn = open_test_conn();
         ASSERT_TRUE(conn.has_value());
-        ASSERT_TRUE(conn->begin_transaction().has_value()); // COMMIT is sent only in a transaction (#1080)
-        FakePqConfig::exec_status(PGRES_FATAL_ERROR);
-        FakePqConfig::error_message("server closed the connection");
 
         for (const auto& [sql, command] : kTxnCommands) {
+            ASSERT_NO_FATAL_FAILURE(open_transaction_for_commit(*conn, sql));
+            FakePqConfig::exec_status(PGRES_FATAL_ERROR);
+            FakePqConfig::error_message("server closed the connection");
             auto result = ((*conn).*command)();
 
             ASSERT_FALSE(result.has_value()) << sql;
@@ -1008,11 +1016,11 @@ namespace {
     TEST_F(PgConnectionAccessorTest, TransactionCommandsReportANullResult) {
         auto conn = open_test_conn();
         ASSERT_TRUE(conn.has_value());
-        ASSERT_TRUE(conn->begin_transaction().has_value()); // COMMIT is sent only in a transaction (#1080)
-        FakePqConfig::exec_returns_null();
-        FakePqConfig::error_message("out of memory");
 
         for (const auto& [sql, command] : kTxnCommands) {
+            ASSERT_NO_FATAL_FAILURE(open_transaction_for_commit(*conn, sql));
+            FakePqConfig::exec_returns_null();
+            FakePqConfig::error_message("out of memory");
             auto result = ((*conn).*command)();
 
             ASSERT_FALSE(result.has_value()) << sql;
@@ -1117,6 +1125,57 @@ namespace {
             EXPECT_EQ(FakePqConfig::get_exec_call_count() - calls_before, 3);
             EXPECT_EQ(PQtransactionStatus(conn->get()), PQTRANS_IDLE);
             EXPECT_FALSE(conn->in_transaction());
+        }
+    }
+
+    // #1134: a raw command left the connection in a transaction (healthy or aborted) or in a COPY.
+    // No BEGIN may reach the server: it would answer the first case with PGRES_COMMAND_OK.
+    // Nothing is faked.
+    TEST_F(PgConnectionAccessorTest, BeginIsNotSentUnlessTheConnectionIsIdle) {
+        struct Case {
+            std::string_view        sql;
+            PGTransactionStatusType state;
+        };
+        auto conn = open_test_conn();
+        ASSERT_TRUE(conn.has_value());
+
+        for (const auto& [sql, state] :
+             {Case{"BEGIN", PQTRANS_INTRANS},
+              Case{"BEGIN; SELECT 1 / 0", PQTRANS_INERROR},
+              Case{"COPY test FROM STDIN", PQTRANS_ACTIVE}}) {
+            SCOPED_TRACE(sql);
+            (void)conn->execute(sql); // an error for the last two
+            ASSERT_EQ(PQtransactionStatus(conn->get()), state);
+            const int calls_before = FakePqConfig::get_exec_call_count();
+
+            for (const auto begin : {&FakeConn::begin_transaction, &FakeConn::begin_read_snapshot}) {
+                auto result = ((*conn).*begin)();
+                ASSERT_FALSE(result.has_value());
+                EXPECT_EQ(result.error().code(), PGRES_FATAL_ERROR);
+                EXPECT_TRUE(result.error().message().contains("BEGIN refused")) << result.error().message();
+            }
+            EXPECT_EQ(FakePqConfig::get_exec_call_count(), calls_before);
+            EXPECT_EQ(PQtransactionStatus(conn->get()), state);
+
+            ASSERT_TRUE(conn->execute("ROLLBACK").has_value());
+        }
+        EXPECT_TRUE(conn->begin_transaction().has_value());
+    }
+
+    // A lost connection has no transaction state (PQTRANS_UNKNOWN): the error must name the
+    // connection, not a transaction (#1134). The server really ends the session here.
+    TEST_F(PgConnectionAccessorTest, BeginOnALostConnectionReportsTheConnection) {
+        for (const auto begin : {&FakeConn::begin_transaction, &FakeConn::begin_read_snapshot}) {
+            auto conn = open_test_conn();
+            ASSERT_TRUE(conn.has_value());
+            ASSERT_TRUE(conn->execute("BEGIN").has_value());
+            ASSERT_FALSE(conn->execute("SELECT pg_terminate_backend(pg_backend_pid())").has_value());
+            ASSERT_EQ(PQtransactionStatus(conn->get()), PQTRANS_UNKNOWN);
+
+            auto result = ((*conn).*begin)();
+            ASSERT_FALSE(result.has_value());
+            EXPECT_EQ(result.error().code(), -1);
+            EXPECT_TRUE(result.error().message().contains("no connection to the server")) << result.error().message();
         }
     }
 

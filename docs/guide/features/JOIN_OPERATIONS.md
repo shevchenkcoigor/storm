@@ -447,14 +447,10 @@ auto students = student_qs.join<fields::Student.courses>().select().execute();
 At that level a write to a row that another session changed after your snapshot fails with a
 serialization error, so a transaction that also writes must be ready to retry.
 
-Storm sees only transactions opened with `storm::begin()` or `storm::transaction()`. Do not run a
-load inside a raw `conn->execute("BEGIN")`, because the load then sends its own `BEGIN`:
-
-- SQLite rejects the nested `BEGIN`, so the load returns an error.
-- PostgreSQL rejects it and aborts your transaction if a query already ran at `READ COMMITTED`:
-  the earlier writes are lost.
-- Otherwise (no query yet, or a raw `REPEATABLE READ` transaction) PostgreSQL only warns, and the
-  load's `COMMIT` commits your transaction early.
+Storm joins only transactions opened with `storm::begin()` or `storm::transaction()`. Inside a raw
+`conn->execute("BEGIN")` the load returns an error on both backends and leaves your transaction as
+it was (#1134) — see
+[A transaction opened with raw SQL](CRUD_OPERATIONS.md#a-transaction-opened-with-raw-sql-1134).
 
 ## Reverse-FK Joins (#398)
 

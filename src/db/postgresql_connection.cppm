@@ -228,14 +228,14 @@ export namespace storm::db::postgresql {
         // std::bad_alloc (it copies the SQL into a std::string); these pass a literal straight
         // to PQexec and allocate nothing on the C++ side.
         [[nodiscard]] auto begin_transaction() noexcept -> std::expected<void, Error> {
-            return run_command("BEGIN TRANSACTION");
+            return run_begin("BEGIN TRANSACTION");
         }
         // #1127: READ COMMITTED, the server default, takes a new snapshot for every statement.
         // REPEATABLE READ keeps the first one, and on a primary concurrent writes never make a
         // read-only transaction at that level fail with a serialization error (on a hot standby a
         // recovery conflict still can, 40001). Both modes end with the transaction.
         [[nodiscard]] auto begin_read_snapshot() noexcept -> std::expected<void, Error> {
-            return run_command("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+            return run_begin("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
         }
         [[nodiscard]] auto commit_transaction() noexcept -> std::expected<void, Error> {
             // #1075: PQexec("COMMIT") can return PGRES_COMMAND_OK for a transaction the server rolled
@@ -286,6 +286,21 @@ export namespace storm::db::postgresql {
         explicit BasicConnection(PGconnPtr conn_ptr, Config config) : conn_(std::move(conn_ptr)) {
             cache_.capacity = config.statement_cache_capacity; // Issue #273
             cache_.map.reserve(STMT_CACHE_RESERVE);
+        }
+
+        // #1134: Storm's depth counter does not see a raw BEGIN. The server answers a second BEGIN
+        // with PGRES_COMMAND_OK and only a warning, so Storm's COMMIT would commit the caller's
+        // transaction. Refuse without sending anything, which leaves that transaction (or an open
+        // COPY) as it was. PQTRANS_UNKNOWN means no connection: PQexec reports that.
+        [[nodiscard]] auto run_begin(const char* sql) noexcept -> std::expected<void, Error> {
+            const PGTransactionStatusType state = PQtransactionStatus(conn_.get());
+            if (state != PQTRANS_IDLE && state != PQTRANS_UNKNOWN) {
+                return std::unexpected(
+                        Error{PGRES_FATAL_ERROR,
+                              "BEGIN refused: a transaction or COPY started with raw SQL is still open, end it first"}
+                );
+            }
+            return run_command(sql);
         }
 
         // Single source of truth for PQexec + error wrapping. Error stores its message

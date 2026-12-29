@@ -498,11 +498,9 @@ auto r = storm::transaction(conn, [&](auto& txn) -> std::expected<void, Error> {
 ```
 
 `storm::TransactionGuard<ConnType>` is the underlying type (re-exported from
-`storm`); `storm::begin(conn)` is the thin factory. **Do not** use raw
-`conn->execute("BEGIN TRANSACTION")` — batch ops issue their own inner
-transaction for chunked writes, and a raw outer BEGIN collides with it. The guard
-handles this: a `begin()` on an already-open connection returns a *passive* guard
-(no nested BEGIN), so nested batch ops cooperate with the outer scope (fixes #9).
+`storm`); `storm::begin(conn)` is the thin factory. A `begin()` inside another
+guard's transaction returns a *passive* guard (no nested BEGIN), so nested batch
+ops cooperate with the outer scope (fixes #9).
 
 **A failed statement inside the transaction.** Return the error, as above. If the code goes on and
 calls `commit()` anyway, the backends differ: SQLite undoes only the failed statement and commits
@@ -514,6 +512,20 @@ the rest, while PostgreSQL has aborted the whole transaction, so `commit()` (and
 `conn->execute("COMMIT")` ends the transaction while the guard is live, the guard's `commit()`
 returns an error on both backends (#1080). After a raw `ROLLBACK` the earlier writes are lost;
 after a raw `COMMIT` they are stored although `commit()` fails. Statements run after it, before `commit()`, are stored immediately, outside any transaction. End the transaction only through the guard.
+
+### A transaction opened with raw SQL (#1134)
+
+**Do not** open a transaction with raw `conn->execute("BEGIN")`: Storm does not join it.
+Everything that needs a transaction of its own returns an error inside it, on both backends:
+`storm::begin()`, `storm::transaction()`, an `update()` of several objects, a chunked `insert()` or
+`erase()`, and a many-to-many or reverse-FK load. Your transaction stays open and unchanged, so you
+can still commit it or roll it back. The error is `BEGIN refused: ...` on PostgreSQL and
+`cannot start a transaction within a transaction` on SQLite. PostgreSQL also refuses while a raw
+`COPY` is open.
+
+**BREAKING** (#1134): on PostgreSQL these operations used to appear to work inside a raw `BEGIN`,
+while Storm's `COMMIT` could end your transaction early. They now return an error; open the
+transaction with `storm::begin()` instead.
 
 ## Performance Optimization Tips
 
