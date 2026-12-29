@@ -906,8 +906,11 @@ qs.insert(order_line).execute();               // → std::expected<void, Error>
 // storm::TransactionGuard<ConnType> (both re-exported from `storm`). BEGIN on
 // begin(), explicit txn->commit(), auto-ROLLBACK on early return / throw / scope
 // exit without commit. NEVER use raw conn->execute("BEGIN TRANSACTION"): chunked
-// batch ops issue their own inner transaction and a raw outer BEGIN collides.
-// The guard cooperates — begin() on an already-open connection returns a PASSIVE
+// batch ops issue their own inner transaction, which is refused inside a raw BEGIN
+// (as are begin() and the m2m/reverse-FK load); the raw transaction stays untouched.
+// PG checks PQtransactionStatus before sending BEGIN (#1134), SQLite rejects it itself.
+// BREAKING on PG: these used to appear to work inside a raw BEGIN and now return an error.
+// The guard cooperates — begin() inside another guard's transaction returns a PASSIVE
 // guard (no nested BEGIN; the outer guard owns the single commit/rollback),
 // resolving the nested-BEGIN bug (#9). Nesting is tracked by a per-Connection
 // depth counter (in_transaction()/enter_transaction()/leave_transaction()).

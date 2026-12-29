@@ -313,9 +313,10 @@ auto r = storm::transaction(conn, [&](auto& txn) -> std::expected<int, Error> {
 });
 ```
 
-Nesting is cooperative: `begin()` on an already-open connection returns a passive guard, so
+Nesting is cooperative: `begin()` inside another guard's transaction returns a passive guard, so
 batch operations that open their own inner transaction never collide with an outer one (#415).
-Never issue a raw `conn->execute("BEGIN TRANSACTION")`.
+Never issue a raw `conn->execute("BEGIN TRANSACTION")`: Storm's own transactions are refused inside
+it, see [CRUD_OPERATIONS.md](features/CRUD_OPERATIONS.md#a-transaction-opened-with-raw-sql-1134) (#1134).
 
 ## Connection Tuning & Pooling
 

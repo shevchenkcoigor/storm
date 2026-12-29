@@ -333,10 +333,10 @@ return txn->commit();                       // explicit COMMIT
 
 **Benefit**: Single commit for all operations (faster than individual commits),
 RAII rollback on any failure, and — unlike a raw `BEGIN TRANSACTION` — the inner
-chunked-batch transactions cooperate with the outer scope instead of colliding
-with it (fixes the nested-BEGIN bug, #9). A `storm::begin()` on a connection that
-is already inside a transaction returns a passive guard: no nested BEGIN, the
-outer guard owns the single commit/rollback.
+chunked-batch transactions cooperate with the outer scope (#9). A `storm::begin()`
+inside another guard's transaction returns a passive guard: no nested BEGIN, the
+outer guard owns the single commit/rollback. Inside a raw `BEGIN` a batch operation
+that needs a transaction [returns an error](CRUD_OPERATIONS.md#a-transaction-opened-with-raw-sql-1134) (#1134).
 
 ## Benchmarking
 
