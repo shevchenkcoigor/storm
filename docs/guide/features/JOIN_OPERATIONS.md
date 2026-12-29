@@ -345,7 +345,7 @@ auto members = QuerySet<Member>()
 | `left_join` | Keeps them with empty container(s) (the natural case — Q1 already yielded them) |
 | Aggregates (`count()` …) | Count (base, related…) **tuples** over the flat chained join (`get_complete_sql`) — pairs for one relation, cartesian tuples for several |
 | Result order | The order Q1 returns base entities: `order_by` if given, then the primary key when `LIMIT`/`OFFSET` is present (#903). Without them there is no tiebreak: the stitch is a hash map, not row-adjacency |
-| Consistency | Q1 + Q2 run inside one transaction. On SQLite they read one snapshot. PostgreSQL's default isolation level (`READ COMMITTED`) takes a new snapshot per statement, so a write committed between them can be visible to Q2 only |
+| Consistency | Q1 and every Q2 read one snapshot (#1127). Inside your own transaction on PostgreSQL that needs `REPEATABLE READ` — see [Consistency under concurrent writes](#consistency-under-concurrent-writes-1127) |
 
 ### Limitations
 
@@ -416,6 +416,45 @@ Fan-out 1 (one related row per entity) is FK-shaped, not m2m-shaped, and pays a
 fan-out wins by 33–46%. `count()` and other aggregates still run the modifier-free
 chained join (`get_complete_sql`) — `(base, related)` pairs for one relation,
 cartesian tuples when several relations are joined (#392).
+
+### Consistency under concurrent writes (#1127)
+
+The queries of one load must see the same data: if another session commits between Q1 and Q2, Q2's
+`IN (<base subquery>)` could select other base rows, so an entity would lose its related rows, and
+INNER would drop it.
+
+**No transaction open: nothing to do.** Storm opens the load's transaction itself, as
+`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` on PostgreSQL, where the default `READ COMMITTED`
+takes a new snapshot for every statement. A SQLite transaction reads one snapshot anyway, so there it
+is a plain `BEGIN`. The connection is back at its default level after the load. The level is
+`REPEATABLE READ` even if the session default is `SERIALIZABLE`; to keep that level, open your own
+transaction.
+
+**Inside your own transaction** the load joins it and its isolation level applies. On PostgreSQL at
+`READ COMMITTED` the load can then return an entity without its related rows, as described above. If
+that matters, raise the level directly after the **outermost** `begin()`, before any other query
+(PostgreSQL rejects it later; a nested `begin()` opens no transaction of its own):
+
+```cpp
+auto txn = storm::begin(conn);
+if (!txn) return std::unexpected(txn.error());
+if (auto r = conn->execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); !r) // PostgreSQL only
+    return std::unexpected(r.error());
+
+auto students = student_qs.join<fields::Student.courses>().select().execute();
+```
+
+At that level a write to a row that another session changed after your snapshot fails with a
+serialization error, so a transaction that also writes must be ready to retry.
+
+Storm sees only transactions opened with `storm::begin()` or `storm::transaction()`. Do not run a
+load inside a raw `conn->execute("BEGIN")`, because the load then sends its own `BEGIN`:
+
+- SQLite rejects the nested `BEGIN`, so the load returns an error.
+- PostgreSQL rejects it and aborts your transaction if a query already ran at `READ COMMITTED`:
+  the earlier writes are lost.
+- Otherwise (no query yet, or a raw `REPEATABLE READ` transaction) PostgreSQL only warns, and the
+  load's `COMMIT` commits your transaction early.
 
 ## Reverse-FK Joins (#398)
 

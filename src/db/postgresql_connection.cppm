@@ -230,6 +230,13 @@ export namespace storm::db::postgresql {
         [[nodiscard]] auto begin_transaction() noexcept -> std::expected<void, Error> {
             return run_command("BEGIN TRANSACTION");
         }
+        // #1127: READ COMMITTED, the server default, takes a new snapshot for every statement.
+        // REPEATABLE READ keeps the first one, and on a primary concurrent writes never make a
+        // read-only transaction at that level fail with a serialization error (on a hot standby a
+        // recovery conflict still can, 40001). Both modes end with the transaction.
+        [[nodiscard]] auto begin_read_snapshot() noexcept -> std::expected<void, Error> {
+            return run_command("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        }
         [[nodiscard]] auto commit_transaction() noexcept -> std::expected<void, Error> {
             // #1075: PQexec("COMMIT") can return PGRES_COMMAND_OK for a transaction the server rolled
             // back (tag ROLLBACK): when a failed statement aborted it (INERROR), or when a raw COPY

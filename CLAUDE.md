@@ -705,8 +705,8 @@ enum) and `base.cppm` (`append_order_by` NULLS FIRST/LAST). `SupportsLimitAll<Co
 EXISTENCE probe true for BOTH backends; `append_limit_offset` still reads the bool VALUE to pick
 `LIMIT ALL` (PG) vs `LIMIT -1` (SQLite). `TransactionCapable<ConnType>` names the
 `in_transaction()`/`enter_transaction()`/`leave_transaction()`/`Error` surface plus the
-`begin_transaction()`/`commit_transaction()`/`rollback_transaction()` commands that
-`TransactionGuard` (#415) calls (all six methods must be `noexcept`, because the guard is; the commands use no C++ allocation, no
+`begin_transaction()`/`begin_read_snapshot()`/`commit_transaction()`/`rollback_transaction()` commands that
+`TransactionGuard` (#415) calls (all seven methods must be `noexcept`, because the guard is; the commands use no C++ allocation, no
 statement cache, never `execute()`, #742), and now constrains `TransactionGuard` + `storm::begin`/`storm::transaction`,
 so a mis-typed connection fails at the `begin()` call site. NOT added: `SupportsRightJoin`
 (`right_join()` was removed in #397 — no call site) and `SupportsReturning`/`SupportsStrictTables`
@@ -864,7 +864,10 @@ message_qs.left_join<fields::Message.sender, fields::Message.receiver>().select(
 // Q1 (base entities) + one Q2 PER relation (owner_pk, related.*) WHERE owner_id
 // IN (base subquery), stitched by one pk→entity hash map, all in one transaction.
 // WHERE/ORDER BY/LIMIT apply to BASE entities; with LIMIT/OFFSET (first()/get() too) both
-// queries end ORDER BY with the primary key, so they pick the same rows (#903). Cost per extra relation is
+// queries end ORDER BY with the primary key, so they pick the same rows (#903). The transaction reads one
+// snapshot (#1127): TransactionGuard::begin_read_snapshot() sends BEGIN ISOLATION LEVEL REPEATABLE READ
+// READ ONLY on PG, a plain BEGIN on SQLite; inside a caller's transaction the guard is passive and the
+// caller's level applies (READ COMMITTED can lose related rows). Cost per extra relation is
 // additive (no cartesian product). 33-46% faster than the old 1-query 3-table
 // join at fan-out >= 10. See docs/guide/features/JOIN_OPERATIONS.md#execution-strategy-391.
 student_qs.join<fields::Student.courses>().select();      // students with courses aggregated

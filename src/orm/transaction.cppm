@@ -45,17 +45,17 @@ export namespace storm::orm::utilities {
         // — the fix for #9, so nested batch ops cooperate with the outer scope.
         [[nodiscard]] static auto begin(std::shared_ptr<ConnType> conn) noexcept
                 -> std::expected<TransactionGuard, Error> {
-            if (conn->in_transaction()) {
-                return TransactionGuard(std::move(conn), /*passive=*/true);
-            }
-            if (auto result = conn->begin_transaction(); !result) {
-                return std::unexpected(result.error());
-            }
-            // Mark the connection as inside a transaction (#415) so nested batch
-            // ops skip their own BEGIN/COMMIT (#9). Paired with leave_transaction()
-            // on the single terminal path (commit() or rollback_if_needed()).
-            conn->enter_transaction();
-            return TransactionGuard(std::move(conn), /*passive=*/false);
+            return begin_with(std::move(conn), [](ConnType& c) noexcept { return c.begin_transaction(); });
+        }
+
+        // For Storm's own multi-query reads (the m2m / reverse-FK eager load, #1127): as
+        // begin(), but the transaction may only read, and all its statements see one snapshot.
+        // PostgreSQL enforces read-only, SQLite does not.
+        // Inside an outer transaction the guard is passive as well, so that transaction's
+        // isolation level applies.
+        [[nodiscard]] static auto begin_read_snapshot(std::shared_ptr<ConnType> conn) noexcept
+                -> std::expected<TransactionGuard, Error> {
+            return begin_with(std::move(conn), [](ConnType& c) noexcept { return c.begin_read_snapshot(); });
         }
 
         // Move-only (no copying)
@@ -115,6 +115,24 @@ export namespace storm::orm::utilities {
         }
 
       private:
+        // `open_transaction(conn)` sends the BEGIN; it is not called for a passive guard.
+        template <typename OpenTransaction>
+            requires std::is_nothrow_invocable_r_v<std::expected<void, Error>, OpenTransaction&, ConnType&>
+        [[nodiscard]] static auto begin_with(std::shared_ptr<ConnType> conn, OpenTransaction open_transaction) noexcept
+                -> std::expected<TransactionGuard, Error> {
+            if (conn->in_transaction()) {
+                return TransactionGuard(std::move(conn), /*passive=*/true);
+            }
+            if (auto result = open_transaction(*conn); !result) {
+                return std::unexpected(result.error());
+            }
+            // Mark the connection as inside a transaction (#415) so nested batch
+            // ops skip their own BEGIN/COMMIT (#9). Paired with leave_transaction()
+            // on the single terminal path (commit() or rollback_if_needed()).
+            conn->enter_transaction();
+            return TransactionGuard(std::move(conn), /*passive=*/false);
+        }
+
         auto rollback_if_needed() noexcept -> void {
             if (conn_ && !committed_ && passive_) {
                 // Nested inside an outer transaction (#9): never ROLLBACK here —

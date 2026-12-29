@@ -210,7 +210,7 @@ Rehash stability is not the same as validity. The cache is bounded
 `Connection`**: at capacity that call may evict the entry the pointer refers to
 and destroy the `Statement`. `clear_statement_cache()` ends validity the same
 way. Transaction control does not use the cache: `begin_transaction()`,
-`commit_transaction()` and `rollback_transaction()` (and so `storm::begin()`,
+`begin_read_snapshot()`, `commit_transaction()` and `rollback_transaction()` (and so `storm::begin()`,
 `txn->commit()` and a guard's rollback) never call `prepare_cached()`, because the
 guard is `noexcept` and a cache insert can throw `std::bad_alloc` (#742). SQLite
 steps three statements that `Connection::open()` prepared and the connection owns
