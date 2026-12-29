@@ -27,7 +27,7 @@ export namespace storm::db {
     };
 
     // Forward declaration
-    template <CachedDatabaseConnection ConnType> class ConnectionPool;
+    template <PoolableConnection ConnType> class ConnectionPool;
 
     namespace detail {
 
@@ -39,7 +39,7 @@ export namespace storm::db {
         // actually has them (detected via requires), so this stays compilable for
         // PostgreSQL whose Config is just StatementCacheConfig. Also dedupes the
         // two identical inline braced-inits in try_grow()/create_entry().
-        template <CachedDatabaseConnection ConnType>
+        template <PoolableConnection ConnType>
         [[nodiscard]] auto make_conn_config(const PoolConfig& pool_config) -> typename ConnType::Config {
             typename ConnType::Config cfg{};
             cfg.statement_cache_capacity = pool_config.statement_cache_capacity;
@@ -50,7 +50,7 @@ export namespace storm::db {
             return cfg;
         }
 
-        template <CachedDatabaseConnection ConnType> struct PoolEntry {
+        template <PoolableConnection ConnType> struct PoolEntry {
             std::unique_ptr<ConnType> conn;
             bool                      in_use       = false;
             TimePoint                 created_at   = Clock::now();
@@ -83,7 +83,7 @@ export namespace storm::db {
 #endif
         }
 
-        template <CachedDatabaseConnection ConnType> class PoolCore {
+        template <PoolableConnection ConnType> class PoolCore {
           public:
             using Error = typename ConnType::Error;
 
@@ -121,7 +121,12 @@ export namespace storm::db {
                 return wait_for_idle(lock, deadline);
             }
 
-            auto checkin(ConnType* conn) -> void {
+            // noexcept: runs in the deleter of the handle checkout() gave out.
+            auto checkin(ConnType* conn) noexcept -> void {
+                // Issue #1137: never hand a transaction left open on to the next borrower. Before
+                // the lock, because the ROLLBACK can wait for the server; the entry is still
+                // in_use, so nobody takes or destroys the connection meanwhile.
+                const bool      reusable = conn->end_open_transaction();
                 std::lock_guard lock(mutex_);
                 auto            it =
                         std::ranges::find_if(entries_, [conn](const auto& entry) { return entry.conn.get() == conn; });
@@ -139,7 +144,11 @@ export namespace storm::db {
                     cv_.notify_all(); // every concurrent shutdown() waiter, not just one
                     return;
                 }
-                it->last_used_at = Clock::now();
+                if (reusable) {
+                    it->last_used_at = Clock::now();
+                } else {
+                    entries_.erase(it); // the woken waiter opens a new connection in the free slot
+                }
                 cv_.notify_one();
             }
 
@@ -346,7 +355,7 @@ export namespace storm::db {
 
     } // namespace detail
 
-    template <CachedDatabaseConnection ConnType> class ConnectionPool {
+    template <PoolableConnection ConnType> class ConnectionPool {
       public:
         using Error = typename ConnType::Error;
 

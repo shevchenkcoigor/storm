@@ -527,6 +527,10 @@ can still commit it or roll it back. The error is `BEGIN refused: ...` on Postgr
 while Storm's `COMMIT` could end your transaction early. They now return an error; open the
 transaction with `storm::begin()` instead.
 
+If the connection came from a `ConnectionPool` and goes back with the raw transaction still open,
+the pool rolls it back (#1137), see
+[CONNECTION_TUNING.md](CONNECTION_TUNING.md#a-connection-returned-with-an-open-transaction-1137).
+
 ## Performance Optimization Tips
 
 1. **Use batch operations** for multiple inserts/updates/deletes

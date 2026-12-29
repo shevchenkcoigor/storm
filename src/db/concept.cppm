@@ -154,6 +154,15 @@ export namespace storm::db {
         { conn.rollback_transaction() } noexcept -> std::same_as<std::expected<void, typename ConnType::Error>>;
     };
 
+    // A connection ConnectionPool can hand from one borrower to the next (#1137).
+    // end_open_transaction() rolls back whatever transaction the last borrower left open and
+    // clears the nesting depth; false = the connection is not reusable and must be closed.
+    // noexcept, because the pool calls it from a shared_ptr deleter.
+    template <typename ConnType>
+    concept PoolableConnection = CachedDatabaseConnection<ConnType> && requires(ConnType& conn) {
+        { conn.end_open_transaction() } noexcept -> std::same_as<bool>;
+    };
+
     // Database statement concept.
     // Issue #206: covers the full bind/extract/control surface actually used by
     // orm/value_bind.cppm and orm/statements/extract.cppm, not just the minimal

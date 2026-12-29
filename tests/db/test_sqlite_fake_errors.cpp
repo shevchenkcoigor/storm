@@ -4294,6 +4294,29 @@ namespace {
         }
     }
 
+    // #1137: the ROLLBACK the pool sends for a returned connection fails (the fake API reports
+    // SQLITE_IOERR without stepping it), so the transaction really stays open and the pool must
+    // close the connection instead of keeping it.
+    TEST_F(ORMMockErrorTest, PoolReturnDiscardsWhenRollbackFails) {
+        auto pool = db::ConnectionPool<FakeConn>::create(
+                ":memory:", {.min_connections = 1, .max_connections = 1, .checkout_timeout_ms = 0}
+        );
+        ASSERT_TRUE(pool.has_value());
+        auto conn = pool->checkout();
+        ASSERT_TRUE(conn.has_value());
+        ASSERT_TRUE((*conn)->execute("BEGIN").has_value());
+
+        FakeSqliteConfig::reset();
+        FakeSqliteConfig::step_fails_on_call(1, SQLITE_IOERR);
+        conn->reset();
+
+        EXPECT_EQ(FakeSqliteConfig::get_step_call_count(), 1);
+        EXPECT_EQ(pool->size(), 0);
+        auto next = pool->checkout();
+        ASSERT_TRUE(next.has_value());
+        EXPECT_TRUE((*next)->begin_transaction().has_value());
+    }
+
 } // namespace
 
 // NOLINTEND(misc-const-correctness,bugprone-unused-return-value,performance-inefficient-vector-operation) // NOSONAR(cpp:S125)

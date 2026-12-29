@@ -968,7 +968,14 @@ namespace {
     // Connection Accessor Tests
     // ============================================================================
 
-    class PgConnectionAccessorTest : public PqFakeTest {};
+    class PgConnectionAccessorTest : public PqFakeTest {
+      public:
+        [[nodiscard]] auto one_slot_pool() const {
+            return storm::db::ConnectionPool<FakeConn>::create(
+                    connstr_, {.min_connections = 1, .max_connections = 1, .checkout_timeout_ms = 0}
+            );
+        }
+    };
 
     TEST_F(PgConnectionAccessorTest, GetReturnsRawPointer) {
         auto conn_result = open_test_conn();
@@ -1329,6 +1336,63 @@ namespace {
         EXPECT_FALSE(conn.has_value()) << "a dead connection was handed out";
         EXPECT_EQ(FakePqConfig::get_connectdb_call_count(), 1);
         EXPECT_EQ(pool->size(), 0);
+    }
+
+    // #1137: what the pool does with a returned connection depends on libpq's transaction
+    // state. The states are real (nothing is faked here); the fake API only counts the commands.
+    TEST_F(PgConnectionAccessorTest, PoolReturnEndsTheTransactionOrDiscards) {
+        struct Case {
+            std::string_view        sql;
+            PGTransactionStatusType state;
+            int                     commands_sent;
+            bool                    kept;
+        };
+        for (const auto& [sql, state, commands_sent, kept] :
+             {Case{"SELECT 1", PQTRANS_IDLE, 0, true},
+              Case{"BEGIN", PQTRANS_INTRANS, 1, true},
+              Case{"BEGIN; SELECT 1 / 0", PQTRANS_INERROR, 1, true},
+              Case{"COPY test FROM STDIN", PQTRANS_ACTIVE, 0, false},
+              Case{"BEGIN; COPY test FROM STDIN", PQTRANS_ACTIVE, 0, false},
+              Case{"SELECT pg_terminate_backend(pg_backend_pid())", PQTRANS_UNKNOWN, 0, false}}) {
+            SCOPED_TRACE(sql);
+            auto pool = one_slot_pool();
+            ASSERT_TRUE(pool.has_value()) << pool.error().message();
+            auto conn = pool->checkout();
+            ASSERT_TRUE(conn.has_value());
+            ASSERT_TRUE((*conn)->execute(std::format("SET search_path TO {}", schema_)).has_value());
+            (void)(*conn)->execute(sql); // an error for all but the first two
+            ASSERT_EQ(PQtransactionStatus((*conn)->get()), state);
+            const int calls_before = FakePqConfig::get_exec_call_count();
+
+            conn->reset();
+
+            EXPECT_EQ(FakePqConfig::get_exec_call_count() - calls_before, commands_sent);
+            EXPECT_EQ(pool->size(), kept ? 1 : 0);
+            auto next = pool->checkout();
+            ASSERT_TRUE(next.has_value()) << next.error().message();
+            EXPECT_EQ(PQtransactionStatus((*next)->get()), PQTRANS_IDLE);
+        }
+    }
+
+    // The fake API fails the ROLLBACK without sending it, so the server-side transaction really
+    // stays open.
+    TEST_F(PgConnectionAccessorTest, PoolReturnDiscardsWhenRollbackFails) {
+        auto pool = one_slot_pool();
+        ASSERT_TRUE(pool.has_value()) << pool.error().message();
+        auto conn = pool->checkout();
+        ASSERT_TRUE(conn.has_value());
+        ASSERT_TRUE((*conn)->execute("BEGIN").has_value());
+
+        FakePqConfig::reset();
+        FakePqConfig::exec_fails_on_call(1);
+        conn->reset();
+
+        EXPECT_EQ(FakePqConfig::get_last_exec_query(), "ROLLBACK");
+        EXPECT_EQ(pool->size(), 0);
+        auto next = pool->checkout();
+        ASSERT_TRUE(next.has_value()) << next.error().message();
+        EXPECT_EQ(FakePqConfig::get_connectdb_call_count(), 1);
+        EXPECT_EQ(PQtransactionStatus((*next)->get()), PQTRANS_IDLE);
     }
 
     // ============================================================================
@@ -1774,6 +1838,11 @@ namespace {
             return nullptr;
         }
 
+        // Never pooled; BasicDefaultConnection names ConnectionPool, which requires it (#1137).
+        [[nodiscard]] static auto end_open_transaction() noexcept -> bool {
+            return true;
+        }
+
         auto set_fail_binds(bool fail) noexcept -> void {
             fail_binds_ = fail;
         }
@@ -1790,7 +1859,7 @@ namespace {
     };
 
     static_assert(storm::db::DatabaseConnection<BindFailConnection>);
-    static_assert(storm::db::CachedDatabaseConnection<BindFailConnection>);
+    static_assert(storm::db::PoolableConnection<BindFailConnection>);
     static_assert(storm::db::DatabaseStatement<BindFailStatement>);
     static_assert(storm::db::DatabaseError<BindFailError>);
 
