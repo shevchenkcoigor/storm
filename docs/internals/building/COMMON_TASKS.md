@@ -175,7 +175,7 @@ PostgreSQL support already ships this way (`src/db/postgresql.cppm`,
 alongside SQLite. To add another backend:
 
 1. Create `src/db/<backend>.cppm` implementing the concepts in `src/db/concept.cppm`
-   (including the dialect-support concepts, e.g. `SupportsPgDialect`, `TransactionCapable`)
+   (including the dialect-support concepts, e.g. `SupportsPgDialect`, `TransactionCapable`, `PoolableConnection`)
 2. Add backend-specific connection/statement/error modules, mirroring the PostgreSQL split
 3. Static-assert the dialect-support concepts next to the new `Connection` definition
 4. Ensure concepts properly abstract differences — no ORM-layer (`src/orm/`) code changes needed

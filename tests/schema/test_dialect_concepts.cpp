@@ -70,6 +70,20 @@ static_assert(!storm::db::TransactionCapable<TxnConn<MayThrow::BeginRead>>);
 static_assert(!storm::db::TransactionCapable<TxnConn<MayThrow::Commit>>);
 static_assert(!storm::db::TransactionCapable<TxnConn<MayThrow::Rollback>>);
 
+// PoolableConnection (#1137): the pool calls end_open_transaction() from a shared_ptr deleter,
+// so a connection where it may throw is rejected. Everything else comes from the real backend.
+static_assert(storm::db::PoolableConnection<PgConn>);
+static_assert(storm::db::PoolableConnection<SqliteConn>);
+static_assert(!storm::db::PoolableConnection<int>);
+
+template <bool Nothrow> struct PoolConn : storm::db::sqlite::BasicConnection<storm::db::sqlite::RealApi> {
+    [[nodiscard]] static auto end_open_transaction() noexcept(Nothrow) -> bool {
+        return true;
+    }
+};
+static_assert(storm::db::PoolableConnection<PoolConn<true>>);
+static_assert(!storm::db::PoolableConnection<PoolConn<false>>);
+
 // The TransactionCapable constraint is load-bearing: storm::begin is callable
 // for a real connection type and NOT for a non-connection. The probe is wrapped
 // in a variable template so the failed-constraint case is a dependent SFINAE

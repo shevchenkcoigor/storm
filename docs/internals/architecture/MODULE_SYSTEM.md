@@ -214,11 +214,19 @@ concept TransactionCapable = requires(ConnType& conn) {
     { conn.commit_transaction() } noexcept -> std::same_as<std::expected<void, typename ConnType::Error>>;
     { conn.rollback_transaction() } noexcept -> std::same_as<std::expected<void, typename ConnType::Error>>;
 };
+
+// What ConnectionPool needs to pass a connection from one borrower to the next (#1137):
+// roll back a transaction left open; false = not reusable, close it.
+template <typename ConnType>
+concept PoolableConnection = CachedDatabaseConnection<ConnType> && requires(ConnType& conn) {
+    { conn.end_open_transaction() } noexcept -> std::same_as<bool>;
+};
 ```
 
 `SupportsPgDialect` gates the `Dialect` enum selection in `schema.cppm` and `append_order_by`'s
 NULLS FIRST/LAST behavior in `base.cppm`. `SupportsLimitAll` gates `append_limit_offset`.
-`TransactionCapable` constrains `TransactionGuard` and `storm::begin`/`storm::transaction`. Each
+`TransactionCapable` constrains `TransactionGuard` and `storm::begin`/`storm::transaction`.
+`PoolableConnection` constrains `ConnectionPool`. Each
 backend `static_assert`s these next to its `Connection` definition. Two candidate concepts were
 considered and dropped: `SupportsRightJoin` (`right_join()` was removed — no call site) and
 `SupportsReturning`/`SupportsStrictTables` (declared on the connections but never read by any

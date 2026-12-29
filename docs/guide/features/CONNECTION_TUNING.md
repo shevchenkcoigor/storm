@@ -119,6 +119,39 @@ A thread whose own `DefaultConnection` slot holds a checkout can never return it
 while blocked in `shutdown()`; call `DefaultConnection<...>::clear()` first, or
 `shutdown()` will wait out the full timeout and return `false`.
 
+## A connection returned with an open transaction (#1137)
+
+When the last handle to a pooled connection is released, the pool makes sure that no transaction
+is passed on to the next borrower:
+
+| State of the returned connection | What the pool does |
+|---|---|
+| no transaction open | keeps it |
+| a transaction is open, or aborted by a failed statement (PostgreSQL) | sends `ROLLBACK` and keeps it |
+| the `ROLLBACK` did not end the transaction | closes it |
+| PostgreSQL: a raw `COPY` is still open, or libpq already reports the connection as lost | closes it |
+
+A closed connection frees its slot, and the next `checkout()` opens a new one. For a SQLite
+`:memory:` database closing means losing the data, but that needs a failed `ROLLBACK`.
+
+The rollback runs in the thread that releases the handle, so that thread can wait for the server;
+other threads can use the pool meanwhile.
+
+This is a safety net for a raw `conn->execute("BEGIN")` that nobody ended. A `storm::begin()`
+guard shares ownership of the handle: the connection is returned only after the guard is gone, and
+the guard has committed or rolled back by then. Only the transaction is reset: `SET` values,
+temporary tables and other session state stay on the connection.
+
+**Limitation (SQLite):** only an explicit transaction is detected. A raw statement that was stepped
+but not run to the end or reset keeps an implicit read transaction open, and the connection goes
+back to the pool with it; reset or destroy such statements before releasing the handle.
+
+**BREAKING** (#1137): a transaction left open used to survive the return, so the next borrower
+could continue and commit it. It is now rolled back; commit before releasing the handle. A custom
+connection type must provide `end_open_transaction() noexcept -> bool` (the `PoolableConnection`
+concept) when it is used with `ConnectionPool` or with `DefaultConnection`, which the statements'
+default connection argument uses. That holds even if the type is never pooled.
+
 ## Checkout validation (`validate_on_checkout`)
 
 With `PoolConfig::validate_on_checkout` (default `true`) the pool calls `is_open()` on an

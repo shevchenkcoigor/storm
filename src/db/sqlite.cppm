@@ -205,6 +205,20 @@ export namespace storm::db::sqlite {
             return step_and_reset(txn_statements_.rollback);
         }
 
+        // PoolableConnection (#1137). Autocommit is off while an explicit transaction is open, so
+        // it is checked again after the ROLLBACK. The implicit read transaction of a statement
+        // stepped but not reset is not detected. A moved-from connection is not reusable.
+        [[nodiscard]] auto end_open_transaction() noexcept -> bool {
+            txn_depth_ = 0;
+            if (!is_open()) {
+                return false;
+            }
+            if (sqlite3_get_autocommit(db.get()) == 0) {
+                (void)rollback_transaction();
+            }
+            return sqlite3_get_autocommit(db.get()) != 0;
+        }
+
         [[nodiscard]] auto get() const noexcept -> sqlite3* {
             return db.get();
         }
@@ -376,6 +390,7 @@ export namespace storm::db::sqlite {
     // Verify concepts are satisfied
     static_assert(storm::db::DatabaseConnection<Connection>);
     static_assert(storm::db::CachedDatabaseConnection<Connection>);
+    static_assert(storm::db::PoolableConnection<Connection>);
     static_assert(storm::db::DatabaseStatement<BasicStatement<RealApi>>);
     static_assert(storm::db::DatabaseError<Error>);
 

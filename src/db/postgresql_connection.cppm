@@ -262,6 +262,18 @@ export namespace storm::db::postgresql {
             return run_command("ROLLBACK");
         }
 
+        // PoolableConnection (#1137). Judges by libpq's transaction state, not by the ROLLBACK's
+        // result. Not reusable: a COPY or query still running (PQTRANS_ACTIVE), a lost or
+        // moved-from connection (PQTRANS_UNKNOWN), a transaction the ROLLBACK did not end.
+        [[nodiscard]] auto end_open_transaction() noexcept -> bool {
+            txn_depth_                          = 0;
+            const PGTransactionStatusType state = PQtransactionStatus(conn_.get());
+            if (state == PQTRANS_INTRANS || state == PQTRANS_INERROR) {
+                (void)rollback_transaction();
+            }
+            return PQtransactionStatus(conn_.get()) == PQTRANS_IDLE;
+        }
+
         [[nodiscard]] auto get() const noexcept -> PGconn* {
             return conn_.get();
         }
@@ -512,6 +524,7 @@ export namespace storm::db::postgresql {
     // Verify concepts are satisfied
     static_assert(storm::db::DatabaseConnection<Connection>);
     static_assert(storm::db::CachedDatabaseConnection<Connection>);
+    static_assert(storm::db::PoolableConnection<Connection>);
     static_assert(storm::db::DatabaseStatement<Connection::Statement>);
     static_assert(storm::db::DatabaseError<Error>);
 

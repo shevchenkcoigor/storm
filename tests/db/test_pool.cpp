@@ -14,6 +14,7 @@ import storm_db_postgresql;
 import storm_db_sqlite;
 import storm_model;
 import storm_orm_indexes;
+import storm_orm_transaction;
 import std;
 
 #include "../../shared/models/person.h" // NOSONAR cpp:S954
@@ -50,6 +51,8 @@ namespace {
         // destroys the connection it could not use while still holding the pool lock.
         // Shared: a connection the pool keeps may outlive the test code that made the latch.
         std::shared_ptr<std::latch> open_discarded;
+        // #1137: runs inside end_open_transaction(), on the thread that returns the connection.
+        std::function<void()> on_end_transaction;
     };
 
     inline auto mock_config() -> MockConfig& {
@@ -166,7 +169,16 @@ struct MockPoolConnection {
         return {};
     }
 
-    bool is_open_ = true;
+    // #1137: false = a transaction could not be ended.
+    [[nodiscard]] auto end_open_transaction() const noexcept -> bool {
+        if (mock_config().on_end_transaction) {
+            mock_config().on_end_transaction();
+        }
+        return transaction_ends_;
+    }
+
+    bool is_open_          = true;
+    bool transaction_ends_ = true;
 
   private:
     Statement                   cached_stmt_;
@@ -183,11 +195,12 @@ struct MockConfigGuard {
         cfg.is_open_returns  = true;
         cfg.open_fail_after  = -1;
         cfg.open_call_count.store(0);
-        cfg.open_delay_ms   = 0;
-        cfg.open_entered    = nullptr;
-        cfg.open_release    = nullptr;
-        cfg.open_gate_calls = 0;
-        cfg.open_discarded  = nullptr;
+        cfg.open_delay_ms      = 0;
+        cfg.open_entered       = nullptr;
+        cfg.open_release       = nullptr;
+        cfg.open_gate_calls    = 0;
+        cfg.open_discarded     = nullptr;
+        cfg.on_end_transaction = nullptr;
     }
     MockConfigGuard() {
         reset();
@@ -1010,6 +1023,234 @@ TYPED_TEST(PoolHandleTest, PoolDestroyed_ConnectionStillWorks) {
 }
 
 // ============================================================================
+// Connections returned with an open transaction (#1137). Nothing is faked: a real
+// database file or server, and a second connection outside the pool reads what was stored.
+// ============================================================================
+
+template <typename ConnType> class PoolTransactionTest : public ::testing::Test {
+  public:
+    using Pool = ConnectionPool<ConnType>;
+
+    static constexpr bool kIsPg = storm::test::is_postgresql<ConnType>();
+
+    auto SetUp() -> void override {
+        if (skip_if_unavailable<ConnType>()) {
+            GTEST_SKIP() << "Backend unavailable";
+        }
+        const std::string name = std::format("storm_pool_txn_{}", getpid());
+        if constexpr (kIsPg) {
+            connstr_ = get_pool_connstr<ConnType>();
+            schema_  = name;
+            table_   = name + ".t";
+        } else {
+            db_file_ = std::filesystem::temp_directory_path() / (name + ".db");
+            connstr_ = db_file_.string();
+            table_   = "t";
+            remove_db_file();
+        }
+        auto opened = ConnType::open(connstr_);
+        ASSERT_TRUE(opened.has_value()) << opened.error().message();
+        outside_ = std::make_unique<ConnType>(std::move(*opened));
+        if constexpr (kIsPg) {
+            run(*outside_, "SET client_min_messages TO warning");
+            run(*outside_, std::format("DROP SCHEMA IF EXISTS {} CASCADE", schema_));
+            run(*outside_, std::format("CREATE SCHEMA {}", schema_));
+        }
+        run(*outside_, std::format("CREATE TABLE {} (id INTEGER)", table_));
+    }
+
+    auto TearDown() -> void override {
+        if (outside_ == nullptr) {
+            return;
+        }
+        if constexpr (kIsPg) {
+            run(*outside_, std::format("DROP SCHEMA {} CASCADE", schema_));
+        }
+        outside_.reset();
+        remove_db_file();
+    }
+
+    // One slot, so the next checkout gets the returned connection or a replacement for it.
+    auto make_pool(int shutdown_timeout_ms = 5000) const -> Pool {
+        auto pool = Pool::create(
+                connstr_,
+                {.min_connections     = 1,
+                 .max_connections     = 1,
+                 .checkout_timeout_ms = 0,
+                 .shutdown_timeout_ms = shutdown_timeout_ms}
+        );
+        EXPECT_TRUE(pool.has_value());
+        return std::move(pool.value());
+    }
+
+    static auto run(ConnType& conn, std::string_view sql) -> void {
+        auto result = conn.execute(sql);
+        EXPECT_TRUE(result.has_value()) << sql << ": " << result.error().message();
+    }
+
+    auto insert(ConnType& conn, int id) const -> void {
+        run(conn, std::format("INSERT INTO {} (id) VALUES ({})", table_, id));
+    }
+
+    // The ids another connection sees, in order: what is really stored.
+    auto stored_ids() const -> std::vector<int> {
+        std::vector<int> found;
+        auto             stmt = outside_->prepare(std::format("SELECT id FROM {} ORDER BY id", table_));
+        EXPECT_TRUE(stmt.has_value());
+        while (stmt.has_value() && stmt->step().value_or(false)) {
+            found.push_back(stmt->extract_int(0));
+        }
+        return found;
+    }
+
+    std::string               connstr_;
+    std::string               schema_; // PostgreSQL only
+    std::string               table_;
+    std::filesystem::path     db_file_; // SQLite only
+    std::unique_ptr<ConnType> outside_;
+
+  private:
+    auto remove_db_file() const -> void {
+        if (!db_file_.empty()) {
+            std::filesystem::remove(db_file_);
+        }
+    }
+};
+
+TYPED_TEST_SUITE(PoolTransactionTest, DatabaseTypes);
+
+TYPED_TEST(PoolTransactionTest, OpenTransactionIsRolledBackOnReturn) {
+    auto             pool  = this->make_pool();
+    const TypeParam* first = nullptr;
+    {
+        auto conn = pool.checkout();
+        ASSERT_TRUE(conn.has_value());
+        first = conn->get();
+        this->run(**conn, "BEGIN");
+        this->insert(**conn, 1);
+    }
+    EXPECT_EQ(pool.available(), 1);
+
+    auto next = pool.checkout();
+    ASSERT_TRUE(next.has_value());
+    EXPECT_EQ(next->get(), first) << "a clean rollback keeps the connection";
+    this->insert(**next, 2);
+
+    // 1 was abandoned; 2 must be stored, not left in the abandoned transaction.
+    EXPECT_EQ(this->stored_ids(), std::vector<int>{2});
+}
+
+TYPED_TEST(PoolTransactionTest, NextBorrowerCanBeginATransaction) {
+    auto pool = this->make_pool();
+    {
+        auto conn = pool.checkout();
+        ASSERT_TRUE(conn.has_value());
+        this->run(**conn, "BEGIN");
+    }
+    auto next = pool.checkout();
+    ASSERT_TRUE(next.has_value());
+    auto txn = storm::begin(*next);
+    ASSERT_TRUE(txn.has_value()) << txn.error().message();
+    this->insert(**next, 1);
+    ASSERT_TRUE(txn->commit().has_value());
+    EXPECT_EQ(this->stored_ids(), std::vector<int>{1});
+}
+
+TYPED_TEST(PoolTransactionTest, CommittedWorkIsKept) {
+    auto pool = this->make_pool();
+    {
+        auto conn = pool.checkout();
+        ASSERT_TRUE(conn.has_value());
+        this->run(**conn, "BEGIN");
+        this->insert(**conn, 1);
+        this->run(**conn, "COMMIT");
+    }
+    EXPECT_EQ(pool.available(), 1);
+    EXPECT_EQ(this->stored_ids(), std::vector<int>{1});
+}
+
+// A nesting depth left above zero would make the next begin() a passive guard, which sends no
+// BEGIN and whose commit() does nothing.
+TYPED_TEST(PoolTransactionTest, NestingDepthIsClearedOnReturn) {
+    auto pool = this->make_pool();
+    {
+        auto conn = pool.checkout();
+        ASSERT_TRUE(conn.has_value());
+        (*conn)->enter_transaction();
+    }
+    auto next = pool.checkout();
+    ASSERT_TRUE(next.has_value());
+    EXPECT_FALSE((*next)->in_transaction());
+}
+
+// The guard shares ownership of the handle, so the connection comes back only with the guard.
+TYPED_TEST(PoolTransactionTest, GuardKeepsTheConnectionCheckedOut) {
+    auto pool = this->make_pool();
+    auto conn = pool.checkout();
+    ASSERT_TRUE(conn.has_value());
+    TypeParam& raw = **conn;
+    {
+        auto txn = storm::begin(*conn);
+        ASSERT_TRUE(txn.has_value()) << txn.error().message();
+        conn->reset();
+        EXPECT_EQ(pool.in_use(), 1);
+        EXPECT_FALSE(pool.checkout().has_value());
+
+        this->insert(raw, 1);
+        ASSERT_TRUE(txn->commit().has_value()) << "the transaction must still be open";
+    }
+    EXPECT_EQ(pool.available(), 1);
+    EXPECT_EQ(this->stored_ids(), std::vector<int>{1});
+}
+
+// A connection moved out of its handle leaves nothing to reuse: the slot must be freed.
+TYPED_TEST(PoolTransactionTest, MovedFromConnectionIsDiscarded) {
+    auto pool = this->make_pool();
+    {
+        auto conn = pool.checkout();
+        ASSERT_TRUE(conn.has_value());
+        const TypeParam taken = std::move(**conn);
+        EXPECT_TRUE(taken.is_open());
+    }
+    EXPECT_EQ(pool.size(), 0);
+    EXPECT_TRUE(pool.checkout().has_value());
+}
+
+TYPED_TEST(PoolTransactionTest, ReturnAfterShutdownDropsTheTransaction) {
+    auto pool = this->make_pool(/*shutdown_timeout_ms=*/0);
+    auto conn = pool.checkout();
+    ASSERT_TRUE(conn.has_value());
+    this->run(**conn, "BEGIN");
+    this->insert(**conn, 1);
+    EXPECT_FALSE(pool.shutdown());
+
+    conn->reset();
+    EXPECT_EQ(pool.size(), 0);
+    this->insert(*this->outside_, 2); // fails on SQLite if the write lock is still held
+    EXPECT_EQ(this->stored_ids(), std::vector<int>{2});
+}
+
+// Closing a :memory: connection would lose the whole database, so a rollback must be enough.
+TEST(PoolMemoryDatabaseTest, RollbackOnReturnKeepsTheDatabase) {
+    using Connection = storm::db::sqlite::Connection;
+    auto pool        = ConnectionPool<Connection>::create(":memory:", {.min_connections = 1, .max_connections = 1});
+    ASSERT_TRUE(pool.has_value());
+    {
+        auto conn = pool->checkout();
+        ASSERT_TRUE(conn.has_value());
+        ASSERT_TRUE((*conn)->execute("CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1)").has_value());
+        ASSERT_TRUE((*conn)->execute("BEGIN; INSERT INTO t VALUES (2)").has_value());
+    }
+    auto next = pool->checkout();
+    ASSERT_TRUE(next.has_value());
+    auto stmt = (*next)->prepare("SELECT count(*), max(id) FROM t");
+    ASSERT_TRUE(stmt.has_value()) << stmt.error().message();
+    ASSERT_TRUE(stmt->step().value_or(false));
+    EXPECT_EQ(stmt->extract_int(0), 1);
+    EXPECT_EQ(stmt->extract_int(1), 1);
+}
+
+// ============================================================================
 // Mock Pool Tests (cover error/edge-case paths unreachable with SQLite)
 // ============================================================================
 
@@ -1426,6 +1667,43 @@ TEST_F(MockPoolWaitTest, RegrowFailureReachesEveryWaiter) {
     EXPECT_EQ(errors, std::vector<std::string>(2, "Mock open failure after threshold"));
     EXPECT_EQ(pool->size(), 0);
     EXPECT_EQ(mock_config().open_call_count.load(), 5);
+}
+
+// #1137: a connection whose transaction cannot be ended is closed, and its slot goes to a waiter.
+TEST_F(MockPoolWaitTest, RegrowsAfterTransactionCannotBeEnded) {
+    auto pool = Pool::create("mock://db", one_slot);
+    ASSERT_TRUE(pool.has_value());
+
+    auto errors = run_waiters(*pool, 1, [](MockPoolConnection& conn) { conn.transaction_ends_ = false; });
+
+    EXPECT_EQ(errors, std::vector<std::string>{""});
+    EXPECT_EQ(pool->size(), 1);
+    EXPECT_EQ(mock_config().open_call_count.load(), 3); // waiter, main, waiter again
+}
+
+// #1137: ending a transaction can wait for the server, so it must not hold the pool lock, and
+// nobody may get the connection meanwhile. Another thread asks, so a held lock is a timeout
+// here and not a self-deadlock.
+TEST_F(MockPoolTest, Return_EndsTransactionOutsideTheLock) {
+    auto pool = ConnectionPool<MockPoolConnection>::create(
+            "mock://db", {.min_connections = 1, .max_connections = 1, .checkout_timeout_ms = 0}
+    );
+    ASSERT_TRUE(pool.has_value());
+    auto conn = pool->checkout();
+    ASSERT_TRUE(conn.has_value());
+
+    std::future<bool>  other_checkout;
+    std::future_status answered{};
+    mock_config().on_end_transaction = [&] {
+        other_checkout = std::async(std::launch::async, [&pool] { return pool->checkout().has_value(); });
+        answered       = other_checkout.wait_for(std::chrono::seconds(10));
+    };
+    conn->reset();
+
+    ASSERT_TRUE(other_checkout.valid()) << "the pool did not end the transaction";
+    EXPECT_EQ(answered, std::future_status::ready) << "the pool lock was held";
+    EXPECT_FALSE(other_checkout.get()) << "the connection was handed out too early";
+    EXPECT_EQ(pool->available(), 1);
 }
 
 // Bad config: negative timeouts
