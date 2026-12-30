@@ -410,6 +410,16 @@ jobs:
         if: env.RUN_HEAVY != 'false'
         run: cmake --preset ${{ matrix.preset }} ${{ matrix.cmake_args }}
 
+      # A target created before cmake/sanitizers.cmake is included builds without the sanitizer
+      # and the tests stay green (#1154), so ask the configured build before compiling it.
+      - name: Check every translation unit is sanitized
+        if: >-
+          env.RUN_HEAVY != 'false'
+          && (matrix.preset == 'ninja-asan-ubsan' || matrix.preset == 'ninja-tsan')
+        env:
+          PRESET: ${{ matrix.preset }}
+        run: python3 scripts/ci/check_sanitizer_flags.py "build/${PRESET#ninja-}"
+
       - name: Build
         if: env.RUN_HEAVY != 'false'
         run: cmake --build --preset ${{ matrix.preset }}

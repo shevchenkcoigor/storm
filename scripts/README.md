@@ -218,6 +218,17 @@ Exit code `0` = all agent files valid, `1` = at least one invalid.
 - A `.md` file with no opening `---` is treated as shared prose, not an agent, and skipped.
 - An agent file with **no** `description:` at all is reported: it cannot be registered either.
 
+## Sanitizer Flags Check
+
+`ci/check_sanitizer_flags.py <build dir>` fails when a translation unit of a configured sanitizer
+build lacks the `-fsanitize=` values of its `USE_SANITIZER` (#1154). It reads `CMakeCache.txt` and
+`compile_commands.json`, so a configure is enough. Exit `0` = all instrumented, `1` = some are not,
+`2` = nothing to judge.
+
+- **CI**: a step of the `test` job's `ninja-asan-ubsan` and `ninja-tsan` legs, after `Configure`.
+- **Self-test**: `ci/tests/test_check_sanitizer_flags.py`, also run by `commit.sh` through
+  `commit/pre_commit_guards.py`.
+
 ## Change Classification (detect_changes.py)
 
 Classifies a list of changed file paths into `HAS_SRC_CHANGES` / `HAS_TEST_CHANGES` /

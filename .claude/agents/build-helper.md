@@ -31,7 +31,7 @@ cmake/
 ├── coverage-targets.cmake   # Coverage targets: coverage, coverage-html, coverage-clean
 ├── tests.cmake              # GoogleTest via CPM + add_subdirectory(tests)
 ├── bench.cmake              # add_subdirectory(benchmarks)
-├── sanitizers.cmake         # USE_SANITIZER option
+├── sanitizers.cmake         # USE_SANITIZER option (include before the first target, #1154)
 └── format.cmake             # clang-format/cmake-format targets
 tests/CMakeLists.txt         # Test binary (storm_tests — the only one since #787)
 benchmarks/CMakeLists.txt
