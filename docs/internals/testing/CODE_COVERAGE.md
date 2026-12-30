@@ -99,7 +99,11 @@ recognize this situation.
 `scripts/coverage/coverage-run-batched.sh` (and `commit.sh`) default `STORM_PG_CONNSTR` to the
 local unix socket, chosen per host OS by `scripts/coverage/coverage_gate.py pg-connstr`:
 `host=/var/run/postgresql` on Linux, `host=/tmp` on macOS (Homebrew PostgreSQL). Any
-other OS fails with a message naming it. An already-exported value wins. That is how
+other OS fails with a message naming it. The default names no `user=`: libpq logs in
+as the OS user, which is the name `peer` authentication on a Linux socket accepts, so
+that role needs `CREATE` on `storm_db`. Both scripts verify the login with
+`coverage_gate.py pg-check`: this script warns when it fails, `commit.sh` blocks the
+commit (#1133; setup: [TESTING.md](TESTING.md#postgresql-access-for-commits)). An already-exported value wins. That is how
 the CI coverage job points the tests at its `postgres` service container.
 
 **Which entry point you use matters.** The `ninja-debug-coverage` *build preset*

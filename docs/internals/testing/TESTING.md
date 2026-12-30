@@ -39,7 +39,7 @@ See [benchmarks/README.md](https://github.com/spiritEcosse/storm/blob/develop/be
 # SQLite + PostgreSQL — fast path, run the binary directly (see "Local Test
 # Suite Speed" below for why this beats `ctest --preset ninja-debug`).
 # The socket is Linux's; macOS (Homebrew PostgreSQL) listens in /tmp: use host=/tmp.
-STORM_PG_CONNSTR="host=/var/run/postgresql dbname=storm_db user=storm_db" \
+STORM_PG_CONNSTR="host=/var/run/postgresql dbname=storm_db" \
     ./build/debug/tests/storm_tests
 
 # Same, via ctest: STORM_TEST_SHARDS (default 8) parallel gtest shards (#994).
@@ -67,6 +67,32 @@ ctest --preset ninja-tsan
 ```
 
 See [SANITIZERS.md](SANITIZERS.md) for full details on sanitizer presets.
+
+## PostgreSQL access for commits
+
+A commit that runs tests is blocked unless the PostgreSQL ones can run (#1133): `psql` is on
+PATH, the connection string logs in without a password prompt, and the role has `CREATE` on the
+database. The default string names no user, so on Linux (`peer` authentication) the role is
+your OS user:
+
+```bash
+sudo -u postgres createuser "$USER"
+sudo -u postgres createdb -O "$USER" storm_db
+# storm_db already exists under another owner:
+sudo -u postgres psql -c "GRANT CREATE ON DATABASE storm_db TO \"$USER\""
+```
+
+On macOS with Homebrew the OS user is normally the superuser already, so `createdb -h /tmp
+storm_db` is enough (a versioned formula may need its `bin` added to PATH for `psql`).
+
+To use another server or role, export `STORM_PG_CONNSTR`.
+
+`commit.sh` also exports `STORM_REQUIRE_PG=1` for the test run, so a server that goes away after the
+check still blocks the commit: with that variable set to a non-empty value, a PostgreSQL test whose
+server is unavailable **fails** with the libpq error. Without it (a manual `storm_tests` or `ctest` run)
+such a test is skipped and the run still exits 0. CI sets the variable too, on the `test` job's
+test step and on the coverage step (`scripts/ci/tests/test_ci_requires_pg.py` pins both). With the
+variable set, `coverage-run-batched.sh` also fails when a test batch fails; without it, it only warns.
 
 ## Local Test Suite Speed
 
@@ -117,10 +143,10 @@ for the exact config and the durability caveat.
 
 PG tests use **per-process schema isolation** (`test_<pid>`). Each test process (a CTest shard, #994) gets its own PG schema via `SET search_path`, giving complete isolation with zero lock contention. Fully parallel, no TRUNCATE, no transactions, no deadlocks.
 
-- `ensure_table()` creates the schema on first call per process
+- `pg_schema_init()` creates the schema on first call per process and sets `search_path`; a statement the server refuses fails the test with the libpq error, with or without `STORM_REQUIRE_PG`
 - `rollback_test_txn()` drops the schema in TearDown (`DROP SCHEMA ... CASCADE`)
 - `begin_test_txn()` is a no-op for PG (schema provides isolation)
-- `backend_available<ConnType>()` returns bool; call `GTEST_SKIP()` directly in `SetUp()` (not in a helper — `GTEST_SKIP()` contains `return` that only exits the calling function)
+- `backend_available<ConnType>()` returns bool; call `GTEST_SKIP()` directly in `SetUp()` (not in a helper — `GTEST_SKIP()` contains `return` that only exits the calling function). Under `STORM_REQUIRE_PG` it also records a fatal failure (`fail_if_pg_required()`), so every PG test must get its availability from it, not from its own probe
 
 Key constraints discovered:
 - **ORM batch operations** (chunked erase/update) issue their own `BEGIN`/`COMMIT` — incompatible with outer test transactions

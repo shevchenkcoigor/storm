@@ -269,8 +269,9 @@ fi
 # by a file check; the ninja build short-circuits when up to date).
 if [[ "$RUN_TESTS" == true ]]; then
     build_debug_then_test() {
-        configure_and_build ninja-debug build/debug/build.ninja || return 1
-
+        # PostgreSQL is checked first, before the long build: without access the commit is
+        # blocked here (#1133). STORM_REQUIRE_PG covers a server that goes away later: the
+        # PG-backed tests then fail instead of GTEST_SKIPping with exit code 0.
         # Soft default (not an override): an already-exported STORM_PG_CONNSTR
         # wins, as in scripts/coverage/coverage-run-batched.sh — a hard override here would
         # silently point tests at a different DB than the one coverage-run-batched.sh and
@@ -282,17 +283,17 @@ if [[ "$RUN_TESTS" == true ]]; then
         if [[ -z "${STORM_PG_CONNSTR:-}" ]]; then
             STORM_PG_CONNSTR="$("$(dirname "${BASH_SOURCE[0]}")/scripts/coverage/coverage_gate.py" pg-connstr "$(uname -s)")" || return 1
         fi
-        export STORM_PG_CONNSTR
+        export STORM_PG_CONNSTR STORM_REQUIRE_PG=1
 
-        # PG unreachable means every PG-backed test GTEST_SKIPs (gtest still
-        # exits 0), so the gate would otherwise report PASS having silently run
-        # only the SQLite half. Warn loudly rather than fail: CLAUDE.md
-        # documents PG-skip-if-not-running as accepted behavior, so this
-        # matches scripts/coverage/coverage-run-batched.sh's WARN (not fail) policy.
-        if command -v pg_isready > /dev/null 2>&1 \
-           && ! pg_isready -d "$STORM_PG_CONNSTR" > /dev/null 2>&1; then
-            echo -e "${RED}  WARN: PostgreSQL unreachable at [$STORM_PG_CONNSTR] — PG tests will SKIP${RESET}"
+        local reason
+        if ! reason="$("$(dirname "${BASH_SOURCE[0]}")/scripts/coverage/coverage_gate.py" pg-check)"; then
+            echo -e "${RED}  PostgreSQL tests cannot run at [$STORM_PG_CONNSTR] — commit blocked${RESET}"
+            echo "$reason"
+            echo "  Setup: docs/internals/testing/TESTING.md#postgresql-access-for-commits"
+            return 1
         fi
+
+        configure_and_build ninja-debug build/debug/build.ninja || return 1
 
         # Bounded with `timeout`: a bare ctest has no overall limit (its default
         # per-test TIMEOUT is 1500s per shard), so without this a hung/deadlocked

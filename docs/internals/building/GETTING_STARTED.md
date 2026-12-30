@@ -35,8 +35,9 @@ Note that the hook needs the toolchain to do its work: in a clone without one,
 a commit touching C++ or cmake now **fails** rather than silently skipping the
 checks. That is the intended direction. Without a local toolchain you can still
 build and run tests in the `storm-ci` image (Option 1 below), but committing C++
-or cmake changes needs the native toolchain, and the coverage gate also needs a
-running PostgreSQL, which the image does not ship.
+or cmake changes needs the native toolchain. A commit that runs tests, and the
+coverage gate, also need a running PostgreSQL, which the image does not ship
+([setup](../testing/TESTING.md#postgresql-access-for-commits)).
 
 ## Option 1 (recommended) — Build via Docker
 

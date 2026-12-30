@@ -39,8 +39,8 @@ GATE = REPO_ROOT / "scripts" / "coverage" / "coverage_gate.py"
 COMMIT = REPO_ROOT / "commit.sh"
 BATCHED = REPO_ROOT / "scripts" / "coverage" / "coverage-run-batched.sh"
 
-LINUX_DEFAULT = "host=/var/run/postgresql dbname=storm_db user=storm_db"
-DARWIN_DEFAULT = "host=/tmp dbname=storm_db user=storm_db"
+LINUX_DEFAULT = "host=/var/run/postgresql dbname=storm_db"
+DARWIN_DEFAULT = "host=/tmp dbname=storm_db"
 EXPORTED = "host=ci-pg dbname=x user=y"
 
 
@@ -318,6 +318,67 @@ class UncoveredCliTest(unittest.TestCase):
         # No path comes from the command line: a stray argument is a usage error.
         result = self.run_cli("SF:/r/a.cpp\nDA:1,0\n", "/etc/passwd")
         self.assertEqual((result.returncode, result.stdout), (2, ""))
+
+
+class PgCheckCliTest(unittest.TestCase):
+    """`pg-check` runs a query through `psql` (stubbed here): a server that answers but refuses the role is a failure."""
+
+    REFUSED = 'psql: error: FATAL:  Peer authentication failed for user "storm_db"'
+
+    def run_check(self, psql_script, connstr=LINUX_DEFAULT):
+        with tempfile.TemporaryDirectory() as tmp:
+            if psql_script is not None:
+                psql = pathlib.Path(tmp) / "psql"
+                psql.write_text("#!/bin/sh\n" + psql_script)
+                psql.chmod(0o755)
+            env = dict(os.environ, PATH=tmp)
+            env.pop("STORM_PG_CONNSTR", None)
+            if connstr is not None:
+                env["STORM_PG_CONNSTR"] = connstr
+            return testing.run([sys.executable, GATE, "pg-check"], env=env)
+
+    def test_login_succeeds(self):
+        result = self.run_check("echo t\n")
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+
+    def test_refused_login_fails_and_says_why(self):
+        result = self.run_check("echo '%s' >&2\nexit 2\n" % self.REFUSED)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Peer authentication failed", result.stdout)
+
+    def test_a_role_that_cannot_create_schemas_fails(self):
+        # The tests create a schema per process: a login without CREATE cannot run them.
+        result = self.run_check("echo f\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("CREATE", result.stdout)
+
+    def test_missing_psql_is_not_a_pass(self):
+        result = self.run_check(None)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("psql", result.stdout)
+
+    def test_an_unset_connection_string_is_not_a_pass(self):
+        # The tests skip without it, whatever psql would connect to on its own.
+        result = self.run_check("echo t\n", None)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("STORM_PG_CONNSTR is not set", result.stdout)
+
+    def test_a_string_libpq_rejects_fails_although_psql_accepts_it(self):
+        # `psql -d storm_db` reads a database name; PQconnectdb("storm_db") is an error.
+        result = self.run_check("echo t\n", "storm_db")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("connection string", result.stdout)
+
+    def test_uri_and_empty_strings_reach_psql(self):
+        for connstr in ("postgresql:///storm_db", "postgres:///storm_db", ""):
+            with self.subTest(connstr=connstr):
+                self.assertEqual(self.run_check("echo t\n", connstr).returncode, 0)
+
+    def test_runs_a_query_without_prompting_for_a_password(self):
+        result = self.run_check('echo "$*" >&2\nexit 2\n')
+        self.assertIn("-w", result.stdout)
+        self.assertIn(LINUX_DEFAULT, result.stdout)
+        self.assertIn("has_database_privilege", result.stdout)
 
 
 class DefaultBlockTest(unittest.TestCase):

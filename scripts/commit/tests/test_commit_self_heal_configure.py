@@ -15,7 +15,7 @@ What is asserted, per configure site:
 And for the warm path: an already-configured tree never runs a configure.
 
 Strategy: run the REAL commit.sh (a bash script, executed through its own shebang - bash 3.2
-on macOS) in a throwaway git repo, with `cmake`, `ninja`, `ctest` and `pg_isready` stubbed on PATH, so
+on macOS) in a throwaway git repo, with `cmake`, `ninja`, `ctest`, `psql` and `pg_isready` stubbed on PATH, so
 no compiler is needed. The stub `cmake --preset P` fails with a recognizable CMake error when
 P is listed in FAIL_PRESETS, and otherwise writes the files a real configure leaves behind.
 The stub `cmake --build` behaves like ninja on an unconfigured tree. Logs go to a
@@ -107,19 +107,23 @@ with open(os.environ["STUB_CALLS"], "a") as calls:
 sys.exit(0)
 '''
 
+# pg_isready answers for a server that would still refuse the login, so only psql decides.
 PG_ISREADY_STUB = "#!/bin/sh\nexit 0\n"
+PSQL_STUB = '#!/bin/sh\n[ -z "$PSQL_REFUSES" ] || { echo "FATAL: Peer authentication failed" >&2; exit 2; }\necho t\n'
+
 
 # commit.sh runs the tests through `ctest --test-dir build/debug` (storm_tests shards, #994). The stub
 # records the call and fails unless the build before it left the storm_tests binary behind, so a
 # commit.sh that stopped building before testing cannot pass.
 CTEST_STUB = (
     '#!/bin/sh\necho "ctest $*" >> "$STUB_CALLS"\n'
+    'echo "STORM_REQUIRE_PG=$STORM_REQUIRE_PG" >> "$STUB_CALLS"\n'
     '[ -x build/debug/tests/storm_tests ] || { echo "stub ctest: storm_tests not built" >&2; exit 1; }\n'
     "exit 0\n"
 )
 
 
-BASE_ENVIRONMENT = testing.environment_without_git_hook_variables(also_drop=("STORM_PRE_COMMIT_HOOK",))
+BASE_ENVIRONMENT = testing.environment_without_git_hook_variables(also_drop=("STORM_PRE_COMMIT_HOOK", "STORM_REQUIRE_PG"))
 
 
 class SelfHealConfigureTest(unittest.TestCase):
@@ -138,7 +142,7 @@ class SelfHealConfigureTest(unittest.TestCase):
     def write_stubs(self):
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
-        for name, text in (("cmake", CMAKE_STUB), ("ninja", NINJA_STUB), ("pg_isready", PG_ISREADY_STUB), ("ctest", CTEST_STUB)):
+        for name, text in (("cmake", CMAKE_STUB), ("ninja", NINJA_STUB), ("pg_isready", PG_ISREADY_STUB), ("psql", PSQL_STUB), ("ctest", CTEST_STUB)):
             path = self.bin / name
             path.write_text(text)
             path.chmod(0o755)
@@ -262,6 +266,27 @@ class SelfHealConfigureTest(unittest.TestCase):
         self.assertNotIn("tidy", output.lower())
         self.assertIsNone(self.log_text("storm_tidy.log"))
         self.assertIsNone(self.log_text("storm_tidy_bmi.log"))
+
+    def test_tests_step_names_postgresql_when_the_login_works(self):
+        self.stage("src/a.cpp")
+        code, output = self.run_commit("")
+        self.assertEqual(code, 0, output)
+        self.assert_step(output, "passed", "tests (SQLite + PostgreSQL)")
+
+    def test_ctest_requires_postgresql(self):
+        # A server that goes away after pg-check must fail the PG tests, not skip them (#1133).
+        self.stage("src/a.cpp")
+        self.run_commit("")
+        self.assertIn("STORM_REQUIRE_PG=1", self.calls())
+
+    def test_refused_postgresql_login_blocks_the_commit(self):
+        self.stage("src/a.cpp")
+        code, output = self.run_commit("", {"PSQL_REFUSES": "1"})
+        self.assertNotEqual(code, 0, "commit is blocked")
+        self.assert_step(output, "FAILED", "tests (SQLite + PostgreSQL)")
+        self.assertIn("Peer authentication failed", self.log_text("storm_tests.log"))
+        self.assertFalse([call for call in self.calls() if call.startswith("ctest")],
+                         "tests ran although PostgreSQL could not be tested")
 
     def test_failing_smart_skip_blocks_commit(self):
         # A smart-skip helper that fails (lost exec bit, broken python3, import error) must

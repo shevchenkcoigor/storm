@@ -336,6 +336,9 @@ namespace {
         }
         const auto& conn = DefaultConnection<ConnType>::get();
         storm::test::pg_schema_init<ConnType>(conn);
+        if (::testing::Test::HasFatalFailure()) {
+            return false;
+        }
         if (!storm::test::ensure_tables<ConnType, Person, Message>(conn)) {
             return false;
         }

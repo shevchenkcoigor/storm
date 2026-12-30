@@ -14,7 +14,9 @@
  * TearDown to reset state. The schema is created once per process and reused
  * (never cleared between tests).
  *
- * PostgreSQL tests auto-skip when STORM_PG_CONNSTR env var is not set.
+ * PostgreSQL tests auto-skip when the STORM_PG_CONNSTR env var is not set or the server
+ * does not accept the connection. With STORM_REQUIRE_PG set to a non-empty value (commit.sh
+ * and CI do) they fail instead (#1133).
  *
  * Usage in test files:
  *   #include "test_db_helpers.h"
@@ -92,16 +94,30 @@ inline auto numbered(std::string_view prefix, Integer n) -> std::string {
     return out;
 }
 
+// Fails the current test if STORM_REQUIRE_PG is set (#1133). FAIL(), not ADD_FAILURE(): gtest does
+// not count a test with a failure as skipped, so only a fatal one keeps the body from running after
+// the caller's GTEST_SKIP() in SetUp().
+inline auto fail_if_pg_required(std::string_view reason) -> void {
+    const char *required = std::getenv("STORM_REQUIRE_PG"); // NOLINT(concurrency-mt-unsafe)
+    if (required != nullptr && *required != '\0') {
+        FAIL() << "STORM_REQUIRE_PG is set, but PostgreSQL is not available: " << reason;
+    }
+}
+
 // Check if the backend is available (PG requires STORM_PG_CONNSTR set and server reachable;
-// SQLite is always available)
+// SQLite is always available). An unavailable PG fails the test under STORM_REQUIRE_PG.
 template <typename ConnType> auto backend_available() -> bool {
     if constexpr (std::is_same_v<ConnType, storm::db::postgresql::Connection>) {
         const char *connstr = std::getenv("STORM_PG_CONNSTR"); // NOLINT(concurrency-mt-unsafe)
         if (!connstr) {
+            fail_if_pg_required("STORM_PG_CONNSTR is not set");
             return false;
         }
         PGconn *conn = PQconnectdb(connstr);
         const bool connected = PQstatus(conn) == CONNECTION_OK;
+        if (!connected) {
+            fail_if_pg_required(std::string{"cannot connect with STORM_PG_CONNSTR: "} + PQerrorMessage(conn));
+        }
         PQfinish(conn);
         return connected;
     }
@@ -124,15 +140,26 @@ inline auto get_connection_string() -> std::string { return ":memory:"; }
 // Initialise the per-process PostgreSQL test schema (one-time per process).
 // No-op for SQLite. Uses conn->execute for PG admin DDL (CREATE/DROP SCHEMA,
 // SET search_path) — there is no ORM equivalent for these admin operations.
+// A refused statement fails the test with the libpq error (#1133). The failure is fatal but only
+// returns from here: a caller checks HasFatalFailure() before it creates tables.
 template <typename ConnType> auto pg_schema_init(auto &conn) -> void {
     if constexpr (std::is_same_v<ConnType, storm::db::postgresql::Connection>) {
-        if (detail::current_test_schema.empty()) {
+        const auto set_search_path = [&conn] { return conn->execute(detail::schema_sql("SET search_path TO ")); };
+        const auto create_schema = [&conn] { return conn->execute(detail::schema_sql("CREATE SCHEMA ")); };
+
+        const bool first_use = detail::current_test_schema.empty();
+        if (first_use) {
             detail::current_test_schema = numbered("test_", getpid());
-            (void)conn->execute(detail::schema_sql("DROP SCHEMA IF EXISTS ", " CASCADE"));
-            (void)conn->execute(detail::schema_sql("CREATE SCHEMA "));
         }
-        // Always set search_path — each test gets a fresh connection
-        (void)conn->execute(detail::schema_sql("SET search_path TO "));
+        // First use also creates the schema. search_path is set every time: each test gets a fresh connection.
+        const auto ready = first_use ? conn->execute(detail::schema_sql("DROP SCHEMA IF EXISTS ", " CASCADE"))
+                                           .and_then(create_schema)
+                                           .and_then(set_search_path)
+                                     : set_search_path();
+        if (!ready) {
+            detail::current_test_schema.clear(); // the next test creates the schema again
+            FAIL() << "Failed to set up the PostgreSQL test schema: " << ready.error().message();
+        }
     }
 }
 

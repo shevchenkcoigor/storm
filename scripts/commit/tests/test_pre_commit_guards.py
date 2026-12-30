@@ -164,7 +164,7 @@ class TriggerTest(unittest.TestCase):
         # ci.yml pins the storm-ci image AND carries the per-PR clang-tidy step (#910) AND the fuzz job (#531)
         # AND the coverage build command (#960) AND the nightly alert job (#720).
         self.assertEqual(sorted(names(pcg.triggered_guards([".github/workflows/ci.yml"]))),
-                         ["clang-tidy PR step", "coverage gate", "fuzz CI job", "long fuzzing workflow",
+                         ["CI requires PostgreSQL", "clang-tidy PR step", "coverage gate", "fuzz CI job", "long fuzzing workflow",
                           "nightly red alert", "storm-ci digest pins"])
 
     def test_fuzz_job_guard_triggers_on_every_file_its_self_test_reads(self):
