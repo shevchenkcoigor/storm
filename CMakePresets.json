@@ -160,7 +160,7 @@
         "jobs": 50
       },
       "environment": {
-        "STORM_PG_CONNSTR": "host=/var/run/postgresql dbname=storm_db"
+        "STORM_PG_CONNSTR": "dbname=storm_db"
       }
     },
     {
@@ -190,7 +190,7 @@
         "jobs": 8
       },
       "environment": {
-        "STORM_PG_CONNSTR": "host=/var/run/postgresql dbname=storm_db",
+        "STORM_PG_CONNSTR": "dbname=storm_db",
         "ASAN_OPTIONS": "detect_leaks=1:abort_on_error=1",
         "UBSAN_OPTIONS": "print_stacktrace=1:abort_on_error=1"
       }
@@ -212,7 +212,7 @@
         "jobs": 8
       },
       "environment": {
-        "STORM_PG_CONNSTR": "host=/var/run/postgresql dbname=storm_db",
+        "STORM_PG_CONNSTR": "dbname=storm_db",
         "TSAN_OPTIONS": "abort_on_error=1"
       }
     },
@@ -233,7 +233,7 @@
         "jobs": 8
       },
       "environment": {
-        "STORM_PG_CONNSTR": "host=/var/run/postgresql dbname=storm_db",
+        "STORM_PG_CONNSTR": "dbname=storm_db",
         "MSAN_OPTIONS": "abort_on_error=1:print_stats=1"
       }
     },

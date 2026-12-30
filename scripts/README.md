@@ -263,7 +263,8 @@ eval "$(git diff --cached --name-only | ./scripts/ci/detect_changes.py)"
 
 Self-tests live under each group's `tests/` folder. Among them are `test_coverage_gate.py`, which covers `coverage/coverage_gate.py` (the lcov line-coverage parser and 100% gate used by CI's `coverage` job, and the per-OS default `STORM_PG_CONNSTR` socket: Linux
 `/var/run/postgresql`, macOS `/tmp`, #765) plus the real text of its callers — the `STORM_PG_CONNSTR` default blocks of `commit.sh` and `coverage-run-batched.sh` — run under `/bin/bash` too, which is
-bash 3.2 on macOS, and a scan of `commit.sh` and `coverage-run-batched.sh` for bash-4-only constructs (#689),
+bash 3.2 on macOS, a scan of `commit.sh` and `coverage-run-batched.sh` for bash-4-only constructs (#689),
+and a check that every `CMakePresets.json` test preset leaves the PostgreSQL host and role to libpq (#1144),
 `test_libcxx_modules_symlink.py` (Python, needs cmake and ninja), which covers `cmake/libcxx.cmake` rather
 than a script, `test_pyyaml_check.py` (Python, plain cmake), which covers `cmake/pyyaml.cmake`'s configure-time PyYAML check (#703),
 `test_cpm_cache_check.py` (Python, plain cmake), which covers `cmake/cpm-cache.cmake`'s configure-time check for a CPM checkout left empty by an interrupted clone (#705),

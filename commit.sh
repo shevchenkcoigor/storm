@@ -261,8 +261,8 @@ fi
 # --- Step 3: tests ---
 # Run `ctest --test-dir build/debug -j 8` (the STORM_TEST_SHARDS gtest shards of
 # storm_tests, #994 — see docs/internals/testing/TESTING.md#local-test-suite-speed),
-# not `ctest --preset ninja-debug`: the preset pins the Linux PostgreSQL socket,
-# while --test-dir takes the connstr exported below. Self-heal first:
+# not `ctest --preset ninja-debug`: a preset's `environment` would replace the
+# connstr exported below, which --test-dir passes through. Self-heal first:
 # configure build/debug if absent, then build the FULL default debug target set
 # so storm_tests exists — otherwise a fresh/stale worktree would be missing it
 # (#489). Both are no-ops on the warm path (config guarded
@@ -278,8 +278,6 @@ if [[ "$RUN_TESTS" == true ]]; then
         # CI use. They share the DEFAULT (per-OS socket directory, from
         # scripts/coverage/coverage_gate.py) but not the empty-value rule: this treats
         # a set-but-empty value as unset, the coverage script passes it through.
-        # CMakePresets.json's testPresets still carry the Linux path (`ctest
-        # --preset` only).
         if [[ -z "${STORM_PG_CONNSTR:-}" ]]; then
             STORM_PG_CONNSTR="$("$(dirname "${BASH_SOURCE[0]}")/scripts/coverage/coverage_gate.py" pg-connstr "$(uname -s)")" || return 1
         fi

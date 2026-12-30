@@ -26,10 +26,9 @@ You will execute and analyze tests for the Storm ORM project, which uses cutting
 # (default 8) parallel gtest shards (#994) and is the faster of the two — see
 # docs/internals/testing/TESTING.md#local-test-suite-speed. ctest has no
 # per-test entries any more: select tests with --gtest_filter, not `ctest -R`
-# (configure with -DSTORM_TEST_SHARDS=0 to get them back). The ninja-debug
-# preset pins the Linux socket, so on macOS stay with the direct binary.
-# The socket below is Linux's; macOS (Homebrew PostgreSQL) uses host=/tmp.
-STORM_PG_CONNSTR="host=/var/run/postgresql dbname=storm_db" \
+# (configure with -DSTORM_TEST_SHARDS=0 to get them back).
+# No host=: libpq uses this OS's socket directory (Linux and Homebrew differ).
+STORM_PG_CONNSTR="dbname=storm_db" \
     ./build/debug/tests/storm_tests
 ```
 
@@ -143,8 +142,7 @@ For any non-trivial change, run all three test tiers:
 ```bash
 # 1. Debug suite (SQLite + PostgreSQL) — see "Full Test Suite" above for why
 # this runs the binaries directly instead of `ctest --preset ninja-debug`
-# (Linux socket shown; macOS Homebrew PostgreSQL uses host=/tmp)
-STORM_PG_CONNSTR="host=/var/run/postgresql dbname=storm_db" \
+STORM_PG_CONNSTR="dbname=storm_db" \
     ./build/debug/tests/storm_tests
 
 # 2. ASAN + UBSAN (memory safety + undefined behavior)
