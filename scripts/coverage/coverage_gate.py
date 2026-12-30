@@ -3,13 +3,15 @@
 
 One module for what CI's `coverage` job and coverage-run-batched.sh each used to do their
 own way (two sourced bash helpers plus an inline awk block). commit.sh now uses only
-`pg-connstr`; its coverage step moved to CI in #793.
+`pg-connstr` and `pg-check`; its coverage step moved to CI in #793.
 
     coverage_gate.py check < summary.txt     compare the line row to 100.0; on failure
                                              list the uncovered lines. Exit 0 / 1.
     coverage_gate.py line-coverage < summary the bare percentage ("100.0"), or nothing
     coverage_gate.py pg-connstr [OS]         the default STORM_PG_CONNSTR for OS (default:
                                              this host); exit 1 naming an unsupported OS
+    coverage_gate.py pg-check CONNSTR        log in and check the right to create schemas;
+                                             exit 0, or 1 and the reason on stdout
     coverage_gate.py uncovered               the uncovered files and line ranges of the
                                              filtered lcov file, or nothing if it is absent
 
@@ -31,6 +33,7 @@ Needs only Python 3.7+ (f-strings); macOS system python3 runs it.
 """
 import os
 import platform
+import subprocess
 import sys
 
 REQUIRED_LINE_COVERAGE = "100.0"
@@ -42,7 +45,14 @@ DIGITS_AND_DOT = set("0123456789.")
 # /tmp. An explicit per-OS table, not a probe of which socket exists: it documents intent,
 # and an unsupported host fails naming itself instead of silently skipping every PG test.
 SOCKET_DIR_BY_OS = {"Linux": "/var/run/postgresql", "Darwin": "/tmp"}  # NOSONAR S5443: Homebrew's PostgreSQL socket directory, not a file we create
-CONNSTR_TEMPLATE = "host=%s dbname=storm_db user=storm_db"
+# No `user=`: libpq then logs in as the OS user, which is the one name `peer` authentication
+# on a Unix socket accepts (#1133).
+CONNSTR_TEMPLATE = "host=%s dbname=storm_db"
+
+PG_CONNECT_TIMEOUT_SECONDS = "5"
+URI_PREFIXES = ("postgresql://", "postgres://")
+# The tests create a schema per process, so a login alone does not let them run.
+CREATE_PRIVILEGE_QUERY = "select has_database_privilege(current_database(), 'CREATE')"
 
 COLORS = {"RED": "\033[0;31m", "YELLOW": "\033[0;33m", "BOLD": "\033[1m", "DIM": "\033[2m", "RESET": "\033[0m"}
 
@@ -75,6 +85,30 @@ def default_pg_connstr(os_name=None):
         raise ValueError("no default PostgreSQL socket directory for OS [%s]; "
                          "export STORM_PG_CONNSTR explicitly" % os_name)
     return CONNSTR_TEMPLATE % SOCKET_DIR_BY_OS[os_name]
+
+
+def pg_access_error(connstr):
+    """Why the PostgreSQL tests cannot run on `connstr`, or None when they can.
+
+    `pg_isready` is not enough: it answers "ready" without authenticating, so a refused
+    login let every PostgreSQL test skip under a passing step (#1133).
+    """
+    # `psql -d name` reads a database name, PQconnectdb("name") in the tests is an error.
+    if connstr and "=" not in connstr and not connstr.startswith(URI_PREFIXES):
+        return "not a libpq connection string: [%s]; write \"dbname=...\"" % connstr
+    env = dict(os.environ)
+    env.setdefault("PGCONNECT_TIMEOUT", PG_CONNECT_TIMEOUT_SECONDS)
+    try:
+        result = subprocess.run(["psql", "-X", "-w", "-q", "-A", "-t", "-d", connstr, "-c",
+                                 CREATE_PRIVILEGE_QUERY], env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, universal_newlines=True, check=False)
+    except OSError as error:
+        return ("cannot run psql: %s; install the PostgreSQL client or add it to PATH" % error)
+    if result.returncode != 0:
+        return result.stderr.strip() or "psql exited with status %d" % result.returncode
+    if result.stdout.strip() != "t":
+        return "the role has no CREATE privilege on the database; the tests create schemas"
+    return None
 
 
 def format_ranges(line_numbers):
@@ -201,11 +235,17 @@ def main(argv):
             print("ERROR: %s" % error, file=sys.stderr)
             return 1
         return 0
+    if command == "pg-check" and len(argv) == 3:
+        error = pg_access_error(argv[2])
+        if error is None:
+            return 0
+        print(error)
+        return 1
     if command == "uncovered" and len(argv) == 2:
         report(color=not os.environ.get("NO_COLOR"))
         return 0
-    print("usage: %s check | line-coverage | pg-connstr [OS] | uncovered   (check and "
-          "line-coverage read the lcov summary on stdin)" % argv[0], file=sys.stderr)
+    print("usage: %s check | line-coverage | pg-connstr [OS] | pg-check CONNSTR | "
+          "uncovered   (check and line-coverage read the lcov summary on stdin)" % argv[0], file=sys.stderr)
     return 2
 
 

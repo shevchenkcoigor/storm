@@ -1,10 +1,11 @@
 #include <gtest/gtest.h>
 #include <clocale>
 #include <meta>
-#include <stdlib.h> // setenv/unsetenv/mkdtemp (POSIX, not in `import std;`)
+#include <stdlib.h> // mkdtemp (POSIX, not in `import std;`)
 #include <unistd.h> // mkdtemp on macOS
 
 #include "test_db_helpers.h"
+#include "test_scoped_env.h"
 
 import storm;
 import std;
@@ -40,31 +41,6 @@ namespace {
 
     using PgConn = storm::db::postgresql::Connection;
 
-    // Points LOCPATH (where glibc looks for locales) at `dir` for a scope.
-    class ScopedLocpath {
-      public:
-        explicit ScopedLocpath(const std::string& dir) {
-            if (const char* old = std::getenv("LOCPATH"); old != nullptr) { // NOLINT(concurrency-mt-unsafe)
-                old_ = old;
-            }
-            ::setenv("LOCPATH", dir.c_str(), 1); // NOLINT(concurrency-mt-unsafe)
-        }
-        ~ScopedLocpath() {
-            if (old_) {
-                ::setenv("LOCPATH", old_->c_str(), 1); // NOLINT(concurrency-mt-unsafe)
-            } else {
-                ::unsetenv("LOCPATH"); // NOLINT(concurrency-mt-unsafe)
-            }
-        }
-        ScopedLocpath(const ScopedLocpath&)                    = delete;
-        auto operator=(const ScopedLocpath&) -> ScopedLocpath& = delete;
-        ScopedLocpath(ScopedLocpath&&)                         = delete;
-        auto operator=(ScopedLocpath&&) -> ScopedLocpath&      = delete;
-
-      private:
-        std::optional<std::string> old_;
-    };
-
     // Switches LC_NUMERIC to a comma-decimal locale for a scope. An installed locale is
     // used when there is one. The storm-ci image has only C/POSIX, so there the locale is
     // compiled with glibc's localedef from a five-line source and found through LOCPATH.
@@ -96,7 +72,8 @@ namespace {
             if (::mkdtemp(dir.data()) == nullptr) {
                 return false;
             }
-            const ScopedLocpath locpath{dir};
+            // LOCPATH is where glibc looks for locales.
+            const storm::test::ScopedEnv locpath(storm::test::EnvName{"LOCPATH"}, dir.c_str());
             // The shell takes the directory from LOCPATH, so no path is pasted into the command.
             // -c: write the locale although the other categories are missing (exit status 1),
             // so success is judged by setlocale() below, not by the status.

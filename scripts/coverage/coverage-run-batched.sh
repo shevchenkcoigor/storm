@@ -61,13 +61,13 @@ if [[ -z "${STORM_PG_CONNSTR+set}" ]]; then
 fi
 
 # Fail-loud diagnostic: without a reachable server the PG suites SKIP silently
-# (test output goes to /dev/null below, and a skip is not a batch failure), so
-# the only symptom would be ~11 uncovered lines in files the contributor never
-# touched. Say so up front instead.
-if command -v pg_isready > /dev/null 2>&1 \
-   && ! pg_isready -d "$STORM_PG_CONNSTR" > /dev/null 2>&1; then
-    echo "  WARN: PostgreSQL unreachable at [$STORM_PG_CONNSTR]" >&2
-    echo "        PG tests will SKIP; the 100% line-coverage gate CANNOT be met" >&2
+# (a skip is not a batch failure), so the only symptom would be ~11 uncovered
+# lines in files the contributor never touched. Say so up front instead. With
+# STORM_REQUIRE_PG set (CI) they fail, and so does this script (see the end).
+if ! pg_reason="$("$(dirname "${BASH_SOURCE[0]}")/coverage_gate.py" pg-check "$STORM_PG_CONNSTR")"; then
+    echo "  WARN: could not verify the PostgreSQL login at [$STORM_PG_CONNSTR]" >&2
+    echo "        $pg_reason" >&2
+    echo "        PG tests may SKIP; the 100% line-coverage gate CANNOT be met" >&2
     echo "        without a live server (expect ~99.8-99.9%, functions ~48.7%)." >&2
 fi
 
@@ -110,7 +110,10 @@ export BUILD_DIR TEST_BIN
 run_one() {
     local suite="$1" safe="$2"
     local profraw="${BUILD_DIR}/batch_${safe}.profraw"
-    if ! LLVM_PROFILE_FILE="$profraw" "$TEST_BIN" --gtest_filter="${suite}*" > /dev/null 2>&1; then
+    local log="${BUILD_DIR}/batch_${safe}.log"
+    if LLVM_PROFILE_FILE="$profraw" "$TEST_BIN" --gtest_filter="${suite}*" > "$log" 2>&1; then
+        rm -f "$log"
+    else
         echo "  WARN: batch $safe crashed (coverage data may be partial)"
         touch "${BUILD_DIR}/batch_${safe}.failed"
     fi
@@ -121,8 +124,8 @@ run_one() {
 }
 export -f run_one
 
-# Clear any stale failure markers from prior runs
-rm -f "${BUILD_DIR}"/batch_*.failed
+# Clear any stale failure markers and logs from prior runs
+rm -f "${BUILD_DIR}"/batch_*.failed "${BUILD_DIR}"/batch_*.log
 
 # Drive xargs with NUL-separated arg pairs to be safe on weird suite names.
 # Each work-file line is "suite\tsafe"; convert to NUL-pairs for xargs -0 -n2.
@@ -135,4 +138,12 @@ rm -f "${BUILD_DIR}"/batch_*.failed
 echo "  Coverage batches: $((TOTAL - FAILED))/$TOTAL succeeded (jobs=$JOBS)"
 if [[ $FAILED -gt 0 ]]; then
     echo "  ($FAILED batches crashed — partial coverage collected)"
+    # A lost PostgreSQL server must fail the run, not surface as a coverage drop (#1133).
+    if [[ -n "${STORM_REQUIRE_PG:-}" ]]; then
+        tail -n 30 "${BUILD_DIR}"/batch_*.log >&2
+        rm -f "${BUILD_DIR}"/batch_*.log
+        echo "ERROR: test batches failed and STORM_REQUIRE_PG is set" >&2
+        exit 1
+    fi
+    rm -f "${BUILD_DIR}"/batch_*.log
 fi

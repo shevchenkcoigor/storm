@@ -124,6 +124,16 @@ TIDY_PR_STEP = Guard(
     "clang-tidy PR step self-test passed",
 )
 
+# --- CI requires PostgreSQL (#1133) ---
+# A PostgreSQL test that cannot connect skips unless STORM_REQUIRE_PG is set, and a skip keeps the
+# job green, so every ci.yml step that names a server must set it.
+CI_REQUIRES_PG = Guard(
+    "CI requires PostgreSQL",
+    r"^(\.github/workflows/ci\.yml|scripts/ci/tests/test_(ci_requires_pg|tidy_pr_step)\.py)$",
+    (Step(None, script("scripts/ci/tests/test_ci_requires_pg.py"), "CI requires-PostgreSQL self-test failed"),),
+    "CI requires-PostgreSQL self-test passed",
+)
+
 # --- fuzz CI job (#531) ---
 # ci.yml's `fuzz` job is the only build of fuzz/. Its gate, its place in ci-gate's needs: and
 # its smoke-run loop are pinned, the loop is run against fake harnesses, and its harness list must
@@ -475,7 +485,7 @@ BENCHMARK_YAML_TO_JSON = Guard(
 )
 
 GUARDS = (
-    AGENT_FRONTMATTER, TIDY_SKIPLIST, SWEEP_WORKFLOW, TIDY_PR_STEP, FUZZ_JOB, FUZZ_WORKFLOW, NIGHTLY_ALERT, SESSION_START_HOOK, SELF_HEAL, CMAKE_FORMAT_TARGET, PYYAML_CHECK,
+    AGENT_FRONTMATTER, TIDY_SKIPLIST, SWEEP_WORKFLOW, TIDY_PR_STEP, CI_REQUIRES_PG, FUZZ_JOB, FUZZ_WORKFLOW, NIGHTLY_ALERT, SESSION_START_HOOK, SELF_HEAL, CMAKE_FORMAT_TARGET, PYYAML_CHECK,
     CPM_CACHE_CHECK, SONAR_STATUS_COMMANDS, CPM_VENDORED, CPM_COLD_CACHE, COVERAGE_GATE, SMART_SKIP, ORM_BACKEND_IMPORTS, NO_STD_FORMAT,
     PRE_COMMIT_GUARDS, GIT_HOOKS_CMAKE,
     CI_DIGESTS, COVERAGE_PARALLEL, NINJALOG_STATS, RATIO_GATE, TIME_TRACE, SONAR_GATE, SHARED_TEST_HELPERS,

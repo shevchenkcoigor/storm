@@ -424,6 +424,8 @@ jobs:
         if: env.RUN_HEAVY != 'false'
         env:
           STORM_PG_CONNSTR: "host=postgres port=5432 dbname=storm_db user=storm_db"
+          # Without it a PostgreSQL test that cannot connect skips and the job stays green (#1133).
+          STORM_REQUIRE_PG: "1"
           # Each CTest test is one storm_tests shard (STORM_TEST_SHARDS, #994): ~500 tests in
           # one process, so thread_local and static state persists between them. Shuffling
           # the order inside every shard makes a test that depends on an earlier one fail
@@ -653,6 +655,8 @@ jobs:
           # overriding its local-socket default. Same value the `test` job uses.
           # Without this the PG-only lines are uncovered and the gate fails.
           STORM_PG_CONNSTR: "host=postgres port=5432 dbname=storm_db user=storm_db"
+          # A lost server fails this step, with the tests' output, instead of showing up as a coverage drop (#1133).
+          STORM_REQUIRE_PG: "1"
         run: |
           set -o pipefail
           # Drop stale profraw/profdata — same as commit.sh, prevents a partial

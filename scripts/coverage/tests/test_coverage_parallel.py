@@ -38,6 +38,9 @@ selected = ""
 for arg in sys.argv[1:]:
     if arg.startswith("--gtest_filter="):
         selected = arg.split("=", 1)[1]
+if selected == os.environ.get("FAKE_FAILING_FILTER"):
+    print("FAILED: cannot connect with STORM_PG_CONNSTR")
+    sys.exit(1)
 start = time.time_ns()
 time.sleep({seconds})
 end = time.time_ns()
@@ -141,6 +144,34 @@ class CoverageParallelTest(unittest.TestCase):
         self.run_script(build, jobs=3)
         peak = max_concurrent(self.runs(build, 12))
         self.assertTrue(2 <= peak <= 3, "COVERAGE_JOBS=3 expected peak concurrency 2..3, got %d" % peak)
+
+    def test_a_refused_postgresql_login_is_warned_about_with_its_reason(self):
+        build = self.fake_build_dir(suites=2, seconds=0.01)
+        psql = build / "psql"
+        psql.write_text("#!/bin/sh\necho 'FATAL: Peer authentication failed' >&2\nexit 2\n")
+        psql.chmod(0o755)
+        env = dict(os.environ, PATH="%s%s%s" % (build, os.pathsep, os.environ["PATH"]),
+                   STORM_PG_CONNSTR="dbname=storm_db")
+        result = testing.run(["bash", SCRIPT, build], env=env, merge_stderr=True)
+        self.assertIn("WARN: could not verify the PostgreSQL login", result.stdout)
+        self.assertIn("Peer authentication failed", result.stdout)
+
+    def run_with_a_failing_batch(self, require_pg):
+        build = self.fake_build_dir(suites=2, seconds=0.01)
+        env = dict(os.environ, FAKE_FAILING_FILTER="FakeSuite2.*", STORM_REQUIRE_PG=require_pg)
+        return build, testing.run(["bash", SCRIPT, build], env=env, merge_stderr=True)
+
+    def test_a_failing_batch_fails_the_run_when_postgresql_is_required(self):
+        build, result = self.run_with_a_failing_batch("1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot connect with STORM_PG_CONNSTR", result.stdout)
+        self.assertEqual(list(build.glob("batch_*.log")), [])
+
+    def test_a_failing_batch_only_warns_when_postgresql_is_not_required(self):
+        build, result = self.run_with_a_failing_batch("")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("WARN: batch FakeSuite2 crashed", result.stdout)
+        self.assertEqual(list(build.glob("batch_*.log")), [])
 
     def test_a_missing_test_binary_aborts_with_its_error(self):
         directory = tempfile.TemporaryDirectory()

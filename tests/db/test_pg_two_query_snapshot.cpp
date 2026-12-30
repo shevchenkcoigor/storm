@@ -52,8 +52,8 @@ namespace {
             ASSERT_TRUE(opened.has_value());
             writer_ = std::make_shared<WriterConn>(std::move(*opened));
             // Both connections work in this process's test schema.
-            storm::test::pg_schema_init<WriterConn>(reader_);
-            storm::test::pg_schema_init<WriterConn>(writer_);
+            ASSERT_NO_FATAL_FAILURE(storm::test::pg_schema_init<WriterConn>(reader_));
+            ASSERT_NO_FATAL_FAILURE(storm::test::pg_schema_init<WriterConn>(writer_));
         }
 
         auto TearDown() -> void override {

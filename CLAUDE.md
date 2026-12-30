@@ -300,10 +300,16 @@ denominator — not of every line in the tree.
 **⚠️ Coverage requires a running PostgreSQL** — the PG `Connection`'s `constexpr` transaction-nesting
 methods and part of `pool.cppm` are instantiated only by a live connection, and the PG error-path tests
 (fake libpq API policy, #787) skip without one — so without a server the gate fails, well below 100%;
-a sharp drop in function coverage (about 82% with PG) is the tell, and the run prints a `WARN: PostgreSQL unreachable`
+a sharp drop in function coverage (about 82% with PG) is the tell, and the run prints a `WARN: could not verify the PostgreSQL login`
 line. `scripts/coverage/coverage-run-batched.sh` (and `commit.sh`) default `STORM_PG_CONNSTR` per host OS via
 `scripts/coverage/coverage_gate.py pg-connstr` — `host=/var/run/postgresql` on Linux, `host=/tmp` on macOS (Homebrew),
-anything else fails loudly; an exported value wins, which is how CI targets its `postgres` service container. Note the
+anything else fails loudly. The default names no `user=`, so libpq logs in as the OS user, the
+name `peer` authentication accepts, and that role needs `CREATE` on `storm_db` (#1133). Both scripts
+check the login with `coverage_gate.py pg-check` (a real `psql` query; `pg_isready` does not
+authenticate), and when the login or the `CREATE` privilege is missing `commit.sh` **blocks the
+commit** (a commit that runs tests needs PostgreSQL); the coverage script only warns. `commit.sh` also
+exports `STORM_REQUIRE_PG=1`, under which a PG test whose server is unavailable fails instead of
+skipping, so a server lost after the check blocks the commit too. An exported value wins, which is how CI targets its `postgres` service container. Note the
 `ninja-debug-coverage` **build preset** nulls the variable, so the documented local command always
 uses the script's default — invoke the script directly to point elsewhere. If coverage fails just
 under 100%, check PG is up before suspecting your code.
@@ -312,6 +318,7 @@ See [docs/internals/testing/CODE_COVERAGE.md](docs/internals/testing/CODE_COVERA
 
 ### Prerequisites
 - Custom Clang with C++26 reflection (`../clang-p2996/`). Without it you can still build and test in the prebuilt `storm-ci` image ([GETTING_STARTED.md](docs/internals/building/GETTING_STARTED.md), Option 1), but committing C++ or cmake changes needs the native toolchain: `commit.sh` runs the compiler (rule 3)
+- A running PostgreSQL and `psql` for any commit that runs tests ([setup](docs/internals/testing/TESTING.md#postgresql-access-for-commits))
 - SQLite3, CMake 3.30+, Ninja, Python 3 with PyYAML (tests/benchmarks convert YAML→JSON at build time; configure fails with a fix-it message if the found Python lacks it; it never installs anything — point CMake at another with `-DPython3_EXECUTABLE=<path>`)
 
 **Pre-commit hook wiring (#651)**: a `SessionStart` hook (`.claude/hooks/session-start.sh`) runs
@@ -968,7 +975,7 @@ so chaining `order_by`/`offset`/`join` after them is safe. Statements are single
 # SQLite + PostgreSQL, one process (~38s; see
 # docs/internals/testing/TESTING.md#local-test-suite-speed).
 # macOS (Homebrew PostgreSQL) listens in /tmp: use host=/tmp instead.
-STORM_PG_CONNSTR="host=/var/run/postgresql dbname=storm_db user=storm_db" \
+STORM_PG_CONNSTR="host=/var/run/postgresql dbname=storm_db" \
     ./build/debug/tests/storm_tests
 
 # Same, via ctest: STORM_TEST_SHARDS (default 8) parallel gtest shards, ~13-22s

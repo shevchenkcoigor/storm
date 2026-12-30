@@ -64,6 +64,8 @@ template <typename Model, typename ConnType, typename... ExtraModels> class Stor
         }
         const auto conn = Default::get(); // copy: stays valid even if the slot is cleared
         storm::test::pg_schema_init<ConnType>(conn);
+        if (StormTestFixture::HasFatalFailure())
+            return;
         on_setup(conn);
         if (StormTestFixture::HasFatalFailure())
             return;
@@ -93,6 +95,12 @@ template <typename Model, typename ConnType, typename... ExtraModels> class Stor
     auto setup_connection() -> bool {
         if (!storm::test::backend_available<ConnType>())
             return false;
-        return Default::set(storm::test::get_connection_string<ConnType>()).has_value();
+        const auto opened = Default::set(storm::test::get_connection_string<ConnType>());
+        if constexpr (storm::test::is_postgresql<ConnType>()) {
+            if (!opened) {
+                storm::test::fail_if_pg_required(opened.error().message());
+            }
+        }
+        return opened.has_value();
     }
 };
