@@ -23,14 +23,19 @@ pushing if you want the feedback early: `./scripts/tidy/run_clang_tidy.py --diff
 
 ## Self-healing on a fresh/stale worktree (#489)
 
-`commit.sh` ensures `build/debug` is configured and built before it formats and
-runs `storm_tests` directly (see
-[TESTING.md#local-test-suite-speed](../testing/TESTING.md#local-test-suite-speed)
-for why it doesn't use `ctest`), so a fresh worktree doesn't fail with a missing
-test binary. The guard is file-check-and-build: a no-op (fast) on an
-already-warm build directory, so this doesn't add cost on the common path — it only
-matters the first time you commit from a new worktree. `build/release` is not
-touched: it only ever served clang-tidy (#910).
+`commit.sh` ensures `build/debug` is configured before it formats, and built before
+it runs the tests with `ctest --test-dir build/debug -j 8` (the gtest shards of
+`storm_tests`, see
+[TESTING.md#local-test-suite-speed](../testing/TESTING.md#local-test-suite-speed)),
+so a fresh worktree doesn't fail with a missing test binary. The guard is
+file-check-and-build: a no-op (fast) on an already-warm build directory, so this
+doesn't add cost on the common path — it only matters the first time you commit
+from a new worktree. `build/release` is not touched: it only ever served
+clang-tidy (#910).
+
+The test step needs PostgreSQL. It checks the access before the build and blocks the
+commit when the PostgreSQL tests cannot run (#1133): see
+[TESTING.md#postgresql-access-for-commits](../testing/TESTING.md#postgresql-access-for-commits).
 
 ### A failed self-heal configure blocks the commit with the CMake error (#674)
 
