@@ -164,7 +164,7 @@ class TestJobIsPlainTest(unittest.TestCase):
         self.assertFalse([name for name in step_names("test") if "tidy" in name], step_names("test"))
 
     def test_its_test_step_is_just_ctest(self):
-        self.assertTrue(run_script("test", "Test").startswith("ctest "))
+        self.assertTrue(run_script("test", "Test").startswith("ctest --preset "))
 
 
 class TrustCheckoutScriptTest(unittest.TestCase):

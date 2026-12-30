@@ -259,9 +259,9 @@ if [[ "$RUN_FORMAT" == true || "$RUN_CMAKE_FORMAT" == true ]]; then
 fi
 
 # --- Step 3: tests ---
-# Run `ctest --test-dir build/debug -j 8` (the STORM_TEST_SHARDS gtest shards of
-# storm_tests, #994 — see docs/internals/testing/TESTING.md#local-test-suite-speed),
-# not `ctest --preset ninja-debug`, which starts 50 jobs. Self-heal first:
+# Run `ctest --preset ninja-debug`, as CI does: the STORM_TEST_SHARDS gtest shards of
+# storm_tests, one job each (#994, #1152 — see
+# docs/internals/testing/TESTING.md#local-test-suite-speed). Self-heal first:
 # configure build/debug if absent, then build the FULL default debug target set
 # so storm_tests exists — otherwise a fresh/stale worktree would be missing it
 # (#489). Both are no-ops on the warm path (config guarded
@@ -307,7 +307,7 @@ if [[ "$RUN_TESTS" == true ]]; then
             return $?
         }
         local overall=0
-        run_with_timeout 900 ctest --test-dir build/debug -j 8 --output-on-failure --no-tests=error || overall=1
+        run_with_timeout 900 ctest --preset ninja-debug || overall=1
         return $overall
     }
     run_step_live "tests (SQLite + PostgreSQL)" "$LOG_TESTS" build_debug_then_test || true

@@ -112,7 +112,7 @@ PG_ISREADY_STUB = "#!/bin/sh\nexit 0\n"
 PSQL_STUB = '#!/bin/sh\n[ -z "$PSQL_REFUSES" ] || { echo "FATAL: Peer authentication failed" >&2; exit 2; }\necho t\n'
 
 
-# commit.sh runs the tests through `ctest --test-dir build/debug` (storm_tests shards, #994). The stub
+# commit.sh runs the tests through `ctest --preset ninja-debug` (storm_tests shards, #994). The stub
 # records the call and fails unless the build before it left the storm_tests binary behind, so a
 # commit.sh that stopped building before testing cannot pass.
 CTEST_STUB = (
@@ -245,8 +245,8 @@ class SelfHealConfigureTest(unittest.TestCase):
         (self.repo / "build" / "debug" / "build.ninja").touch()
         self.stage("src/a.cpp")
         _, output = self.run_commit("ninja-debug ninja-release")
-        self.assertTrue(any(c.startswith("ctest --test-dir build/debug") for c in self.calls()),
-                        "the test step never ran ctest on build/debug")
+        self.assertIn("ctest --preset ninja-debug", self.calls(),
+                      "the test step never ran ctest through the ninja-debug preset")
         configures = [call for call in self.calls() if call.startswith("cmake --preset")]
         self.assertEqual(configures, [], "a configured tree ran a configure")
         self.assertFalse([call for call in self.calls() if "coverage" in call],

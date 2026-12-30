@@ -46,6 +46,9 @@ ctest --preset ninja-msan
 ctest --preset ninja-msan-sqlite
 ```
 
+Every test preset fails when it finds no tests (`noTestsAction: error`, #1151), so running one
+before building is an error rather than a pass.
+
 ## What Each Sanitizer Catches
 
 ### ASAN — AddressSanitizer
@@ -66,8 +69,13 @@ The `ninja-asan-ubsan` test preset sets `ASAN_OPTIONS=detect_leaks=1` to make th
 - Invalid enum values
 - Misaligned pointer use
 
-The `ninja-asan-ubsan` test preset sets `UBSAN_OPTIONS=print_stacktrace=1:abort_on_error=1`
-so that every UB violation prints a full stack trace and aborts immediately.
+By default UBSan prints a finding and carries on, and the process exits 0.
+`-fno-sanitize-recover=undefined` (`cmake/sanitizers.cmake`, #1151) makes a finding end the process
+with a non-zero exit however the tests are started.
+
+The `ninja-asan-ubsan` test preset also sets `UBSAN_OPTIONS=print_stacktrace=1:abort_on_error=1`,
+which adds a stack trace and turns that exit into an abort. CI runs the test presets (#1152), so it
+gets these options; `ctest --test-dir` or the binary run by hand does not.
 
 ### TSAN — ThreadSanitizer
 - Data races between threads
@@ -102,7 +110,7 @@ Each sanitizer preset uses its own binary directory to avoid cache conflicts:
 ## Important Notes
 
 - **No coverage**: Sanitizer presets do not enable `ENABLE_COVERAGE`. Coverage and sanitizers conflict — use `ninja-debug` for coverage.
-- **Sharded tests (#994)**: CTest runs `storm_tests` as `STORM_TEST_SHARDS` (8) GoogleTest shards, not one process per test case, and the sanitizer test presets run the shards in parallel (`jobs: 8`). Process-per-case isolation was kept for no sanitizer: a shard still runs every test case and its threads under the sanitizer, so nothing goes unchecked; what is lost is attribution — a LeakSanitizer report at exit names the shard, not the test case (rerun that shard with `--gtest_filter` to narrow it). `-DSTORM_TEST_SHARDS=0` restores one CTest test per case. The CI ASAN/TSAN legs were the slowest (test step 757-1103 s and 422-694 s over five runs, 2026-12-14/15), so they gain the most (CI gets this from `ctest -j 8` in `ci.yml`; CI does not use the presets); the sharded time there is not yet measured.
+- **Sharded tests (#994)**: CTest runs `storm_tests` as `STORM_TEST_SHARDS` (8) GoogleTest shards, not one process per test case, and the sanitizer test presets run the shards in parallel (`jobs: 8`). Process-per-case isolation was kept for no sanitizer: a shard still runs every test case and its threads under the sanitizer, so nothing goes unchecked; what is lost is attribution — a LeakSanitizer report at exit names the shard, not the test case (rerun that shard with `--gtest_filter` to narrow it). `-DSTORM_TEST_SHARDS=0` restores one CTest test per case. The CI ASAN/TSAN legs were the slowest (test step 757-1103 s and 422-694 s over five runs, 2026-12-14/15), so they gain the most (CI runs these presets, #1152); the sharded time there is not yet measured.
 - **Stack traces**: All presets add `-fno-omit-frame-pointer` for accurate stack traces in sanitizer reports.
 - **False positives**: TSAN may produce false positives if SQLite or libpq were not compiled with TSAN. If you see races only in third-party code, suppress them with a TSAN suppression file.
 

@@ -36,18 +36,17 @@ See [benchmarks/README.md](https://github.com/spiritEcosse/storm/blob/develop/be
 ## Running Tests
 
 ```bash
-# SQLite + PostgreSQL — fast path, run the binary directly (see "Local Test
-# Suite Speed" below for why this beats `ctest --preset ninja-debug`).
+# SQLite + PostgreSQL: STORM_TEST_SHARDS (default 8) parallel gtest shards (#994), as CI and
+# commit.sh run them (#1152). No per-test CTest entries: filter with --gtest_filter, not
+# `ctest -R` (-DSTORM_TEST_SHARDS=0 restores them).
 # PostgreSQL defaults to `dbname=storm_db` with no variable set (#1145).
+ctest --preset ninja-debug
+
+# One process (~38 s), for --gtest_filter
 ./build/debug/tests/storm_tests
 
 # Another server: export the libpq connection string. `off` runs SQLite only.
 STORM_PG_CONNSTR="host=db.example dbname=storm_db" ./build/debug/tests/storm_tests
-
-# Same, via ctest: STORM_TEST_SHARDS (default 8) parallel gtest shards (#994).
-# No per-test CTest entries: filter with --gtest_filter, not `ctest -R`
-# (-DSTORM_TEST_SHARDS=0 restores them).
-ctest --preset ninja-debug
 
 # SQLite only
 ctest --preset ninja-debug-sqlite
@@ -103,15 +102,15 @@ Measured 2026-08-27 on the full `storm_tests` binary (2961 tests, SQLite + Postg
 | Approach | Wall time | Notes |
 |---|---:|---|
 | `./build/debug/tests/storm_tests` (direct) | ~33s | gtest's own in-process loop, one process |
-| `ctest --preset ninja-debug` before #994 | ~260s (7.8x slower) | `gtest_discover_tests` registers each test case as its own CTest test, so ctest re-launches the whole 129MB binary process per test — that per-process overhead swamps the preset's `jobs: 50` parallelism (and 50 also oversubscribes an 8-core machine) |
+| `ctest --preset ninja-debug` before #994 | ~260s (7.8x slower) | `gtest_discover_tests` registers each test case as its own CTest test, so ctest re-launches the whole 129MB binary process per test — that per-process overhead swamped the preset's `jobs: 50` parallelism of the time (and 50 also oversubscribed an 8-core machine) |
 
 **Sharded since #994**: `ctest` now runs `storm_tests` as `STORM_TEST_SHARDS` (default 8) processes, each a
 GoogleTest shard (`GTEST_TOTAL_SHARDS`/`GTEST_SHARD_INDEX`), instead of one process per test case. Each process has
 its own PostgreSQL schema (`test_<pid>`), so shards share nothing. Measured 2026-12-12 on the same tests (4 025,
 local PG 18.6, 8 cores): one process 38.0 s, 4 shards 14.6 s, 8 shards 12.6 s, versus `ctest -j50` 463 s with a
-process per case (4 026 starts). A single test is selected with `--gtest_filter`, not `ctest -R`. CI runs
-`ctest -j 8` with `GTEST_SHUFFLE=1`; the seed is printed at the top of each shard's output. The sanitizer test
-presets use `jobs: 8` too. Per-test DDL is still ~94% of PostgreSQL server time (8 483 `CREATE TABLE`, 2 188
+process per case (4 026 starts). A single test is selected with `--gtest_filter`, not `ctest -R`. CI runs the
+test presets with `GTEST_SHUFFLE=1`; the seed is printed at the top of each shard's output. Every test preset
+uses `jobs: 8`, set once in the hidden `base` test preset (#1152). Per-test DDL is still ~94% of PostgreSQL server time (8 483 `CREATE TABLE`, 2 188
 `DROP SCHEMA`); a prototype that kept tables for the whole process was not adopted: with 8 shards it was within noise
 of plain sharding, and the cheap row reset (`DELETE`) breaks tests that read rows without `ORDER BY`.
 
@@ -121,8 +120,8 @@ of plain sharding, and the cheap row reset (`DELETE`) breaks tests that read row
 session setting for test data only; running `storm_tests` directly does not get it unless `PGOPTIONS` is exported, and under `ctest` it replaces an
 exported `PGOPTIONS`.
 
-**Takeaway**: run the suite through `ctest --test-dir build/debug -j 8` (the `ninja-debug` preset starts 50
-jobs). `commit.sh`'s test step and CI do this. Run the binary directly
+**Takeaway**: run the suite through `ctest --preset ninja-debug`. `commit.sh`'s test step and CI run the
+test presets too. Run the binary directly
 (one process) only to select tests with `--gtest_filter`.
 
 **Shared process state**: a process runs many tests (~500 per shard, or all of them via the binary), so
@@ -751,7 +750,7 @@ the same from a size-8 build. Ignore the bytes inside `GetParam() = N-byte objec
 
 ## Test Maintenance
 
-- Run tests before committing: `./commit.sh` (or `ctest --test-dir build/debug -j 8` — see [Local Test Suite Speed](#local-test-suite-speed))
+- Run tests before committing: `./commit.sh` (or `ctest --preset ninja-debug` — see [Local Test Suite Speed](#local-test-suite-speed))
 - Update tests when changing APIs
 - Add regression tests for fixed bugs
 - Keep tests fast (use in-memory database)

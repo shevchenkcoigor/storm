@@ -30,6 +30,14 @@ if(USE_SANITIZER)
 
   set(CMAKE_CXX_SCAN_FOR_MODULES "${_storm_scan_for_modules}")
 
+  # UBSan prints a finding and carries on, so the test passes (#1151). A compile
+  # flag, so that it holds without UBSAN_OPTIONS: `ctest --test-dir` or the test
+  # binary run by hand get none from a test preset.
+  string(TOLOWER "${USE_SANITIZER}" _storm_sanitizers)
+  if(_storm_sanitizers MATCHES "undefined")
+    add_compile_options(-fno-sanitize-recover=undefined)
+  endif()
+
   # Better stack traces for all sanitizers
   add_compile_options(-g -fno-omit-frame-pointer)
 endif()
