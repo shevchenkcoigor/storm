@@ -15,8 +15,8 @@ import std;
 // PostgreSQL must symmetrically DEALLOCATE the server-side `_storm_N` prepared
 // statement, or it accumulates on the backend for the connection's lifetime.
 //
-// This test runs ONLY against a real PostgreSQL server (auto-skips without
-// STORM_PG_CONNSTR). It churns far more distinct SQL than the cache holds, then
+// This test runs ONLY against a real PostgreSQL server (auto-skips when it is off
+// or unreachable). It churns far more distinct SQL than the cache holds, then
 // reads pg_prepared_statements to assert the server-side count stays bounded by
 // the cache capacity rather than growing with the churn count.
 // ============================================================================
@@ -37,7 +37,7 @@ namespace {
 
     TEST(PgStatementLeak, CacheEvictionDeallocatesServerSide) {
         if (!storm::test::backend_available<PgConnection>()) {
-            GTEST_SKIP() << "PostgreSQL not available (STORM_PG_CONNSTR unset / unreachable)";
+            GTEST_SKIP() << "PostgreSQL not available (STORM_PG_CONNSTR=off or server unreachable)";
         }
 
         constexpr std::size_t kCapacity = 8;

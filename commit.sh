@@ -261,8 +261,7 @@ fi
 # --- Step 3: tests ---
 # Run `ctest --test-dir build/debug -j 8` (the STORM_TEST_SHARDS gtest shards of
 # storm_tests, #994 — see docs/internals/testing/TESTING.md#local-test-suite-speed),
-# not `ctest --preset ninja-debug`: a preset's `environment` would replace the
-# connstr exported below, which --test-dir passes through. Self-heal first:
+# not `ctest --preset ninja-debug`, which starts 50 jobs. Self-heal first:
 # configure build/debug if absent, then build the FULL default debug target set
 # so storm_tests exists — otherwise a fresh/stale worktree would be missing it
 # (#489). Both are no-ops on the warm path (config guarded
@@ -272,20 +271,12 @@ if [[ "$RUN_TESTS" == true ]]; then
         # PostgreSQL is checked first, before the long build: without access the commit is
         # blocked here (#1133). STORM_REQUIRE_PG covers a server that goes away later: the
         # PG-backed tests then fail instead of GTEST_SKIPping with exit code 0.
-        # Soft default (not an override): an already-exported STORM_PG_CONNSTR
-        # wins, as in scripts/coverage/coverage-run-batched.sh — a hard override here would
-        # silently point tests at a different DB than the one coverage-run-batched.sh and
-        # CI use. They share the DEFAULT (per-OS socket directory, from
-        # scripts/coverage/coverage_gate.py) but not the empty-value rule: this treats
-        # a set-but-empty value as unset, the coverage script passes it through.
-        if [[ -z "${STORM_PG_CONNSTR:-}" ]]; then
-            STORM_PG_CONNSTR="$("$(dirname "${BASH_SOURCE[0]}")/scripts/coverage/coverage_gate.py" pg-connstr "$(uname -s)")" || return 1
-        fi
-        export STORM_PG_CONNSTR STORM_REQUIRE_PG=1
+        # The tests and pg-check read STORM_PG_CONNSTR, or use the tests' default (#1145).
+        export STORM_REQUIRE_PG=1
 
         local reason
         if ! reason="$("$(dirname "${BASH_SOURCE[0]}")/scripts/coverage/coverage_gate.py" pg-check)"; then
-            echo -e "${RED}  PostgreSQL tests cannot run at [$STORM_PG_CONNSTR] — commit blocked${RESET}"
+            echo -e "${RED}  PostgreSQL tests cannot run — commit blocked${RESET}"
             echo "$reason"
             echo "  Setup: docs/internals/testing/TESTING.md#postgresql-access-for-commits"
             return 1

@@ -185,7 +185,7 @@ jobs:
 
   # Every pre-commit guard, run over the whole tree (#708). The cheap shell/Python
   # checks — agent frontmatter (#543), ORM backend neutrality, the clang-tidy
-  # skip-list (#550), SessionStart hook wiring (#651), the per-OS PG socket
+  # skip-list (#550), SessionStart hook wiring (#651), the PG connection
   # default, the line-coverage parser (#680), the commit.sh helpers (#688), the
   # storm-ci digest pins (#530) and the rest — are rows of ONE table,
   # scripts/commit/pre_commit_guards.py's GUARDS, which commit.sh also runs. This job
@@ -543,8 +543,7 @@ jobs:
   # #528 originally proposed running coverage WITHOUT one, on the premise that
   # the local 100% did not depend on a live server. That premise was wrong: the
   # local number was measured on a machine running PG at /var/run/postgresql,
-  # which is exactly the socket coverage-run-batched.sh defaults to on Linux (macOS
-  # defaults to /tmp, see scripts/coverage/coverage_gate.py), so PG tests
+  # which is exactly where the coverage run connected by default, so PG tests
   # were quietly running and their lines were quietly counted. With PG genuinely
   # absent the same tree measures ~99.8-99.9% (functions drop 80.6% -> 48.7%),
   # because the PG Connection's constexpr transaction-nesting methods and part of
@@ -652,7 +651,7 @@ jobs:
         if: env.RUN_HEAVY != 'false'
         env:
           # Points coverage-run-batched.sh at the service container above,
-          # overriding its local-socket default. Same value the `test` job uses.
+          # overriding the tests' default. Same value the `test` job uses.
           # Without this the PG-only lines are uncovered and the gate fails.
           STORM_PG_CONNSTR: "host=postgres port=5432 dbname=storm_db user=storm_db"
           # A lost server fails this step, with the tests' output, instead of showing up as a coverage drop (#1133).

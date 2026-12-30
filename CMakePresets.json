@@ -158,9 +158,6 @@
       },
       "execution": {
         "jobs": 50
-      },
-      "environment": {
-        "STORM_PG_CONNSTR": "dbname=storm_db"
       }
     },
     {
@@ -170,7 +167,7 @@
         "jobs": 0
       },
       "environment": {
-        "STORM_PG_CONNSTR": null
+        "STORM_PG_CONNSTR": "off"
       }
     },
     {
@@ -190,7 +187,6 @@
         "jobs": 8
       },
       "environment": {
-        "STORM_PG_CONNSTR": "dbname=storm_db",
         "ASAN_OPTIONS": "detect_leaks=1:abort_on_error=1",
         "UBSAN_OPTIONS": "print_stacktrace=1:abort_on_error=1"
       }
@@ -199,7 +195,7 @@
       "name": "ninja-asan-ubsan-sqlite",
       "inherits": "ninja-asan-ubsan",
       "environment": {
-        "STORM_PG_CONNSTR": null
+        "STORM_PG_CONNSTR": "off"
       }
     },
     {
@@ -212,7 +208,6 @@
         "jobs": 8
       },
       "environment": {
-        "STORM_PG_CONNSTR": "dbname=storm_db",
         "TSAN_OPTIONS": "abort_on_error=1"
       }
     },
@@ -220,7 +215,7 @@
       "name": "ninja-tsan-sqlite",
       "inherits": "ninja-tsan",
       "environment": {
-        "STORM_PG_CONNSTR": null
+        "STORM_PG_CONNSTR": "off"
       }
     },
     {
@@ -233,7 +228,6 @@
         "jobs": 8
       },
       "environment": {
-        "STORM_PG_CONNSTR": "dbname=storm_db",
         "MSAN_OPTIONS": "abort_on_error=1:print_stats=1"
       }
     },
@@ -241,7 +235,7 @@
       "name": "ninja-msan-sqlite",
       "inherits": "ninja-msan",
       "environment": {
-        "STORM_PG_CONNSTR": null
+        "STORM_PG_CONNSTR": "off"
       }
     }
   ]

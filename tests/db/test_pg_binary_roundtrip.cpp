@@ -24,7 +24,7 @@ using storm::UUID;
 // call site: execute(), the first()/get() fast paths, values()/distinct(),
 // set operations, the m2m Q1 leg, and the rows() coroutine.
 //
-// PostgreSQL only. Auto-skips when STORM_PG_CONNSTR is unset or unreachable.
+// PostgreSQL only. Auto-skips when PostgreSQL is off or unreachable.
 // ============================================================================
 
 // NOLINTBEGIN(readability-implicit-bool-conversion,readability-identifier-length)

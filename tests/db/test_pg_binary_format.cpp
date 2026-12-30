@@ -26,7 +26,7 @@ import std;
 // test_pg_binary_roundtrip.cpp (live ORM round-trips).
 //
 // PostgreSQL only: SQLite has no equivalent switch (sqlite3_column_* is already
-// native binary). Auto-skips when STORM_PG_CONNSTR is unset or unreachable.
+// native binary). Auto-skips when PostgreSQL is off or unreachable.
 // ============================================================================
 
 // NOLINTBEGIN(readability-implicit-bool-conversion,readability-identifier-length)
@@ -39,7 +39,7 @@ namespace {
       public:
         auto SetUp() -> void override {
             if (!storm::test::backend_available<PgConn>()) {
-                GTEST_SKIP() << "PostgreSQL not available (STORM_PG_CONNSTR unset / unreachable)";
+                GTEST_SKIP() << "PostgreSQL not available (STORM_PG_CONNSTR=off or server unreachable)";
             }
             auto opened = PgConn::open(storm::test::get_connection_string<PgConn>());
             ASSERT_TRUE(opened.has_value()) << "could not open PostgreSQL connection";

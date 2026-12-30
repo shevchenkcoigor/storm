@@ -96,20 +96,19 @@ one. With PG absent the gate fails, well below 100% of lines, and function
 coverage drops sharply from its ~82% with PG — that drop is the quickest way to
 recognize this situation.
 
-`scripts/coverage/coverage-run-batched.sh` (and `commit.sh`) default `STORM_PG_CONNSTR` to the
-local unix socket, chosen per host OS by `scripts/coverage/coverage_gate.py pg-connstr`:
-`host=/var/run/postgresql` on Linux, `host=/tmp` on macOS (Homebrew PostgreSQL). Any
-other OS fails with a message naming it. The default names no `user=`: libpq logs in
-as the OS user, which is the name `peer` authentication on a Linux socket accepts, so
-that role needs `CREATE` on `storm_db`. Both scripts verify the login with
-`coverage_gate.py pg-check`: this script warns when it fails, `commit.sh` blocks the
-commit (#1133; setup: [TESTING.md](TESTING.md#postgresql-access-for-commits)). An already-exported value wins. That is how
-the CI coverage job points the tests at its `postgres` service container.
+With no variable set the tests connect to `dbname=storm_db` (#1145). The string names no
+`host=` or `user=`: libpq takes this OS's socket (Linux and Homebrew differ) and logs in as
+the OS user, which is the name `peer` authentication on a Linux socket accepts, so that role
+needs `CREATE` on `storm_db`. `coverage-run-batched.sh` and `commit.sh` verify the login with
+`coverage_gate.py pg-check`: the script warns when it fails, `commit.sh` blocks the commit
+(#1133; setup: [TESTING.md](TESTING.md#postgresql-access-for-commits)). An exported
+`STORM_PG_CONNSTR` selects another server. That is how the CI coverage job points the tests
+at its `postgres` service container.
 
 **Which entry point you use matters.** The `ninja-debug-coverage` *build preset*
 nulls `STORM_PG_CONNSTR`, so the documented local command —
 `cmake --build --preset ninja-debug-coverage --target coverage` — always gets the
-script's default, whatever your shell exports. That is deliberate: it keeps the
+tests' default, whatever your shell exports. That is deliberate: it keeps the
 local number reproducible instead of varying with each developer's environment.
 To point local coverage somewhere else (a Docker PG on another port, say),
 invoke the script directly:
@@ -123,17 +122,14 @@ In CI the preset's null does *not* strip the step-level value — it only clears
 inherited shell variable at preset-expansion time — which is why the service
 container is reachable.
 
-Note that `STORM_PG_CONNSTR=""` is **not** a way to disable PostgreSQL: libpq
-reads an empty string as "use the `PG*` environment defaults", so it connects
-anyway on a machine with `PGHOST`/`PGUSER` exported. To genuinely force
-SQLite-only, clear those too (`env -u STORM_PG_CONNSTR -u PGHOST -u PGUSER …`) —
-which fails the 100% gate by design.
+`STORM_PG_CONNSTR=off` runs SQLite only, which fails the 100% gate by design. An empty value
+is **not** the same: libpq reads it as "use the `PG*` environment defaults" and connects anyway
+on a machine with `PGHOST`/`PGUSER` exported.
 
-This default previously lived in `cmake/coverage-targets.cmake` as an
-unconditional override, which made the gate silently environment-dependent: it
-passed only on a machine that happened to run PG at that socket, and failed for
-every contributor and for CI without it. That is precisely the self-reported gate
-#528 exists to eliminate.
+`cmake/coverage-targets.cmake` once set the connection string unconditionally, which made the
+gate silently environment-dependent: it passed only on a machine that happened to run PG at that
+socket, and failed for every contributor and for CI without it. That is precisely the
+self-reported gate #528 exists to eliminate.
 
 **If coverage fails just under 100% and you expected 100%, check that PostgreSQL is
 running before looking at your code.**

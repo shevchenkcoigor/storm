@@ -123,7 +123,8 @@ CTEST_STUB = (
 )
 
 
-BASE_ENVIRONMENT = testing.environment_without_git_hook_variables(also_drop=("STORM_PRE_COMMIT_HOOK", "STORM_REQUIRE_PG"))
+BASE_ENVIRONMENT = testing.environment_without_git_hook_variables(also_drop=("STORM_PRE_COMMIT_HOOK", "STORM_REQUIRE_PG",
+                                                                   "STORM_PG_CONNSTR"))
 
 
 class SelfHealConfigureTest(unittest.TestCase):
@@ -287,6 +288,15 @@ class SelfHealConfigureTest(unittest.TestCase):
         self.assertIn("Peer authentication failed", self.log_text("storm_tests.log"))
         self.assertFalse([call for call in self.calls() if call.startswith("ctest")],
                          "tests ran although PostgreSQL could not be tested")
+
+    def test_postgresql_turned_off_blocks_the_commit(self):
+        # STORM_PG_CONNSTR=off is for SQLite-only test runs, not for a commit (#1145).
+        self.stage("src/a.cpp")
+        code, output = self.run_commit("", {"STORM_PG_CONNSTR": "off"})
+        self.assertNotEqual(code, 0, "commit is blocked")
+        self.assertIn("turned off", self.log_text("storm_tests.log"))
+        self.assertFalse([call for call in self.calls() if call.startswith("ctest")],
+                         "tests ran although PostgreSQL is off")
 
     def test_failing_smart_skip_blocks_commit(self):
         # A smart-skip helper that fails (lost exec bit, broken python3, import error) must

@@ -131,8 +131,12 @@ class TriggerTest(unittest.TestCase):
             self.assertIn("coverage gate", names(pcg.triggered_guards([staged])), staged)
 
     def test_presets_trigger_their_connstr_check(self):
-        # test_coverage_gate.py pins the test presets' STORM_PG_CONNSTR (#1144).
+        # test_coverage_gate.py pins the test presets' STORM_PG_CONNSTR (#1144, #1145).
         self.assertIn("coverage gate", names(pcg.triggered_guards(["CMakePresets.json"])))
+
+    def test_the_test_helper_triggers_the_default_connstr_check(self):
+        # test_coverage_gate.py holds pg-check's default equal to the helper's (#1145).
+        self.assertIn("coverage gate", names(pcg.triggered_guards(["tests/test_db_helpers.h"])))
 
     def test_clang_tidy_runner_guard_triggers_on_every_file_it_runs(self):
         # The runner tests drive the real script through a fake toolchain, so the

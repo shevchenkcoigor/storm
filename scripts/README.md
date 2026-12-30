@@ -6,7 +6,7 @@ self-tests in its own `tests/` folder, so a script and its test sit one `cd` apa
 | Folder | What lives there |
 |---|---|
 | `tidy/` | clang-tidy runner (`run_clang_tidy.py`) and its skip-list |
-| `coverage/` | `coverage-run-batched.sh`, the per-OS PostgreSQL socket default, the lcov line-coverage parser and the uncovered-lines report |
+| `coverage/` | `coverage-run-batched.sh`, the PostgreSQL login check, the lcov line-coverage parser and the uncovered-lines report |
 | `commit/` | the pre-commit guard table (`pre_commit_guards.py`) and the staged-file skip planner (`smart_skip.py`) |
 | `ci/` | CI helpers and checkers: change classification, digest pins, vendored CPM.cmake consistency (`check_cpm_vendored.py`, #851), agent frontmatter, ORM backend imports, no `std::format` in modules or shared test headers (`check_no_std_format.py`), no two YAML test cases with the same normalised input (`check_yaml_duplicates.py`; needs PyYAML), SonarCloud gate, the red-nightly tracking issue (`nightly_alert.py`, #720: stdlib, needs `gh` and a token with `actions: read` and `issues: write`), Atlas migration check (`atlas_migration_check.py`; needs the `atlas` CLI and a built `storm_schema`, so CI runs it, and its stub-driven test runs in `script-guards`) |
 | `compile_time/` | compile-time measurement: `time_trace.py`, `ninjalog_stats.py`, `compile_time_probe.py` and their shared replay harness |
@@ -261,10 +261,10 @@ eval "$(git diff --cached --name-only | ./scripts/ci/detect_changes.py)"
 
 ## Script Self-Tests (scripts/*/tests/)
 
-Self-tests live under each group's `tests/` folder. Among them are `test_coverage_gate.py`, which covers `coverage/coverage_gate.py` (the lcov line-coverage parser and 100% gate used by CI's `coverage` job, and the per-OS default `STORM_PG_CONNSTR` socket: Linux
-`/var/run/postgresql`, macOS `/tmp`, #765) plus the real text of its callers — the `STORM_PG_CONNSTR` default blocks of `commit.sh` and `coverage-run-batched.sh` — run under `/bin/bash` too, which is
-bash 3.2 on macOS, a scan of `commit.sh` and `coverage-run-batched.sh` for bash-4-only constructs (#689),
-and a check that every `CMakePresets.json` test preset leaves the PostgreSQL host and role to libpq (#1144),
+Self-tests live under each group's `tests/` folder. Among them are `test_coverage_gate.py`, which covers `coverage/coverage_gate.py` (the lcov line-coverage parser and 100% gate used by CI's `coverage` job, and the `pg-check` login check),
+holds its default connection string equal to the one in `tests/test_db_helpers.h` and keeps the test presets and both
+shell scripts from setting one (#1145, only the `*-sqlite` presets set `off`), and scans `commit.sh` and
+`coverage-run-batched.sh` for bash-4-only constructs (#689, macOS has bash 3.2),
 `test_libcxx_modules_symlink.py` (Python, needs cmake and ninja), which covers `cmake/libcxx.cmake` rather
 than a script, `test_pyyaml_check.py` (Python, plain cmake), which covers `cmake/pyyaml.cmake`'s configure-time PyYAML check (#703),
 `test_cpm_cache_check.py` (Python, plain cmake), which covers `cmake/cpm-cache.cmake`'s configure-time check for a CPM checkout left empty by an interrupted clone (#705),
@@ -307,7 +307,7 @@ failure so one run reports them all (#708). So a new self-test reaches CI by bec
 | `smart_skip.py` | The smart-skip decision table: reads `detect_changes.py`'s `HAS_*` output, prints the `RUN_*` switches and `SKIP_NOTE` for `commit.sh` to `eval`. |
 | `run_clang_tidy.py` | The clang-tidy runner: CI's `clang-tidy` job calls it `--diff --base <PR base>` (#910), the weekly sweep `--all` (#692). Not a pre-commit step. |
 | `clang_tidy_skiplist.py` | The files clang-tidy must not open: `KNOWN_UNPARSEABLE`, the vendored file, and the diff filter. Imported by `run_clang_tidy.py` (a library; its `--keep` CLI went with `commit.sh`'s BMI probe, #910). |
-| `coverage_gate.py` | The coverage gate used by CI's `coverage` job (#765; `commit.sh` dropped its copy in #793): `check` reads the `lcov --summary` text on stdin, compares the line row to 100.0 and lists the uncovered lines on a miss; `line-coverage` prints the bare percentage; `pg-connstr [OS]` prints the default `STORM_PG_CONNSTR` for the host OS; `pg-check` checks with `psql` that the role in `STORM_PG_CONNSTR` logs in and may create schemas, and prints why not (#1133; `commit.sh` blocks on it, `coverage-run-batched.sh` warns); `uncovered` prints just the uncovered files and line ranges from `build/debug/coverage/coverage-filtered.lcov` under the cwd (no arguments; it was `uncovered_lines.py` until #776). |
+| `coverage_gate.py` | The coverage gate used by CI's `coverage` job (#765; `commit.sh` dropped its copy in #793): `check` reads the `lcov --summary` text on stdin, compares the line row to 100.0 and lists the uncovered lines on a miss; `line-coverage` prints the bare percentage; `pg-check` checks with `psql` that the role in `STORM_PG_CONNSTR` (unset: the tests' `dbname=storm_db`) logs in and may create schemas, and prints why not (#1133; `commit.sh` blocks on it, `coverage-run-batched.sh` warns); `uncovered` prints just the uncovered files and line ranges from `build/debug/coverage/coverage-filtered.lcov` under the cwd (no arguments; it was `uncovered_lines.py` until #776). |
 
 ### Prerequisites
 

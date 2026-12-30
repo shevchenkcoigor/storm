@@ -26,10 +26,33 @@ namespace {
         return storm::test::backend_available<PgConn>();
     }
 
-    TEST(RequirePg, UnsetConnstrFailsTheTest) {
-        const ScopedEnv require(EnvName{"STORM_REQUIRE_PG"}, "1");
+    // Issue #1145 — the helper owns the default, so no caller has to pass a string.
+    TEST(PgConnstr, UnsetMeansTheDefaultDatabase) {
         const ScopedEnv connstr(EnvName{"STORM_PG_CONNSTR"}, nullptr);
-        EXPECT_FATAL_FAILURE(std::ignore = pg_available(), "STORM_PG_CONNSTR is not set");
+        EXPECT_EQ(storm::test::get_connection_string<PgConn>(), "dbname=storm_db");
+    }
+
+    TEST(PgConnstr, AnExportedValueSelectsAnotherServer) {
+        const ScopedEnv connstr(EnvName{"STORM_PG_CONNSTR"}, kUnreachable);
+        EXPECT_EQ(storm::test::get_connection_string<PgConn>(), kUnreachable);
+    }
+
+    // libpq reads "" as "use the PG* defaults"; it is neither unset nor off.
+    TEST(PgConnstr, AnEmptyValueIsPassedToLibpq) {
+        const ScopedEnv connstr(EnvName{"STORM_PG_CONNSTR"}, "");
+        EXPECT_EQ(storm::test::get_connection_string<PgConn>(), "");
+    }
+
+    TEST(PgConnstr, OffTurnsPostgresqlOffWithoutAFailure) {
+        const ScopedEnv require(EnvName{"STORM_REQUIRE_PG"}, nullptr);
+        const ScopedEnv connstr(EnvName{"STORM_PG_CONNSTR"}, "off");
+        EXPECT_FALSE(pg_available());
+    }
+
+    TEST(RequirePg, OffFailsTheTest) {
+        const ScopedEnv require(EnvName{"STORM_REQUIRE_PG"}, "1");
+        const ScopedEnv connstr(EnvName{"STORM_PG_CONNSTR"}, "off");
+        EXPECT_FATAL_FAILURE(std::ignore = pg_available(), "STORM_PG_CONNSTR=off");
     }
 
     TEST(RequirePg, UnreachableServerFailsTheTestWithTheLibpqError) {
@@ -45,14 +68,14 @@ namespace {
             const ScopedEnv require(EnvName{"STORM_REQUIRE_PG"}, value);
             const ScopedEnv unreachable(EnvName{"STORM_PG_CONNSTR"}, kUnreachable);
             EXPECT_FALSE(pg_available());
-            const ScopedEnv unset(EnvName{"STORM_PG_CONNSTR"}, nullptr);
+            const ScopedEnv off(EnvName{"STORM_PG_CONNSTR"}, "off");
             EXPECT_FALSE(pg_available());
         }
     }
 
     TEST(RequirePg, SqliteIsNotAffected) {
         const ScopedEnv require(EnvName{"STORM_REQUIRE_PG"}, "1");
-        const ScopedEnv connstr(EnvName{"STORM_PG_CONNSTR"}, nullptr);
+        const ScopedEnv connstr(EnvName{"STORM_PG_CONNSTR"}, "off");
         EXPECT_TRUE(storm::test::backend_available<storm::db::sqlite::Connection>());
     }
 
@@ -71,7 +94,7 @@ namespace {
     // The name must be cleared, or the next test would skip CREATE SCHEMA.
     TEST(PgSchemaInit, RefusedSetupFailsTheTestWithTheLibpqError) {
         if (!pg_available()) {
-            GTEST_SKIP() << "PostgreSQL not available (STORM_PG_CONNSTR unset / unreachable)";
+            GTEST_SKIP() << "PostgreSQL not available (STORM_PG_CONNSTR=off or server unreachable)";
         }
         const ScopedEnv   require(EnvName{"STORM_REQUIRE_PG"}, nullptr);
         auto&             schema = storm::test::detail::current_test_schema;

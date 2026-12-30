@@ -14,7 +14,8 @@
  * TearDown to reset state. The schema is created once per process and reused
  * (never cleared between tests).
  *
- * PostgreSQL tests auto-skip when the STORM_PG_CONNSTR env var is not set or the server
+ * PostgreSQL tests connect to kDefaultPgConnstr; export STORM_PG_CONNSTR for another server,
+ * or set it to "off" to run without PostgreSQL. They auto-skip when it is off or the server
  * does not accept the connection. With STORM_REQUIRE_PG set to a non-empty value (commit.sh
  * and CI do) they fail instead (#1133).
  *
@@ -29,6 +30,7 @@
 #include <gtest/gtest.h>
 #include <libpq-fe.h>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 // Forward-declare connection types (actual import in .cpp files via `import storm;`)
@@ -104,19 +106,32 @@ inline auto fail_if_pg_required(std::string_view reason) -> void {
     }
 }
 
-// Check if the backend is available (PG requires STORM_PG_CONNSTR set and server reachable;
-// SQLite is always available). An unavailable PG fails the test under STORM_REQUIRE_PG.
+// The one default of the tests (#1145). No host= or user=: libpq takes this OS's socket and
+// user. scripts/coverage/coverage_gate.py repeats both values; its self-test holds them equal.
+inline constexpr const char *kDefaultPgConnstr = "dbname=storm_db";
+inline constexpr const char *kPgOff = "off"; // STORM_PG_CONNSTR value of the *-sqlite test presets
+
+// STORM_PG_CONNSTR when it is set (another server, or kPgOff), else kDefaultPgConnstr.
+inline auto pg_connstr() -> const char * {
+    const char *connstr = std::getenv("STORM_PG_CONNSTR"); // NOLINT(concurrency-mt-unsafe)
+    return connstr != nullptr ? connstr : kDefaultPgConnstr;
+}
+
+// Check if the backend is available (PG must be on and its server reachable; SQLite is always
+// available). An unavailable PG fails the test under STORM_REQUIRE_PG.
 template <typename ConnType> auto backend_available() -> bool {
     if constexpr (std::is_same_v<ConnType, storm::db::postgresql::Connection>) {
-        const char *connstr = std::getenv("STORM_PG_CONNSTR"); // NOLINT(concurrency-mt-unsafe)
-        if (!connstr) {
-            fail_if_pg_required("STORM_PG_CONNSTR is not set");
+        const char *connstr = pg_connstr();
+        if (std::string_view{connstr} == kPgOff) {
+            fail_if_pg_required("PostgreSQL is turned off (STORM_PG_CONNSTR=off)");
             return false;
         }
         PGconn *conn = PQconnectdb(connstr);
         const bool connected = PQstatus(conn) == CONNECTION_OK;
         if (!connected) {
-            fail_if_pg_required(std::string{"cannot connect with STORM_PG_CONNSTR: "} + PQerrorMessage(conn));
+            fail_if_pg_required(
+                std::string{"cannot connect to PostgreSQL (STORM_PG_CONNSTR, or the default if unset): "} +
+                PQerrorMessage(conn));
         }
         PQfinish(conn);
         return connected;
@@ -127,8 +142,7 @@ template <typename ConnType> auto backend_available() -> bool {
 // Get the connection string for the current backend
 template <typename ConnType> auto get_connection_string() -> std::string {
     if constexpr (std::is_same_v<ConnType, storm::db::postgresql::Connection>) {
-        const char *connstr = std::getenv("STORM_PG_CONNSTR"); // NOLINT(concurrency-mt-unsafe)
-        return connstr ? std::string(connstr) : "";
+        return pg_connstr();
     } else {
         return ":memory:";
     }

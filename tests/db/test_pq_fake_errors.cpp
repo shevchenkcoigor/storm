@@ -5,7 +5,7 @@
  * Ported from the removed preloaded libpq mock (tests/mock_libpq). The fake
  * (fake_pq_api.hpp) forwards every call to a live PostgreSQL server and only
  * substitutes a result where a test armed one, so these tests need a server and
- * skip without one (STORM_PG_CONNSTR), like every other PG test.
+ * skip without one, like every other PG test.
  *
  * Real PostgreSQL is stricter than the old fabricated mock: SQL is genuinely
  * prepared and executed, so the fixture creates the tables the statements name,
@@ -76,7 +76,7 @@ namespace {
         auto SetUp() -> void override {
             FakePqConfig::reset();
             if (!storm::test::backend_available<pg::Connection>()) {
-                GTEST_SKIP() << "PostgreSQL not available (STORM_PG_CONNSTR unset / unreachable)";
+                GTEST_SKIP() << "PostgreSQL not available (STORM_PG_CONNSTR=off or server unreachable)";
             }
             connstr_   = storm::test::get_connection_string<pg::Connection>();
             schema_    = std::format("pqfake_{}", getpid());
