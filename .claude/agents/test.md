@@ -22,14 +22,13 @@ You will execute and analyze tests for the Storm ORM project, which uses cutting
 
 ### Full Test Suite
 ```bash
-# One process runs everything; `ctest` runs the same binary as STORM_TEST_SHARDS
-# (default 8) parallel gtest shards (#994) and is the faster of the two — see
-# docs/internals/testing/TESTING.md#local-test-suite-speed. ctest has no
-# per-test entries any more: select tests with --gtest_filter, not `ctest -R`
+# STORM_TEST_SHARDS (default 8) parallel gtest shards (#994), as CI and commit.sh run them
+# (#1152); see docs/internals/testing/TESTING.md#local-test-suite-speed. ctest has no
+# per-test entries: select tests with --gtest_filter, not `ctest -R`
 # (configure with -DSTORM_TEST_SHARDS=0 to get them back).
 # PostgreSQL defaults to `dbname=storm_db` with no variable set (#1145); export
 # STORM_PG_CONNSTR for another server, or set it to `off` for SQLite only.
-./build/debug/tests/storm_tests
+ctest --preset ninja-debug
 ```
 
 ### Specific Test Patterns
@@ -140,9 +139,8 @@ Provide test results in this structure:
 For any non-trivial change, run all three test tiers:
 
 ```bash
-# 1. Debug suite (SQLite + PostgreSQL) — see "Full Test Suite" above for why
-# this runs the binaries directly instead of `ctest --preset ninja-debug`
-./build/debug/tests/storm_tests
+# 1. Debug suite (SQLite + PostgreSQL)
+ctest --preset ninja-debug
 
 # 2. ASAN + UBSAN (memory safety + undefined behavior)
 cmake --preset ninja-asan-ubsan && cmake --build --preset ninja-asan-ubsan

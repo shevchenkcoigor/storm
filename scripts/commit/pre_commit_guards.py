@@ -255,6 +255,17 @@ SONAR_STATUS_COMMANDS = Guard(
     "Sonar status commands self-test passed",
 )
 
+# --- a failing run must not pass (#1151) ---
+# UBSan carries on after a finding and ctest exits 0 on "No tests were found", so cmake/sanitizers.cmake
+# and the test presets turn both into failures. Needs cmake, ctest, ninja and a C++ compiler.
+SILENT_TEST_PASSES = Guard(
+    "silent test passes",
+    r"^(cmake/sanitizers\.cmake|CMakePresets\.json|scripts/ci/tests/test_silent_test_passes\.py|scripts/lib/testing\.py)$",
+    (Step(None, script("scripts/ci/tests/test_silent_test_passes.py"),
+          "silent test passes self-test failed"),),
+    "silent test passes self-test passed",
+)
+
 # --- CPM broken-checkout configure check (#705) ---
 # cmake/cpm-cache.cmake turns a CPM cache entry left empty by an interrupted clone into a
 # configure-time error naming the directory to delete. Needs plain cmake only.
@@ -491,6 +502,7 @@ GUARDS = (
     PRE_COMMIT_GUARDS, GIT_HOOKS_CMAKE,
     CI_DIGESTS, COVERAGE_PARALLEL, NINJALOG_STATS, RATIO_GATE, TIME_TRACE, SONAR_GATE, SHARED_TEST_HELPERS,
     ATLAS_MIGRATION_CHECK, SPLIT_UNIFIED_CASES, GROUP_TEST_SOURCES, YAML_DUPLICATES, BENCHMARK_YAML_TO_JSON,
+    SILENT_TEST_PASSES,
 )
 
 # scripts/*/tests/ self-tests deliberately run by no guard, with where they DO run.

@@ -268,6 +268,7 @@ shell scripts from setting one (#1145, only the `*-sqlite` presets set `off`), a
 `test_libcxx_modules_symlink.py` (Python, needs cmake and ninja), which covers `cmake/libcxx.cmake` rather
 than a script, `test_pyyaml_check.py` (Python, plain cmake), which covers `cmake/pyyaml.cmake`'s configure-time PyYAML check (#703),
 `test_cpm_cache_check.py` (Python, plain cmake), which covers `cmake/cpm-cache.cmake`'s configure-time check for a CPM checkout left empty by an interrupted clone (#705),
+`test_silent_test_passes.py` (Python, needs cmake, ctest, ninja and a C++ compiler), which covers that a UBSan finding and a test preset with nothing built both fail (#1151),
 `test_ratio_gate.py` (Python, plain `python3`), which covers `benchmarks/scripts/ratio_gate.py` — the storm/raw ratio gate of `bench-ratio.yml` — and runs that workflow step's real `run:` block on fixture gbench JSON (#752),
 and `test_session_start_hook.py` (Python, needs `git`), which covers
 `.claude/hooks/session-start.sh` — the SessionStart hook that wires `core.hooksPath` (and

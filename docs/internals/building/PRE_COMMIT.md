@@ -24,7 +24,7 @@ pushing if you want the feedback early: `./scripts/tidy/run_clang_tidy.py --diff
 ## Self-healing on a fresh/stale worktree (#489)
 
 `commit.sh` ensures `build/debug` is configured before it formats, and built before
-it runs the tests with `ctest --test-dir build/debug -j 8` (the gtest shards of
+it runs the tests with `ctest --preset ninja-debug` (the gtest shards of
 `storm_tests`, see
 [TESTING.md#local-test-suite-speed](../testing/TESTING.md#local-test-suite-speed)),
 so a fresh worktree doesn't fail with a missing test binary. The guard is

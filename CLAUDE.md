@@ -125,7 +125,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 ```bash
 # Debug (tests + coverage on by default)
 cmake --preset ninja-debug && cmake --build --preset ninja-debug
-ctest --test-dir build/debug -j 8   # 8 parallel gtest shards, ~13-22s depending on load; ./build/debug/tests/storm_tests is one process, ~38s, for --gtest_filter (#994; docs/internals/testing/TESTING.md#local-test-suite-speed)
+ctest --preset ninja-debug          # 8 parallel gtest shards, ~13-22s depending on load; ./build/debug/tests/storm_tests is one process, ~38s, for --gtest_filter (#994; docs/internals/testing/TESTING.md#local-test-suite-speed)
 
 # Release dev (tests + bench on by default)
 cmake --preset ninja-release && cmake --build --preset ninja-release
@@ -980,8 +980,8 @@ so chaining `order_by`/`offset`/`join` after them is safe. Statements are single
 
 # Same, via ctest: STORM_TEST_SHARDS (default 8) parallel gtest shards, ~13-22s
 # (#994). No per-test CTest entries: filter with --gtest_filter, not `ctest -R`
-# (-DSTORM_TEST_SHARDS=0 restores them). CI uses ctest via `--test-dir` with its
-# own connstr and GTEST_SHUFFLE=1.
+# (-DSTORM_TEST_SHARDS=0 restores them). CI and commit.sh run the same test presets
+# (#1152); CI adds its own connstr and GTEST_SHUFFLE=1.
 # Test TUs compile in groups only in CI (#1031): STORM_TEST_GROUP_SIZE defaults to 0 (one TU per file,
 # which scripts/compile_time/*.py need); CI configures 8 on the jobs that build and run
 # storm_tests, except the PG 14 leg (the only one that builds and runs the ungrouped suite). Reproduce a

@@ -197,7 +197,8 @@ jobs:
   # file; scripts/commit/tests/test_pre_commit_guards.py fails if a self-test is in
   # neither the table nor its NOT_GUARDED list. Pure bash/python/perl plus cmake >=
   # 3.16 and ninja for test_cmake_format_target.py, PyYAML for test_split_unified_cases.py (scripts/README.md lists each
-  # self-test's prerequisites); no compiler, so it runs on every PR.
+  # self-test's prerequisites); the only compile is the two-file harness of
+  # test_silent_test_passes.py, with the image's own g++, so it runs on every PR.
   script-guards:
     name: pre-commit guards (all, #708)
     runs-on: ubuntu-24.04
@@ -325,32 +326,26 @@ jobs:
           # cmake_args: grouped (-DSTORM_TEST_GROUP_SIZE=8, #1031) on every leg except PG 14.
           # Core presets — latest PG
           - preset: ninja-debug
-            build_dir: debug
             postgres: 17
             cmake_args: "-DSTORM_TEST_GROUP_SIZE=8"
           - preset: ninja-asan-ubsan
-            build_dir: asan-ubsan
             postgres: 17
             cmake_args: "-DSTORM_TEST_GROUP_SIZE=8"
           - preset: ninja-tsan
-            build_dir: tsan
             postgres: 17
             cmake_args: "-DSTORM_TEST_GROUP_SIZE=8"
 
           # PG compat — same build, different PG service
           - preset: ninja-debug
-            build_dir: debug
             postgres: 14
             # The one UNGROUPED leg (#1031): no cmake_args, so it configures the default,
             # one TU per test file, which is what every local configure gets. It is the
             # only job that builds AND RUNS the ungrouped suite (clang-tidy and its sweep
             # build ungrouped but run no tests). The other legs pass -DSTORM_TEST_GROUP_SIZE=8.
           - preset: ninja-debug
-            build_dir: debug
             postgres: 15
             cmake_args: "-DSTORM_TEST_GROUP_SIZE=8"
           - preset: ninja-debug
-            build_dir: debug
             postgres: 16
             cmake_args: "-DSTORM_TEST_GROUP_SIZE=8"
 
@@ -361,7 +356,6 @@ jobs:
           # old clang-scan-deps SIGSEGV under -O3 -std=c++26 -fmodules is gone
           # with the clang-p2996 build shipped in the pinned storm-ci image.
           - preset: ninja-release
-            build_dir: release
             postgres: 17
             cmake_args: "-DSTORM_TEST_GROUP_SIZE=8"
 
@@ -432,8 +426,9 @@ jobs:
           # here; the seed is printed at the top of the shard's output, so a failure replays with
           # `GTEST_SHUFFLE=1 GTEST_RANDOM_SEED=<seed> GTEST_TOTAL_SHARDS=8 GTEST_SHARD_INDEX=<n> storm_tests`.
           GTEST_SHUFFLE: "1"
-        # -j 8: one process per shard. Shards share nothing (one PG schema each).
-        run: ctest --test-dir build/${{ matrix.build_dir }} --output-on-failure --no-tests=error -j 8
+        # The test preset gives one process per shard (they share nothing: one PG schema
+        # each), the sanitizer options, and fails a run with no tests (#1152).
+        run: ctest --preset ${{ matrix.preset }}
 
       - name: Atlas integration test
         if: >-

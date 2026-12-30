@@ -151,27 +151,31 @@
   ],
   "testPresets": [
     {
+      "name": "base",
+      "hidden": true,
+      "execution": {
+        "noTestsAction": "error",
+        "jobs": 8
+      }
+    },
+    {
       "name": "ninja-debug",
+      "inherits": "base",
       "configurePreset": "ninja-debug",
       "output": {
         "outputOnFailure": true
-      },
-      "execution": {
-        "jobs": 50
       }
     },
     {
       "name": "ninja-debug-sqlite",
       "inherits": "ninja-debug",
-      "execution": {
-        "jobs": 0
-      },
       "environment": {
         "STORM_PG_CONNSTR": "off"
       }
     },
     {
       "name": "ninja-release",
+      "inherits": "base",
       "configurePreset": "ninja-release",
       "output": {
         "outputOnFailure": true
@@ -179,12 +183,10 @@
     },
     {
       "name": "ninja-asan-ubsan",
+      "inherits": "base",
       "configurePreset": "ninja-asan-ubsan",
       "output": {
         "outputOnFailure": true
-      },
-      "execution": {
-        "jobs": 8
       },
       "environment": {
         "ASAN_OPTIONS": "detect_leaks=1:abort_on_error=1",
@@ -200,12 +202,10 @@
     },
     {
       "name": "ninja-tsan",
+      "inherits": "base",
       "configurePreset": "ninja-tsan",
       "output": {
         "outputOnFailure": true
-      },
-      "execution": {
-        "jobs": 8
       },
       "environment": {
         "TSAN_OPTIONS": "abort_on_error=1"
@@ -220,12 +220,10 @@
     },
     {
       "name": "ninja-msan",
+      "inherits": "base",
       "configurePreset": "ninja-msan",
       "output": {
         "outputOnFailure": true
-      },
-      "execution": {
-        "jobs": 8
       },
       "environment": {
         "MSAN_OPTIONS": "abort_on_error=1:print_stats=1"
