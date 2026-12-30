@@ -332,7 +332,10 @@ class PgCheckCliTest(unittest.TestCase):
                 psql.write_text("#!/bin/sh\n" + psql_script)
                 psql.chmod(0o755)
             env = dict(os.environ, PATH=tmp)
-            return testing.run([sys.executable, GATE, "pg-check", connstr], env=env)
+            env.pop("STORM_PG_CONNSTR", None)
+            if connstr is not None:
+                env["STORM_PG_CONNSTR"] = connstr
+            return testing.run([sys.executable, GATE, "pg-check"], env=env)
 
     def test_login_succeeds(self):
         result = self.run_check("echo t\n")
@@ -353,6 +356,12 @@ class PgCheckCliTest(unittest.TestCase):
         result = self.run_check(None)
         self.assertEqual(result.returncode, 1)
         self.assertIn("psql", result.stdout)
+
+    def test_an_unset_connection_string_is_not_a_pass(self):
+        # The tests skip without it, whatever psql would connect to on its own.
+        result = self.run_check("echo t\n", None)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("STORM_PG_CONNSTR is not set", result.stdout)
 
     def test_a_string_libpq_rejects_fails_although_psql_accepts_it(self):
         # `psql -d storm_db` reads a database name; PQconnectdb("storm_db") is an error.

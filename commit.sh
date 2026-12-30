@@ -286,7 +286,7 @@ if [[ "$RUN_TESTS" == true ]]; then
         export STORM_PG_CONNSTR STORM_REQUIRE_PG=1
 
         local reason
-        if ! reason="$("$(dirname "${BASH_SOURCE[0]}")/scripts/coverage/coverage_gate.py" pg-check "$STORM_PG_CONNSTR")"; then
+        if ! reason="$("$(dirname "${BASH_SOURCE[0]}")/scripts/coverage/coverage_gate.py" pg-check)"; then
             echo -e "${RED}  PostgreSQL tests cannot run at [$STORM_PG_CONNSTR] — commit blocked${RESET}"
             echo "$reason"
             echo "  Setup: docs/internals/testing/TESTING.md#postgresql-access-for-commits"

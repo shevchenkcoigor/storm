@@ -64,7 +64,7 @@ fi
 # (a skip is not a batch failure), so the only symptom would be ~11 uncovered
 # lines in files the contributor never touched. Say so up front instead. With
 # STORM_REQUIRE_PG set (CI) they fail, and so does this script (see the end).
-if ! pg_reason="$("$(dirname "${BASH_SOURCE[0]}")/coverage_gate.py" pg-check "$STORM_PG_CONNSTR")"; then
+if ! pg_reason="$("$(dirname "${BASH_SOURCE[0]}")/coverage_gate.py" pg-check)"; then
     echo "  WARN: could not verify the PostgreSQL login at [$STORM_PG_CONNSTR]" >&2
     echo "        $pg_reason" >&2
     echo "        PG tests may SKIP; the 100% line-coverage gate CANNOT be met" >&2

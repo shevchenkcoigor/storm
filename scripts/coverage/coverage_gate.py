@@ -10,7 +10,7 @@ own way (two sourced bash helpers plus an inline awk block). commit.sh now uses 
     coverage_gate.py line-coverage < summary the bare percentage ("100.0"), or nothing
     coverage_gate.py pg-connstr [OS]         the default STORM_PG_CONNSTR for OS (default:
                                              this host); exit 1 naming an unsupported OS
-    coverage_gate.py pg-check CONNSTR        log in and check the right to create schemas;
+    coverage_gate.py pg-check                log in with $STORM_PG_CONNSTR, check the right to create schemas;
                                              exit 0, or 1 and the reason on stdout
     coverage_gate.py uncovered               the uncovered files and line ranges of the
                                              filtered lcov file, or nothing if it is absent
@@ -235,8 +235,10 @@ def main(argv):
             print("ERROR: %s" % error, file=sys.stderr)
             return 1
         return 0
-    if command == "pg-check" and len(argv) == 3:
-        error = pg_access_error(argv[2])
+    if command == "pg-check" and len(argv) == 2:
+        # Read from the environment, as the tests do, so the check covers what they will use.
+        connstr = os.environ.get("STORM_PG_CONNSTR")
+        error = "STORM_PG_CONNSTR is not set" if connstr is None else pg_access_error(connstr)
         if error is None:
             return 0
         print(error)
@@ -244,7 +246,7 @@ def main(argv):
     if command == "uncovered" and len(argv) == 2:
         report(color=not os.environ.get("NO_COLOR"))
         return 0
-    print("usage: %s check | line-coverage | pg-connstr [OS] | pg-check CONNSTR | "
+    print("usage: %s check | line-coverage | pg-connstr [OS] | pg-check | "
           "uncovered   (check and line-coverage read the lcov summary on stdin)" % argv[0], file=sys.stderr)
     return 2
 
