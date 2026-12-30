@@ -181,8 +181,18 @@ because a count might not fit the column: `long double`, and the unsigned 64-bit
 `rep` there, the 64-bit storage annotations above do not apply to a duration.
 Also **BREAKING** (#1065): both used to compile.
 
-A floating default is written into the DDL with 6 fractional digits, as for a `double` field, so
-`duration<double> tick{2.5e-7}` gets `DEFAULT 0.0`. Storm's own `insert()` always binds the value.
+A floating default — of a floating duration, a `double` or a `float` field — is written into the DDL so
+that it reads back as the member's own value (#1094): with up to 6 fractional digits where those are
+enough (`DEFAULT 3.14`), otherwise as the shortest exact number (`duration<double> tick{2.5e-7}` gets
+`DEFAULT 2.5e-07`). An infinite or NaN default is a compile error in `SchemaStatement`
+(`ModelDefaultsFitColumns`), because SQL has no number for it; a `std::optional` member gets no
+`DEFAULT` clause, so it takes any initializer. Storm's own `insert()` always binds the value.
+
+**SQLite can differ in the last bit.** Its own conversion of a decimal text to a double is not always
+correctly rounded, so a row that takes the `DEFAULT` can hold the neighbouring double. It is rare: with
+SQLite 3.46.1, 1 to 3 of 10 000 random values; PostgreSQL 18 read all of 200 000 exactly. `1.0 / 3.0`,
+`0.1 + 0.2` and pi read back exactly. For a `float` field written with 6 digits, SQLite stores the
+double of that text, which reads back as the same `float` but is not the double `insert()` binds.
 
 NaN behaves as in a `double` field: PostgreSQL stores it, while SQLite has no NaN and writes `NULL`, so
 a field that is not `std::optional` fails its `NOT NULL` constraint.

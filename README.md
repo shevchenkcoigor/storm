@@ -282,7 +282,8 @@ The ORM modules are backend-free: `BasicQuerySet<T, ConnType>` takes the backend
 | PostgreSQL | `libpq` | client library; server versions 14-17 are tested in CI |
 
 Both backends are found and linked at build time today, so the build needs both libraries installed. Header-only
-helpers are fetched or vendored: `stduuid` (UUID keys), `plf::hive` (result containers). GoogleTest and
+helpers are fetched or vendored: `stduuid` (UUID keys), `zmij` (floating
+`DEFAULT` values in the schema), `plf::hive` (result containers). GoogleTest and
 Google Benchmark are only needed for tests and benchmarks.
 
 ## SQLite and PostgreSQL differences

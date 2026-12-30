@@ -103,6 +103,7 @@ if(CPM_SOURCE_CACHE)
   storm_verify_cpm_cache("${CPM_SOURCE_CACHE}")
 endif()
 include(cmake/uuid.cmake)
+include(cmake/zmij.cmake)
 include(cmake/pyyaml.cmake)
 include(cmake/cmake-scripts.cmake)
 

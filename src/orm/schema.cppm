@@ -7,6 +7,7 @@ export module storm_orm_schema;
 
 import std;
 import storm_std_meta;
+import storm_zmij;
 
 import storm_orm_statements_base;
 import storm_orm_indexes;
@@ -302,31 +303,42 @@ export namespace storm::orm::schema {
             }
         }
 
-        // Append a compile-time decimal rendering of a double. The values are
-        // programmer-written literals (e.g. 0.0, 3.14, -2.5), not arbitrary
-        // doubles, so a fixed-precision render with trailing-zero trimming (but
-        // always keeping one fractional digit) is sufficient and round-trips
-        // these literals. std::to_chars is not constexpr for double in this
-        // toolchain, so the digits are extracted by hand.
-        template <typename SqlT> consteval void append_double(SqlT& col, double value) {
+        // Append a finite floating value as a number that reads back as the same value. A value that 6
+        // fractional digits represent is written with them, trailing zeros trimmed but one digit kept
+        // ("0.0", "3.14"): that was the only format before #1094, and such a DEFAULT must not change in a
+        // migration. Any other value is written by append_shortest.
+        template <typename SqlT, std::floating_point FloatT> consteval void append_double(SqlT& col, FloatT value) {
             if (value < 0) {
                 col.append("-");
                 value = -value;
             }
+            const double magnitude = value;
+            if (magnitude >= 0x1p64) { // the whole part does not fit an integer
+                utilities::append_shortest(col, magnitude);
+                return;
+            }
             constexpr std::uint64_t scale = 1000000U; // 6 fractional digits
-            const auto              whole = static_cast<std::uint64_t>(value);
+            const auto              whole = static_cast<std::uint64_t>(magnitude);
             // Scale the fraction (always >= 0 here, value was made non-negative
             // above) and round half-up: truncate, then bump when the dropped part
             // is >= 0.5. Avoids the cast-of-(x+0.5) pattern, which mis-rounds only
             // for negative inputs — not possible here.
-            const double        frac_scaled = (value - static_cast<double>(whole)) * static_cast<double>(scale);
+            const double        frac_scaled = (magnitude - static_cast<double>(whole)) * static_cast<double>(scale);
             const auto          frac_trunc  = static_cast<std::uint64_t>(frac_scaled);
             const std::uint64_t scaled_frac =
                     frac_trunc + ((frac_scaled - static_cast<double>(frac_trunc)) >= 0.5 ? 1U : 0U);
-            // Carry a rounded-up fraction (e.g. 0.9999995) into the whole part.
-            const std::uint64_t carry = scaled_frac / scale;
-            std::uint64_t       frac  = scaled_frac % scale;
-            col.append_uint(whole + carry);
+            // From 2^33 on doubles are at least 2^-19 apart, so the nearest one to a number at most 0.5e-6 away
+            // is `value`. Below, the number is an integer under 2^53 divided by `scale`: both are exact doubles,
+            // so the division rounds as reading the text does.
+            if (magnitude < 0x1p33 &&
+                static_cast<FloatT>(static_cast<double>((whole * scale) + scaled_frac) / static_cast<double>(scale)) !=
+                        value) {
+                utilities::append_shortest(col, magnitude);
+                return;
+            }
+            // A fraction that rounds up to 1 never reads back, so such a value was written above.
+            std::uint64_t frac = scaled_frac;
+            col.append_uint(whole);
             col.append(".");
             // Render exactly 6 fractional digits, then trim trailing zeros while
             // keeping at least one digit after the point.
@@ -374,19 +386,36 @@ export namespace storm::orm::schema {
         template <typename Owner>
         constexpr bool owner_constexpr_constructible = requires { typename std::bool_constant<(Owner{}, true)>; };
 
+        // The number a numeric column stores for `value`: the count of a duration, any other value itself.
+        template <typename V> consteval auto stored_number(const V& value) {
+            if constexpr (utilities::is_chrono_duration_v<V>) {
+                return value.count();
+            } else {
+                return value;
+            }
+        }
+
         // False when Member's DEFAULT would be an unsigned 64-bit value, or an enum over one (#1103), above
         // INT64_MAX: the clause is a signed number, so UINT64_MAX was emitted as DEFAULT -1 (#1051). Storing those bits
         // is what raw_bits means, a full_unsigned column has no DEFAULT, and neither has a column-level primary key.
+        // False as well for an infinite or NaN floating DEFAULT: SQL has no number for it (#1094).
         template <typename Owner, std::meta::info Member> consteval auto default_fits_column() -> bool {
-            using FieldType = std::remove_cvref_t<typename[:std::meta::type_of(Member):]>;
-            if constexpr (!utilities::can_exceed_int64<FieldType>() || storm::meta::has_raw_bits_attr(Member) ||
-                          storm::meta::has_full_unsigned_attr(Member) ||
+            using enum StorageClass;
+            using FieldType                    = std::remove_cvref_t<typename[:std::meta::type_of(Member):]>;
+            constexpr StorageClass cls         = storage_class_of<FieldType>();
+            constexpr bool         is_floating = cls == Double || cls == Float;
+            if constexpr ((!is_floating && !utilities::can_exceed_int64<FieldType>()) ||
+                          storm::meta::has_raw_bits_attr(Member) || storm::meta::has_full_unsigned_attr(Member) ||
                           (storm::meta::is_primary_member(Member) && !storm::meta::is_primary_part_member(Member)) ||
                           !std::meta::has_default_member_initializer(Member) || !owner_constexpr_constructible<Owner>) {
                 return true;
             } else {
                 const Owner def{}; // not constexpr: see append_default_clause
-                return !utilities::exceeds_int64(def.[:Member:]);
+                if constexpr (is_floating) {
+                    return std::isfinite(stored_number(def.[:Member:]));
+                } else {
+                    return !utilities::exceeds_int64(def.[:Member:]);
+                }
             }
         }
 
@@ -402,15 +431,6 @@ export namespace storm::orm::schema {
                 col.append(value ? " DEFAULT TRUE" : " DEFAULT FALSE");
             } else {
                 col.append(value ? " DEFAULT 1" : " DEFAULT 0");
-            }
-        }
-
-        // The number a numeric column stores for `value`: the count of a duration, any other value itself.
-        template <typename V> consteval auto stored_number(const V& value) {
-            if constexpr (utilities::is_chrono_duration_v<V>) {
-                return value.count();
-            } else {
-                return value;
             }
         }
 
@@ -432,7 +452,7 @@ export namespace storm::orm::schema {
                     append_signed(col, static_cast<std::int64_t>(stored_number(def.[:Member:])));
                 } else if constexpr (cls == Double || cls == Float) {
                     col.append(" DEFAULT ");
-                    append_double(col, static_cast<double>(stored_number(def.[:Member:])));
+                    append_double(col, stored_number(def.[:Member:]));
                 } else if constexpr (cls == Text) {
                     col.append(" DEFAULT ");
                     append_sql_text(col, std::string_view{def.[:Member:]});
@@ -1002,7 +1022,7 @@ export namespace storm::orm::schema {
 
     } // namespace detail
 
-    // Every DEFAULT clause of T's table holds the member's own default value (#1051).
+    // Every DEFAULT clause of T's table holds the member's own default value (#1051, #1094).
     template <typename T>
     concept ModelDefaultsFitColumns = detail::defaults_fit_columns_v<T>;
 

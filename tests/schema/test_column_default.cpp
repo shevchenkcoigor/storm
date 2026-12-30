@@ -316,3 +316,198 @@ TEST(ColumnDefaultSchema, Unsigned64Defaults) {
     const std::string& raw = SchemaStatement<RawBitsDefaultModel>::create_table_sql();
     EXPECT_NE(raw.find(R"("bits" INTEGER NOT NULL DEFAULT -1)"), std::string::npos) << raw;
 }
+
+// ============================================================================
+// #1094: a floating DEFAULT is the member's own value, not one cut to 6 fractional digits
+// ============================================================================
+namespace {
+
+    using DoubleLimits = std::numeric_limits<double>;
+    using FloatLimits  = std::numeric_limits<float>;
+
+    struct FloatingDefaultModel {
+        [[= primary]] int             id{};
+        double                        tiny{2.5e-7};
+        double                        negative_tiny{-2.5e-7};
+        double                        third{1.0 / 3.0};
+        double                        sum{0.1 + 0.2};
+        double                        negative_third{-1.0 / 3.0};
+        double                        seven_digits{0.1234567};
+        double                        near_one{0.9999999};
+        double                        below_power_of_two{0x1.fffffffffffffp-1};
+        double                        above_power_of_two{0x1.0000000000001p-20};
+        double                        power_of_two{0x1p-30};
+        double                        below_limit{0x1.000000000000bp32}; // under 2^33, 6 digits are not enough
+        double                        smallest_normal{DoubleLimits::min()};
+        double                        largest_subnormal{0x0.fffffffffffffp-1022};
+        double                        smallest_subnormal{DoubleLimits::denorm_min()};
+        float                         float_tiny{2.5e-7F};
+        float                         float_third{1.0F / 3.0F};
+        float                         float_smallest_normal{FloatLimits::min()};
+        float                         float_smallest_subnormal{FloatLimits::denorm_min()};
+        std::chrono::duration<double> tick{2.5e-7};
+        std::chrono::duration<float>  float_tick{-2.5e-7F};
+    };
+
+    // From 2^64 on, where the DEFAULT used to be a compile error.
+    struct LargeFloatingDefaultModel {
+        [[= primary]] int            id{};
+        double                       two_to_64{0x1p64};
+        double                       ten_to_20{1e20};
+        double                       huge{1e300};
+        double                       negative_huge{-1e300};
+        double                       largest{DoubleLimits::max()};
+        double                       lowest{DoubleLimits::lowest()};
+        float                        float_largest{FloatLimits::max()};
+        std::chrono::duration<float> float_tick{1e20F};
+    };
+
+    // Defaults whose text with 6 fractional digits already read back as the same value.
+    struct UnchangedFloatingDefaultModel {
+        [[= primary]] int id{};
+        double            zero{0.0};
+        double            half{0.5};
+        double            pi{3.14};
+        double            hundred{100.0};
+        double            negative{-2.5};
+        double            micro{0.000001};
+        double            six_digits{1234567.654321};
+        double            integer{1e15};
+        double            above_two_to_53{0x1p60};
+        double            wide_fraction{0x1.0000000000001p33};
+        float             float_tenth{0.1F};
+        float             float_hundred{100.1F};
+    };
+
+    // SQL has no number for them.
+    template <typename T, T Value> struct FloatingDefaultOf {
+        [[= primary]] int id{};
+        T                 value{Value};
+    };
+    template <typename Rep, Rep Value> struct DurationDefaultOf {
+        [[= primary]] int          id{};
+        std::chrono::duration<Rep> value{Value};
+    };
+    static_assert(HasSchema<FloatingDefaultOf<double, DoubleLimits::max()>>);
+    static_assert(!HasSchema<FloatingDefaultOf<double, DoubleLimits::infinity()>>);
+    static_assert(!HasSchema<FloatingDefaultOf<double, -DoubleLimits::infinity()>>);
+    static_assert(!HasSchema<FloatingDefaultOf<double, DoubleLimits::quiet_NaN()>>);
+    static_assert(!HasSchema<FloatingDefaultOf<float, FloatLimits::infinity()>>);
+    static_assert(!HasSchema<FloatingDefaultOf<float, FloatLimits::quiet_NaN()>>);
+    static_assert(HasSchema<DurationDefaultOf<double, 2.5e-7>>);
+    static_assert(!HasSchema<DurationDefaultOf<double, DoubleLimits::infinity()>>);
+    static_assert(!HasSchema<DurationDefaultOf<float, FloatLimits::quiet_NaN()>>);
+
+    // A nullable column has no DEFAULT clause, so any initializer is accepted.
+    struct OptionalFloatingDefaultModel {
+        [[= primary]] int     id{};
+        std::optional<double> tiny{2.5e-7};
+        std::optional<double> infinite{DoubleLimits::infinity()};
+    };
+    static_assert(HasSchema<OptionalFloatingDefaultModel>);
+
+    // The value of every floating column.
+    template <typename T> auto floating_values(const T& row) -> std::vector<double> {
+        std::vector<double> values;
+        const auto          add = [&values](const auto& value) {
+            if constexpr (requires { value.count(); }) {
+                values.push_back(value.count());
+            } else if constexpr (std::is_floating_point_v<std::remove_cvref_t<decltype(value)>>) {
+                values.push_back(value);
+            }
+        };
+        const auto& [... members] = row;
+        (add(members), ...);
+        return values;
+    }
+
+} // namespace
+
+template <typename ConnType> class FloatingDefaultTest : public ColumnDefaultAlterTest<ConnType> {
+  public:
+    // The columns a row gets when raw SQL inserts nothing but its key.
+    template <typename T> static auto expect_defaults_stored(std::string_view table) -> void {
+        const auto& conn    = DefaultConnection<ConnType>::get();
+        const auto  created = SchemaStatement<T>::create_table_if_not_exists(conn);
+        ASSERT_TRUE(created.has_value()) << created.error().message();
+        std::string insert = "INSERT INTO \"";
+        insert += table;
+        insert += "\" (\"id\") VALUES (1)";
+        const auto inserted = conn->execute(insert);
+        ASSERT_TRUE(inserted.has_value()) << inserted.error().message();
+
+        const auto rows = storm::orm::statements::SelectStatement<T, ConnType>(conn).all().execute();
+        ASSERT_TRUE(rows.has_value()) << rows.error().message();
+        ASSERT_EQ(rows->size(), 1U);
+        EXPECT_EQ(floating_values(*rows->begin()), floating_values(T{}));
+    }
+};
+TYPED_TEST_SUITE(FloatingDefaultTest, DatabaseTypes);
+
+TYPED_TEST(FloatingDefaultTest, RowInsertedWithoutColumnsGetsTheExactValues) {
+    this->template expect_defaults_stored<FloatingDefaultModel>("floatingdefaultmodel");
+}
+
+TYPED_TEST(FloatingDefaultTest, LargeValuesAreStoredExactly) {
+    this->template expect_defaults_stored<LargeFloatingDefaultModel>("largefloatingdefaultmodel");
+}
+
+// ADD COLUMN fills the existing rows from the DEFAULT, on SQLite not through the INSERT path.
+TYPED_TEST(FloatingDefaultTest, AddedColumnsGetTheExactValuesInExistingRows) {
+    const auto& conn = DefaultConnection<TypeParam>::get();
+    const auto& sql  = SchemaStatement<FloatingDefaultModel>::create_table_sql<
+             storm::test::is_postgresql<TypeParam>() ? Dialect::PostgreSQL : Dialect::SQLite>();
+    std::string_view added = sql;
+    ASSERT_TRUE(conn->execute(R"(CREATE TABLE "floatingdefaultmodel" ("id" INTEGER PRIMARY KEY))").has_value());
+    ASSERT_TRUE(conn->execute(R"(INSERT INTO "floatingdefaultmodel" ("id") VALUES (1))").has_value());
+    added.remove_prefix(added.find(R"("tiny")"));
+    added = added.substr(0, added.rfind(')'));
+    for (const auto column : std::views::split(added, ',')) {
+        std::string alter = R"(ALTER TABLE "floatingdefaultmodel" ADD COLUMN )";
+        alter += std::string_view{column};
+        const auto altered = conn->execute(alter);
+        ASSERT_TRUE(altered.has_value()) << alter << ": " << altered.error().message();
+    }
+    const auto rows = storm::orm::statements::SelectStatement<FloatingDefaultModel, TypeParam>(conn).all().execute();
+    ASSERT_TRUE(rows.has_value()) << rows.error().message();
+    ASSERT_EQ(rows->size(), 1U);
+    EXPECT_EQ(floating_values(*rows->begin()), floating_values(FloatingDefaultModel{}));
+}
+
+TYPED_TEST(FloatingDefaultTest, UnchangedTextGivesTheExactValues) {
+    this->template expect_defaults_stored<UnchangedFloatingDefaultModel>("unchangedfloatingdefaultmodel");
+}
+
+TEST(ColumnDefaultSchema, FloatingDefaultsThatRoundTrippedKeepTheirText) {
+    const std::string& sql = SchemaStatement<UnchangedFloatingDefaultModel>::create_table_sql<Dialect::SQLite>();
+    EXPECT_TRUE(sql.contains(R"("zero" REAL NOT NULL DEFAULT 0.0,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("half" REAL NOT NULL DEFAULT 0.5,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("pi" REAL NOT NULL DEFAULT 3.14,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("hundred" REAL NOT NULL DEFAULT 100.0,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("negative" REAL NOT NULL DEFAULT -2.5,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("micro" REAL NOT NULL DEFAULT 0.000001,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("six_digits" REAL NOT NULL DEFAULT 1234567.654321,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("integer" REAL NOT NULL DEFAULT 1000000000000000.0,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("above_two_to_53" REAL NOT NULL DEFAULT 1152921504606846976.0,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("wide_fraction" REAL NOT NULL DEFAULT 8589934592.000002,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("float_tenth" REAL NOT NULL DEFAULT 0.1,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("float_hundred" REAL NOT NULL DEFAULT 100.099998)")) << sql;
+}
+
+TEST(ColumnDefaultSchema, OtherFloatingDefaultsAreTheShortestExactNumber) {
+    const std::string& sql = SchemaStatement<FloatingDefaultModel>::create_table_sql<Dialect::SQLite>();
+    EXPECT_TRUE(sql.contains(R"("tiny" REAL NOT NULL DEFAULT 2.5e-07,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("negative_tiny" REAL NOT NULL DEFAULT -2.5e-07,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("third" REAL NOT NULL DEFAULT 0.3333333333333333,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("sum" REAL NOT NULL DEFAULT 0.30000000000000004,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("power_of_two" REAL NOT NULL DEFAULT 9.313225746154785e-10,)")) << sql;
+    EXPECT_TRUE(sql.contains(R"("smallest_subnormal" REAL NOT NULL DEFAULT 5e-324,)")) << sql;
+    const std::string& large = SchemaStatement<LargeFloatingDefaultModel>::create_table_sql<Dialect::SQLite>();
+    EXPECT_TRUE(large.contains(R"("ten_to_20" REAL NOT NULL DEFAULT 1e+20,)")) << large;
+    EXPECT_TRUE(large.contains(R"("largest" REAL NOT NULL DEFAULT 1.7976931348623157e+308,)")) << large;
+}
+
+TEST(ColumnDefaultSchema, OptionalFloatingColumnHasNoDefault) {
+    const std::string& sql = SchemaStatement<OptionalFloatingDefaultModel>::create_table_sql<Dialect::SQLite>();
+    EXPECT_FALSE(sql.contains("DEFAULT")) << sql;
+}
