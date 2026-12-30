@@ -130,6 +130,10 @@ class TriggerTest(unittest.TestCase):
         for staged in ("commit.sh", "scripts/coverage/coverage_gate.py", "scripts/coverage/coverage-run-batched.sh"):
             self.assertIn("coverage gate", names(pcg.triggered_guards([staged])), staged)
 
+    def test_presets_trigger_their_connstr_check(self):
+        # test_coverage_gate.py pins the test presets' STORM_PG_CONNSTR (#1144).
+        self.assertIn("coverage gate", names(pcg.triggered_guards(["CMakePresets.json"])))
+
     def test_clang_tidy_runner_guard_triggers_on_every_file_it_runs(self):
         # The runner tests drive the real script through a fake toolchain, so the
         # helper that builds it is as much a trigger as the script itself (#692).

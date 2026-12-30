@@ -38,14 +38,14 @@ See [benchmarks/README.md](https://github.com/spiritEcosse/storm/blob/develop/be
 ```bash
 # SQLite + PostgreSQL — fast path, run the binary directly (see "Local Test
 # Suite Speed" below for why this beats `ctest --preset ninja-debug`).
-# The socket is Linux's; macOS (Homebrew PostgreSQL) listens in /tmp: use host=/tmp.
-STORM_PG_CONNSTR="host=/var/run/postgresql dbname=storm_db" \
+# No host=: libpq uses this OS's socket directory (Linux and Homebrew differ).
+STORM_PG_CONNSTR="dbname=storm_db" \
     ./build/debug/tests/storm_tests
 
 # Same, via ctest: STORM_TEST_SHARDS (default 8) parallel gtest shards (#994).
 # No per-test CTest entries: filter with --gtest_filter, not `ctest -R`
-# (-DSTORM_TEST_SHARDS=0 restores them). The preset pins the Linux socket, so on
-# macOS use the direct-binary command above.
+# (-DSTORM_TEST_SHARDS=0 restores them). The preset sets STORM_PG_CONNSTR itself
+# and replaces an exported value.
 ctest --preset ninja-debug
 
 # SQLite only
@@ -120,7 +120,7 @@ session setting for test data only; running `storm_tests` directly does not get 
 exported `PGOPTIONS`.
 
 **Takeaway**: run the suite through `ctest --test-dir build/debug -j 8` (with `STORM_PG_CONNSTR` exported:
-the `ninja-debug` preset pins the Linux socket). `commit.sh`'s test step and CI do this. Run the binary directly
+the `ninja-debug` preset replaces an exported value). `commit.sh`'s test step and CI do this. Run the binary directly
 (one process) only to select tests with `--gtest_filter`.
 
 **Shared process state**: a process runs many tests (~500 per shard, or all of them via the binary), so

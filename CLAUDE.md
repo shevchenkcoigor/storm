@@ -974,15 +974,16 @@ so chaining `order_by`/`offset`/`join` after them is safe. Statements are single
 ```bash
 # SQLite + PostgreSQL, one process (~38s; see
 # docs/internals/testing/TESTING.md#local-test-suite-speed).
-# macOS (Homebrew PostgreSQL) listens in /tmp: use host=/tmp instead.
-STORM_PG_CONNSTR="host=/var/run/postgresql dbname=storm_db" \
+# No host=: libpq uses this OS's socket directory (Linux and Homebrew differ).
+STORM_PG_CONNSTR="dbname=storm_db" \
     ./build/debug/tests/storm_tests
 
 # Same, via ctest: STORM_TEST_SHARDS (default 8) parallel gtest shards, ~13-22s
 # (#994). No per-test CTest entries: filter with --gtest_filter, not `ctest -R`
 # (-DSTORM_TEST_SHARDS=0 restores them). CI uses ctest via `--test-dir` with its
-# own connstr and GTEST_SHUFFLE=1. The preset pins the Linux socket; on macOS use
-# `STORM_PG_CONNSTR="host=/tmp ..." ctest --test-dir build/debug -j 8`.
+# own connstr and GTEST_SHUFFLE=1. The preset sets `dbname=storm_db` (no `host=`, so
+# libpq picks this OS's socket, #1144) and replaces an exported value: for another
+# server use `STORM_PG_CONNSTR="..." ctest --test-dir build/debug -j 8`.
 # Test TUs compile in groups only in CI (#1031): STORM_TEST_GROUP_SIZE defaults to 0 (one TU per file,
 # which scripts/compile_time/*.py need); CI configures 8 on the jobs that build and run
 # storm_tests, except the PG 14 leg (the only one that builds and runs the ungrouped suite). Reproduce a

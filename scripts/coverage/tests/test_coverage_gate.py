@@ -13,12 +13,14 @@ running their REAL text: the PostgreSQL default blocks of commit.sh and
 coverage-run-batched.sh, extracted and run in bash
 with `cmake` stubbed, because a deleted call or a hardcoded path is invisible to a unit
 test of the module alone. They run under /bin/bash too (macOS: bash 3.2, #689), and
-commit.sh plus the scripts it runs are scanned for bash-4-only constructs.
+commit.sh plus the scripts it runs are scanned for bash-4-only constructs. The test presets in
+CMakePresets.json must leave the PostgreSQL host and role to libpq (#1144).
 
 Stdlib unittest only, no syntax newer than Python 3.7.
 
     python3 scripts/coverage/tests/test_coverage_gate.py
 """
+import json
 import os
 import pathlib
 import re
@@ -38,6 +40,7 @@ from coverage_gate import (LCOV_RELATIVE_PATH, default_pg_connstr, format_ranges
 GATE = REPO_ROOT / "scripts" / "coverage" / "coverage_gate.py"
 COMMIT = REPO_ROOT / "commit.sh"
 BATCHED = REPO_ROOT / "scripts" / "coverage" / "coverage-run-batched.sh"
+PRESETS = REPO_ROOT / "CMakePresets.json"
 
 LINUX_DEFAULT = "host=/var/run/postgresql dbname=storm_db"
 DARWIN_DEFAULT = "host=/tmp dbname=storm_db"
@@ -379,6 +382,19 @@ class PgCheckCliTest(unittest.TestCase):
         self.assertIn("-w", result.stdout)
         self.assertIn(LINUX_DEFAULT, result.stdout)
         self.assertIn("has_database_privilege", result.stdout)
+
+
+class TestPresetConnstrTest(unittest.TestCase):
+    """A preset's `environment` overrides an exported value, so it must suit every host (#1144)."""
+
+    def test_every_test_preset_names_only_the_database(self):
+        presets = json.loads(PRESETS.read_text())["testPresets"]
+        connstrs = {p["name"]: p.get("environment", {}).get("STORM_PG_CONNSTR") for p in presets}
+        connstrs = {name: value for name, value in connstrs.items() if value is not None}
+        self.assertIn("ninja-debug", connstrs)
+        for name, connstr in connstrs.items():
+            with self.subTest(preset=name):
+                self.assertEqual(connstr, "dbname=storm_db")
 
 
 class DefaultBlockTest(unittest.TestCase):

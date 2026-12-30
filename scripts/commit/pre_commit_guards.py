@@ -284,11 +284,13 @@ CPM_COLD_CACHE = Guard(
 # green) and owns the per-OS PostgreSQL socket default (a wrong branch silently skips every
 # PG test and leaves the gate stuck at ~99.8%). The self-test also runs commit.sh's real
 # STORM_PG_CONNSTR default text under /bin/bash and scans commit.sh and coverage-run-batched.sh for
-# bash-4-only constructs (#689), so staging any of them triggers it.
+# bash-4-only constructs (#689), so staging any of them triggers it. It also checks that no
+# test preset pins the PostgreSQL host or role (#1144), hence CMakePresets.json.
 COVERAGE_GATE = Guard(
     "coverage gate",
     r"^(commit\.sh|scripts/coverage/(coverage_gate|coverage-run-batched)\.(py|sh)"
-    r"|scripts/coverage/tests/test_coverage_gate\.py|scripts/lib/testing\.py|\.github/workflows/ci\.yml)$",
+    r"|scripts/coverage/tests/test_coverage_gate\.py|scripts/lib/testing\.py|\.github/workflows/ci\.yml"
+    r"|CMakePresets\.json)$",
     (Step(None, script("scripts/coverage/tests/test_coverage_gate.py"),
           "coverage gate self-test failed"),),
     "coverage gate self-test passed",
