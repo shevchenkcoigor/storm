@@ -38,14 +38,15 @@ See [benchmarks/README.md](https://github.com/spiritEcosse/storm/blob/develop/be
 ```bash
 # SQLite + PostgreSQL — fast path, run the binary directly (see "Local Test
 # Suite Speed" below for why this beats `ctest --preset ninja-debug`).
-# No host=: libpq uses this OS's socket directory (Linux and Homebrew differ).
-STORM_PG_CONNSTR="dbname=storm_db" \
-    ./build/debug/tests/storm_tests
+# PostgreSQL defaults to `dbname=storm_db` with no variable set (#1145).
+./build/debug/tests/storm_tests
+
+# Another server: export the libpq connection string. `off` runs SQLite only.
+STORM_PG_CONNSTR="host=db.example dbname=storm_db" ./build/debug/tests/storm_tests
 
 # Same, via ctest: STORM_TEST_SHARDS (default 8) parallel gtest shards (#994).
 # No per-test CTest entries: filter with --gtest_filter, not `ctest -R`
-# (-DSTORM_TEST_SHARDS=0 restores them). The preset sets STORM_PG_CONNSTR itself
-# and replaces an exported value.
+# (-DSTORM_TEST_SHARDS=0 restores them).
 ctest --preset ninja-debug
 
 # SQLite only
@@ -72,8 +73,8 @@ See [SANITIZERS.md](SANITIZERS.md) for full details on sanitizer presets.
 
 A commit that runs tests is blocked unless the PostgreSQL ones can run (#1133): `psql` is on
 PATH, the connection string logs in without a password prompt, and the role has `CREATE` on the
-database. The default string names no user, so on Linux (`peer` authentication) the role is
-your OS user:
+database. The default, `dbname=storm_db`, names no host or user: libpq takes this OS's socket and,
+on Linux (`peer` authentication), the role is your OS user:
 
 ```bash
 sudo -u postgres createuser "$USER"
@@ -85,7 +86,8 @@ sudo -u postgres psql -c "GRANT CREATE ON DATABASE storm_db TO \"$USER\""
 On macOS with Homebrew the OS user is normally the superuser already, so `createdb -h /tmp
 storm_db` is enough (a versioned formula may need its `bin` added to PATH for `psql`).
 
-To use another server or role, export `STORM_PG_CONNSTR`.
+To use another server or role, export `STORM_PG_CONNSTR`. `STORM_PG_CONNSTR=off` runs without
+PostgreSQL (the `*-sqlite` test presets set it); a commit is blocked with it.
 
 `commit.sh` also exports `STORM_REQUIRE_PG=1` for the test run, so a server that goes away after the
 check still blocks the commit: with that variable set to a non-empty value, a PostgreSQL test whose
@@ -119,8 +121,8 @@ of plain sharding, and the cheap row reset (`DELETE`) breaks tests that read row
 session setting for test data only; running `storm_tests` directly does not get it unless `PGOPTIONS` is exported, and under `ctest` it replaces an
 exported `PGOPTIONS`.
 
-**Takeaway**: run the suite through `ctest --test-dir build/debug -j 8` (with `STORM_PG_CONNSTR` exported:
-the `ninja-debug` preset replaces an exported value). `commit.sh`'s test step and CI do this. Run the binary directly
+**Takeaway**: run the suite through `ctest --test-dir build/debug -j 8` (the `ninja-debug` preset starts 50
+jobs). `commit.sh`'s test step and CI do this. Run the binary directly
 (one process) only to select tests with `--gtest_filter`.
 
 **Shared process state**: a process runs many tests (~500 per shard, or all of them via the binary), so

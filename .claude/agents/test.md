@@ -27,9 +27,9 @@ You will execute and analyze tests for the Storm ORM project, which uses cutting
 # docs/internals/testing/TESTING.md#local-test-suite-speed. ctest has no
 # per-test entries any more: select tests with --gtest_filter, not `ctest -R`
 # (configure with -DSTORM_TEST_SHARDS=0 to get them back).
-# No host=: libpq uses this OS's socket directory (Linux and Homebrew differ).
-STORM_PG_CONNSTR="dbname=storm_db" \
-    ./build/debug/tests/storm_tests
+# PostgreSQL defaults to `dbname=storm_db` with no variable set (#1145); export
+# STORM_PG_CONNSTR for another server, or set it to `off` for SQLite only.
+./build/debug/tests/storm_tests
 ```
 
 ### Specific Test Patterns
@@ -142,8 +142,7 @@ For any non-trivial change, run all three test tiers:
 ```bash
 # 1. Debug suite (SQLite + PostgreSQL) — see "Full Test Suite" above for why
 # this runs the binaries directly instead of `ctest --preset ninja-debug`
-STORM_PG_CONNSTR="dbname=storm_db" \
-    ./build/debug/tests/storm_tests
+./build/debug/tests/storm_tests
 
 # 2. ASAN + UBSAN (memory safety + undefined behavior)
 cmake --preset ninja-asan-ubsan && cmake --build --preset ninja-asan-ubsan

@@ -18,19 +18,11 @@ if(ENABLE_COVERAGE AND ENABLE_TESTS)
   # tests (tests/db/test_pq_fake_errors.cpp) need one too and skip without it.
   # Without a server those lines are uncovered and the gate fails.
   #
-  # This used to hardcode the socket path, which silently OVERRODE any caller
-  # value — so the gate passed only on a machine that happened to run PG at
-  # /var/run/postgresql, and failed for every contributor and for CI. That is
-  # the environment-dependence #528 exists to remove. Now the hardcoded value is
-  # a DEFAULT: an already-set STORM_PG_CONNSTR wins, which is how the CI
-  # coverage job points these tests at its postgres service container. Local
-  # behavior is unchanged when the variable is unset.
-  #
-  # The default is applied inside coverage-run-batched.sh, NOT here: a
-  # `$ENV{...}` read in this file would be evaluated at CONFIGURE time and baked
-  # into build.ninja, so a later STORM_PG_CONNSTR change would silently not take
-  # effect until the preset was reconfigured. Resolving it in the script keeps
-  # it a build-time decision.
+  # The tests connect to `dbname=storm_db` unless STORM_PG_CONNSTR names another
+  # server (#1145), which is how the CI coverage job points them at its postgres
+  # service container. Nothing about the connection is set here: a `$ENV{...}`
+  # read in this file would be evaluated at CONFIGURE time and baked into
+  # build.ninja (and a value set here would override the caller's, #528).
   add_custom_target(
     coverage-run-main
     COMMAND ${CMAKE_SOURCE_DIR}/scripts/coverage/coverage-run-batched.sh

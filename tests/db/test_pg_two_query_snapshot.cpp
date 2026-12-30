@@ -43,7 +43,7 @@ namespace {
         auto SetUp() -> void override {
             SnapshotConfig::reset();
             if (!storm::test::backend_available<WriterConn>()) {
-                GTEST_SKIP() << "PostgreSQL not available (STORM_PG_CONNSTR unset / unreachable)";
+                GTEST_SKIP() << "PostgreSQL not available (STORM_PG_CONNSTR=off or server unreachable)";
             }
             const std::string connstr = storm::test::get_connection_string<WriterConn>();
             ASSERT_TRUE(SnapshotDefault::set(connstr).has_value());

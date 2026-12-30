@@ -29,7 +29,7 @@ namespace {
     static_assert(storm::db::SupportsPgDialect<FakeConn>);
     static_assert(storm::db::TransactionCapable<FakeConn>);
 
-    // Live tests: a reachable server (STORM_PG_CONNSTR), an unarmed plan, and an open
+    // Live tests: a reachable server, an unarmed plan, and an open
     // FakeConn. The plan is reset again on the way out so no arming leaks.
     class PqApiPolicyLiveTest : public ::testing::Test {
       public:
@@ -38,7 +38,7 @@ namespace {
 
         auto SetUp() -> void override {
             if (!storm::test::backend_available<pg::Connection>()) {
-                GTEST_SKIP() << "PostgreSQL not available (STORM_PG_CONNSTR unset / unreachable)";
+                GTEST_SKIP() << "PostgreSQL not available (STORM_PG_CONNSTR=off or server unreachable)";
             }
             connstr_ = storm::test::get_connection_string<pg::Connection>();
             FakePqConfig::reset();

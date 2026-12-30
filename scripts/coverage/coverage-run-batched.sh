@@ -34,38 +34,18 @@ TEST_BIN="${BUILD_DIR}/tests/storm_tests"
 # policy forwards to a real server, #787) — so without a server the 100% gate
 # fails.
 #
-# Default to the local unix socket, but let an already-exported value win: that
-# is how the CI coverage job points these tests at its postgres service
-# container. This default previously lived in cmake/coverage-targets.cmake as an
-# unconditional override, which meant the gate passed only on a machine that
-# happened to run PG at this socket and failed for everyone else (#528).
-#
-# `${VAR+set}` tests DECLARATION, not emptiness: an explicitly-set value is
-# passed through untouched (including an empty one), and only a genuinely unset
-# variable gets the default.
-#
-# Note an empty value is NOT a way to disable PostgreSQL. libpq reads "" as "use
-# the PG* environment defaults", so PQconnectdb("") succeeds on a machine with
-# PGHOST/PGUSER exported (verified). backend_available() only rejects a NULL
-# pointer, so an empty string reaches libpq. To genuinely force SQLite-only,
-# clear the libpq defaults too:
-#   env -u STORM_PG_CONNSTR -u PGHOST -u PGUSER -u PGDATABASE ...
-# — which fails the 100% gate by design, since the PG-only lines go uncovered.
-#
-# The default's socket directory depends on the host OS (Linux /var/run/postgresql,
-# macOS /tmp) and is owned by coverage_gate.py so commit.sh agrees with it.
-if [[ -z "${STORM_PG_CONNSTR+set}" ]]; then
-    # Separate statement: `export x="$(f)"` would mask f's failure under set -e.
-    default_connstr="$("$(dirname "${BASH_SOURCE[0]}")/coverage_gate.py" pg-connstr "$(uname -s)")"
-    export STORM_PG_CONNSTR="$default_connstr"
-fi
+# The tests and pg-check connect to `dbname=storm_db` unless STORM_PG_CONNSTR names
+# another server (#1145), as the CI coverage job does for its postgres service
+# container. STORM_PG_CONNSTR=off runs without PostgreSQL, which fails the 100% gate
+# by design since the PG-only lines go uncovered. An empty value is NOT off: libpq
+# reads "" as "use the PG* environment defaults".
 
 # Fail-loud diagnostic: without a reachable server the PG suites SKIP silently
 # (a skip is not a batch failure), so the only symptom would be ~11 uncovered
 # lines in files the contributor never touched. Say so up front instead. With
 # STORM_REQUIRE_PG set (CI) they fail, and so does this script (see the end).
 if ! pg_reason="$("$(dirname "${BASH_SOURCE[0]}")/coverage_gate.py" pg-check)"; then
-    echo "  WARN: could not verify the PostgreSQL login at [$STORM_PG_CONNSTR]" >&2
+    echo "  WARN: could not verify the PostgreSQL login" >&2
     echo "        $pg_reason" >&2
     echo "        PG tests may SKIP; the 100% line-coverage gate CANNOT be met" >&2
     echo "        without a live server (expect ~99.8-99.9%, functions ~48.7%)." >&2

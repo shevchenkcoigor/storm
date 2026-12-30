@@ -280,7 +280,7 @@ cmake --preset ninja-release && cmake --build --preset ninja-release --target st
 # ninja-debug has coverage enabled by default
 cmake --preset ninja-debug && cmake --build --preset ninja-debug
 
-# Console summary (quick) — ninja-debug-coverage unsets STORM_PG_CONNSTR; the coverage script then defaults it per OS
+# Console summary (quick) — ninja-debug-coverage unsets STORM_PG_CONNSTR, so the tests use their default database
 cmake --build --preset ninja-debug-coverage --target coverage
 
 # HTML report (detailed)
@@ -301,18 +301,18 @@ denominator — not of every line in the tree.
 methods and part of `pool.cppm` are instantiated only by a live connection, and the PG error-path tests
 (fake libpq API policy, #787) skip without one — so without a server the gate fails, well below 100%;
 a sharp drop in function coverage (about 82% with PG) is the tell, and the run prints a `WARN: could not verify the PostgreSQL login`
-line. `scripts/coverage/coverage-run-batched.sh` (and `commit.sh`) default `STORM_PG_CONNSTR` per host OS via
-`scripts/coverage/coverage_gate.py pg-connstr` — `host=/var/run/postgresql` on Linux, `host=/tmp` on macOS (Homebrew),
-anything else fails loudly. The default names no `user=`, so libpq logs in as the OS user, the
-name `peer` authentication accepts, and that role needs `CREATE` on `storm_db` (#1133). Both scripts
-check the login with `coverage_gate.py pg-check` (a real `psql` query; `pg_isready` does not
-authenticate), and when the login or the `CREATE` privilege is missing `commit.sh` **blocks the
-commit** (a commit that runs tests needs PostgreSQL); the coverage script only warns. `commit.sh` also
-exports `STORM_REQUIRE_PG=1`, under which a PG test whose server is unavailable fails instead of
-skipping, so a server lost after the check blocks the commit too. An exported value wins, which is how CI targets its `postgres` service container. Note the
-`ninja-debug-coverage` **build preset** nulls the variable, so the documented local command always
-uses the script's default — invoke the script directly to point elsewhere. If coverage fails just
-under 100%, check PG is up before suspecting your code.
+line. The tests connect to `dbname=storm_db` with no variable set (#1145; `kDefaultPgConnstr` in
+`tests/test_db_helpers.h`, repeated by `coverage_gate.py` and held equal by its self-test). With no `host=` or
+`user=`, libpq takes this OS's socket (Linux and Homebrew differ) and logs in as the OS user, the name `peer`
+authentication accepts, and that role needs `CREATE` on `storm_db` (#1133). Export `STORM_PG_CONNSTR` for another
+server, as CI does for its `postgres` service container; `off` runs without PostgreSQL (the `*-sqlite` test
+presets). `commit.sh` and `coverage-run-batched.sh` check the login with `coverage_gate.py pg-check` (a real `psql`
+query; `pg_isready` does not authenticate), and when the login or the `CREATE` privilege is missing, or PostgreSQL
+is `off`, `commit.sh` **blocks the commit** (a commit that runs tests needs PostgreSQL); the coverage script only
+warns. `commit.sh` also exports `STORM_REQUIRE_PG=1`, under which a PG test whose server is unavailable fails
+instead of skipping, so a server lost after the check blocks the commit too. Note the `ninja-debug-coverage`
+**build preset** nulls the variable, so the documented local command always uses the default — invoke the script
+directly to point elsewhere. If coverage fails just under 100%, check PG is up before suspecting your code.
 
 See [docs/internals/testing/CODE_COVERAGE.md](docs/internals/testing/CODE_COVERAGE.md) for details.
 
@@ -974,16 +974,14 @@ so chaining `order_by`/`offset`/`join` after them is safe. Statements are single
 ```bash
 # SQLite + PostgreSQL, one process (~38s; see
 # docs/internals/testing/TESTING.md#local-test-suite-speed).
-# No host=: libpq uses this OS's socket directory (Linux and Homebrew differ).
-STORM_PG_CONNSTR="dbname=storm_db" \
-    ./build/debug/tests/storm_tests
+# PostgreSQL defaults to `dbname=storm_db` with no variable set (#1145); export
+# STORM_PG_CONNSTR for another server, or set it to `off` for SQLite only.
+./build/debug/tests/storm_tests
 
 # Same, via ctest: STORM_TEST_SHARDS (default 8) parallel gtest shards, ~13-22s
 # (#994). No per-test CTest entries: filter with --gtest_filter, not `ctest -R`
 # (-DSTORM_TEST_SHARDS=0 restores them). CI uses ctest via `--test-dir` with its
-# own connstr and GTEST_SHUFFLE=1. The preset sets `dbname=storm_db` (no `host=`, so
-# libpq picks this OS's socket, #1144) and replaces an exported value: for another
-# server use `STORM_PG_CONNSTR="..." ctest --test-dir build/debug -j 8`.
+# own connstr and GTEST_SHUFFLE=1.
 # Test TUs compile in groups only in CI (#1031): STORM_TEST_GROUP_SIZE defaults to 0 (one TU per file,
 # which scripts/compile_time/*.py need); CI configures 8 on the jobs that build and run
 # storm_tests, except the PG 14 leg (the only one that builds and runs the ungrouped suite). Reproduce a
