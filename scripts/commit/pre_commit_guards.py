@@ -266,6 +266,18 @@ SILENT_TEST_PASSES = Guard(
     "silent test passes self-test passed",
 )
 
+# --- every unit of a sanitizer build is sanitized (#1154) ---
+# A target created before cmake/sanitizers.cmake was included built without the sanitizer while both
+# sanitizer jobs stayed green. ci.yml asks each configured sanitizer build; the self-test runs the
+# checker on hand-written builds and pins the step. It borrows test_tidy_pr_step.py's workflow helpers.
+SANITIZER_FLAGS = Guard(
+    "sanitizer flags",
+    r"^(\.github/workflows/ci\.yml|CMakePresets\.json|scripts/lib/testing\.py"
+    r"|scripts/ci/(check_sanitizer_flags\.py|tests/test_(check_sanitizer_flags|tidy_pr_step)\.py))$",
+    (Step(None, script("scripts/ci/tests/test_check_sanitizer_flags.py"), "sanitizer flags self-test failed"),),
+    "sanitizer flags self-test passed",
+)
+
 # --- CPM broken-checkout configure check (#705) ---
 # cmake/cpm-cache.cmake turns a CPM cache entry left empty by an interrupted clone into a
 # configure-time error naming the directory to delete. Needs plain cmake only.
@@ -502,7 +514,7 @@ GUARDS = (
     PRE_COMMIT_GUARDS, GIT_HOOKS_CMAKE,
     CI_DIGESTS, COVERAGE_PARALLEL, NINJALOG_STATS, RATIO_GATE, TIME_TRACE, SONAR_GATE, SHARED_TEST_HELPERS,
     ATLAS_MIGRATION_CHECK, SPLIT_UNIFIED_CASES, GROUP_TEST_SOURCES, YAML_DUPLICATES, BENCHMARK_YAML_TO_JSON,
-    SILENT_TEST_PASSES,
+    SILENT_TEST_PASSES, SANITIZER_FLAGS,
 )
 
 # scripts/*/tests/ self-tests deliberately run by no guard, with where they DO run.

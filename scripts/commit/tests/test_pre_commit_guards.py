@@ -101,7 +101,7 @@ class TriggerTest(unittest.TestCase):
         # them, or a helper regression is only found by whichever test someone happens to run.
         self.assertEqual(set(names(pcg.triggered_guards(["scripts/lib/testing.py"]))),
                          {"atlas migration check", "bench ratio gate", "clang-tidy runner", "cmake-format target", "CMake core.hooksPath writer", "coverage batch parallelism", "coverage gate",
-                          "ninjalog stats", "self-heal configure", "SessionStart hook wiring",
+                          "ninjalog stats", "sanitizer flags", "self-heal configure", "SessionStart hook wiring",
                           "shared test helpers", "silent test passes", "Sonar status commands", "test TU grouping",
                           "time-trace capture"})
 
@@ -174,7 +174,7 @@ class TriggerTest(unittest.TestCase):
         # AND the coverage build command (#960) AND the nightly alert job (#720).
         self.assertEqual(sorted(names(pcg.triggered_guards([".github/workflows/ci.yml"]))),
                          ["CI requires PostgreSQL", "clang-tidy PR step", "coverage gate", "fuzz CI job", "long fuzzing workflow",
-                          "nightly red alert", "storm-ci digest pins"])
+                          "nightly red alert", "sanitizer flags", "storm-ci digest pins"])
 
     def test_fuzz_job_guard_triggers_on_every_file_its_self_test_reads(self):
         # The fuzz job's harness list must match fuzz/CMakeLists.txt (#531), and its self-test

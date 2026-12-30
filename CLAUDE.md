@@ -149,7 +149,7 @@ cmake/
 ├── coverage-targets.cmake# Coverage cmake targets: coverage, coverage-html, coverage-clean
 ├── tests.cmake           # GoogleTest via CPM + add_subdirectory(tests)
 ├── bench.cmake           # add_subdirectory(benchmarks)
-├── sanitizers.cmake      # USE_SANITIZER option + cmake-scripts integration
+├── sanitizers.cmake      # USE_SANITIZER option + cmake-scripts integration (include before the first target, #1154)
 ├── format.cmake          # clang-format/cmake-format targets (see docs/internals/building/FORMATTING.md)
 └── tools.cmake           # ENABLE_TOOLS option + add_subdirectory(tools) (storm-schema CLI)
 ```

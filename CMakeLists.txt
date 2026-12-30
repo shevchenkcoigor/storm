@@ -63,6 +63,18 @@ add_compile_options(-Wno-reserved-module-identifier)
 
 include(cmake/libcxx.cmake)
 
+include(cmake/cpm.cmake)
+include(cmake/cpm-cache.cmake)
+# CPM resolves CPM_SOURCE_CACHE (variable or env) into the cache variable; OFF =
+# unset.
+if(CPM_SOURCE_CACHE)
+  storm_verify_cpm_cache("${CPM_SOURCE_CACHE}")
+endif()
+include(cmake/cmake-scripts.cmake)
+# Before the first target: the sanitizer flags are directory options, which a
+# target created earlier never gets (#1154).
+include(cmake/sanitizers.cmake)
+
 # ── Core library ──────────────────────────────────────────────────────────────
 
 add_library(${PROJECT_NAME} STATIC)
@@ -95,16 +107,8 @@ include(cmake/db.cmake)
 link_sqlite(${PROJECT_NAME})
 link_postgresql(${PROJECT_NAME})
 
-include(cmake/cpm.cmake)
-include(cmake/cpm-cache.cmake)
-# CPM resolves CPM_SOURCE_CACHE (variable or env) into the cache variable; OFF =
-# unset.
-if(CPM_SOURCE_CACHE)
-  storm_verify_cpm_cache("${CPM_SOURCE_CACHE}")
-endif()
 include(cmake/uuid.cmake)
 include(cmake/pyyaml.cmake)
-include(cmake/cmake-scripts.cmake)
 
 # ── Feature options ───────────────────────────────────────────────────────────
 
@@ -112,8 +116,6 @@ option(ENABLE_TESTS "Enable testing support" OFF)
 option(ENABLE_BENCH "Enable benchmarking with sqlite_orm" OFF)
 option(ENABLE_COVERAGE "Enable code coverage (requires LLVM tools)" OFF)
 option(ENABLE_TOOLS "Build CLI tools (storm-schema, etc.)" OFF)
-
-include(cmake/sanitizers.cmake)
 
 # coverage flags must be set before test targets are compiled
 include(cmake/coverage.cmake)

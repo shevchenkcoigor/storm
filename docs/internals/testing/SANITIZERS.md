@@ -49,6 +49,21 @@ ctest --preset ninja-msan-sqlite
 Every test preset fails when it finds no tests (`noTestsAction: error`, #1151), so running one
 before building is an error rather than a pass.
 
+## Every Translation Unit Is Instrumented
+
+`cmake/sanitizers.cmake` adds its flags with `add_compile_options()`, which reaches only the targets
+created after it, so the root `CMakeLists.txt` includes it before `add_library(storm)`. Until #1154 it
+did not: the library was compiled without the sanitizer while the sanitizer jobs passed.
+
+CI's `ninja-asan-ubsan` and `ninja-tsan` legs check this after configuring, before building
+(`scripts/ci/check_sanitizer_flags.py`): every entry of `compile_commands.json` must carry the flags.
+The check needs only a configure. The local-only `ninja-msan` preset fails it: `cmake/sanitizers.cmake`
+never adds the `-fsanitize=memory` flags.
+
+```bash
+scripts/ci/check_sanitizer_flags.py build/tsan
+```
+
 ## What Each Sanitizer Catches
 
 ### ASAN — AddressSanitizer

@@ -242,7 +242,8 @@ AFTER the include. The CMake-synthesized `__cmake_cxx_std_26` std-module target
 compiles libc++'s `std.cppm`; if it misses the sanitizer flag, its
 container-annotation calls (`__sanitizer_annotate_contiguous_container`)
 link-fail with an undefined reference. `CMakeLists.txt` therefore includes the
-sanitizer plumbing **before** `add_library(${PROJECT_NAME})`. Also: a build dir
+sanitizer plumbing **before** `add_library(${PROJECT_NAME})`
+(`scripts/ci/check_sanitizer_flags.py` checks it in CI, #1154). Also: a build dir
 configured before the import-std gate landed must be **wiped**, not
 reconfigured — `CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` is a before-`project()` gate.
 
