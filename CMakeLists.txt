@@ -108,6 +108,7 @@ link_sqlite(${PROJECT_NAME})
 link_postgresql(${PROJECT_NAME})
 
 include(cmake/uuid.cmake)
+include(cmake/zmij.cmake)
 include(cmake/pyyaml.cmake)
 
 # ── Feature options ───────────────────────────────────────────────────────────

@@ -401,7 +401,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .cache/CPM
-          key: cpm-${{ matrix.preset }}-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
+          key: cpm-${{ matrix.preset }}-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/zmij.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
           restore-keys: |
             cpm-${{ matrix.preset }}-
             cpm-
@@ -514,7 +514,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .cache/CPM
-          key: cpm-ninja-release-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
+          key: cpm-ninja-release-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/zmij.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
           restore-keys: |
             cpm-ninja-release-
             cpm-
@@ -635,7 +635,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .cache/CPM
-          key: cpm-ninja-debug-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
+          key: cpm-ninja-debug-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/zmij.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
           restore-keys: |
             cpm-ninja-debug-
             cpm-
@@ -776,7 +776,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .cache/CPM
-          key: cpm-ninja-fuzz-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
+          key: cpm-ninja-fuzz-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/zmij.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
           restore-keys: |
             cpm-ninja-fuzz-
             cpm-
@@ -846,7 +846,7 @@ jobs:
   # configure. This job has no `actions/cache` step on purpose: every
   # `cpmaddpackage` pin is cloned for real, and a dead ref fails `cmake --preset`.
   #
-  # Two presets cover all five pins: `ninja-release` fetches stduuid,
+  # Two presets cover all six pins: `ninja-release` fetches stduuid, zmij,
   # cmake-scripts, googletest and benchmark (a superset of `ninja-debug`), and
   # `ninja-python` adds nanobind. Configure only — nothing is built, so this
   # costs the container pull plus a few clones.
@@ -911,7 +911,7 @@ jobs:
             exit 1
           fi
 
-      - name: Configure ninja-release (stduuid, cmake-scripts, googletest, benchmark)
+      - name: Configure ninja-release (stduuid, zmij, cmake-scripts, googletest, benchmark)
         if: env.RUN_COLD_CPM != 'false'
         run: cmake --preset ninja-release
 

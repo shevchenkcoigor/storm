@@ -76,6 +76,7 @@ src/
 ├── storm.cppm                      # Main module
 ├── storm_std_meta.cppm             # The one textual <meta> include; re-exports the std::meta names modules use (#756)
 ├── storm_plf_hive.cppm             # The one textual plf_hive.h include; exports plf::hive (#1032)
+├── storm_zmij.cppm                 # The one textual zmij.h include; shortest text of a double at compile time (#1094)
 ├── db/
 │   ├── concept.cppm                # Database concepts (incl. dialect-support concepts, #477)
 │   ├── pool.cppm                   # PoolConfig, connection pooling

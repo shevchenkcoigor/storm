@@ -6,7 +6,7 @@
     {
       "customType": "regex",
       "managerFilePatterns": ["/^cmake/[^/]+\\.cmake$/", "/^python/CMakeLists\\.txt$/"],
-      "matchStrings": ["GITHUB_REPOSITORY\\s+(?<depName>\\S+)\\s+GIT_TAG\\s+(?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
+      "matchStrings": ["GITHUB_REPOSITORY\\s+(?<depName>\\S+)\\s+GIT_TAG\\s+(?<currentValue>v\\d+\\.\\d+(?:\\.\\d+)?)"],
       "datasourceTemplate": "github-tags"
     },
     {

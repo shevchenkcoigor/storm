@@ -75,7 +75,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .cache/CPM
-          key: cpm-ninja-fuzz-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
+          key: cpm-ninja-fuzz-${{ hashFiles('cmake/cpm.cmake', 'cmake/cmake-scripts.cmake', 'cmake/uuid.cmake', 'cmake/zmij.cmake', 'cmake/tests.cmake', 'cmake/bench.cmake') }}
           restore-keys: |
             cpm-ninja-fuzz-
             cpm-
