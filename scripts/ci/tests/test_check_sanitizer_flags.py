@@ -34,8 +34,7 @@ def unit(source, *flags):
 
 def check(sanitizer, commands):
     """Run the script on a build directory; None leaves that file out, a str is written as is."""
-    with tempfile.TemporaryDirectory() as tmp:
-        build = pathlib.Path(tmp)
+    with testing.scratch_dir_in_repo("sanitizer-flags-") as build:
         if sanitizer is not None:
             (build / "CMakeCache.txt").write_text("USE_SANITIZER:STRING=%s\n" % sanitizer)
         if commands is not None:
@@ -97,6 +96,8 @@ class UnusableBuildTest(unittest.TestCase):
     def test_unusable_build_directories(self):
         good = [unit("/s/a.cpp", "-fsanitize=thread")]
         cases = {"no CMakeCache.txt": (None, good), "no sanitizer configured": ("", good),
+                 # What CMake really caches for the option() default.
+                 "sanitizer option OFF": ("OFF", good),
                  "no compile_commands.json": ("thread", None), "no translation units": ("thread", []),
                  "broken compile_commands.json": ("thread", "[{"),
                  "entry without a command": ("thread", [{"file": "/s/a.cpp", "arguments": ["clang++"]}]),
@@ -109,6 +110,18 @@ class UnusableBuildTest(unittest.TestCase):
                 # python3 itself exits 2 for a missing script, so the message is checked too.
                 self.assertIn("cannot check", ran.stdout)
                 self.assertNotIn("Traceback", ran.stdout)
+
+
+class ConfinementTest(unittest.TestCase):
+    def test_a_build_directory_outside_the_repository_is_not_read(self):
+        # Sonar S8707: the path comes from the command line.
+        with tempfile.TemporaryDirectory() as tmp:
+            build = pathlib.Path(tmp)
+            (build / "CMakeCache.txt").write_text("USE_SANITIZER:STRING=thread\n")
+            (build / "compile_commands.json").write_text(json.dumps([unit("/s/a.cpp", "-fsanitize=thread")]))
+            ran = testing.run([sys.executable, SCRIPT, build], merge_stderr=True)
+        self.assertEqual(ran.returncode, 2, ran.stdout)
+        self.assertIn("outside the repository", ran.stdout)
 
 
 class CiStepTest(unittest.TestCase):

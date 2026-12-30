@@ -11,11 +11,13 @@ Exit: 0 = every unit is instrumented, 1 = some are not, 2 = nothing to judge.
 Stdlib only, no syntax newer than Python 3.9.
 """
 import json
-import pathlib
+import os
 import re
 import shlex
 import sys
 
+# The repository this copy of the script belongs to; build directories must lie under it.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 # USE_SANITIZER names that are not the -fsanitize= value they compile with.
 FLAG_VALUES = {"memorywithorigins": "memory"}
 
@@ -25,7 +27,8 @@ def required_sanitizers(cache):
     match = re.search(r"^USE_SANITIZER:[A-Z]+=(.*)$", cache, re.MULTILINE)
     value = match.group(1).strip().lower() if match else ""
     # ";" too: add_sanitizer_support also takes a CMake list.
-    return {FLAG_VALUES.get(name, name) for name in re.split("[,;]", value) if name}
+    # "off" is what option() caches when no sanitizer was asked for.
+    return {FLAG_VALUES.get(name, name) for name in re.split("[,;]", value) if name not in ("", "off")}
 
 
 def uninstrumented(commands, required):
@@ -47,6 +50,17 @@ def uninstrumented(commands, required):
     return missing
 
 
+def confined(path):
+    """`path` resolved, refused outside this repository (Sonar S8707).
+
+    Call it inside the open() it guards: the taint analysis recognises that shape.
+    """
+    resolved = os.path.realpath(path)
+    if not resolved.startswith(REPO_ROOT + os.sep):
+        raise ValueError("%s is outside the repository (%s)" % (path, REPO_ROOT))
+    return resolved
+
+
 def cannot_check(build, reason):
     print("cannot check %s: %s" % (build, reason))
     print("configure a sanitizer preset first, e.g. cmake --preset ninja-tsan")
@@ -57,10 +71,12 @@ def main(argv):
     if len(argv) != 2:
         print("usage: check_sanitizer_flags.py <build dir>")
         return 2
-    build = pathlib.Path(argv[1])
+    build = argv[1]
     try:
-        required = required_sanitizers((build / "CMakeCache.txt").read_text())
-        commands = json.loads((build / "compile_commands.json").read_text())
+        with open(confined(os.path.join(build, "CMakeCache.txt"))) as cache:
+            required = required_sanitizers(cache.read())
+        with open(confined(os.path.join(build, "compile_commands.json"))) as database:
+            commands = json.load(database)
         missing = uninstrumented(commands, required)
     except (OSError, ValueError, KeyError, TypeError) as error:
         return cannot_check(build, "%s: %s" % (type(error).__name__, error))
