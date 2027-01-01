@@ -141,6 +141,8 @@ static_assert(!ConflictTargetUnique<Person, ^^Person::id>);
 static_assert(!UpsertSettable<Person, ^^Person::id>);
 // Positive: a normal column IS settable.
 static_assert(UpsertSettable<Person, ^^Person::age>);
+// Negative: an empty SET list would emit "DO UPDATE SET " (#902).
+static_assert(!UpsertSettable<Person>);
 
 TEST(UpsertGrammarTest, ConstraintsCompile) {
     SUCCEED();
@@ -172,6 +174,21 @@ template <typename ConnType> constexpr bool on_conflict_is_rvalue_only() {
 }
 
 static_assert(on_conflict_is_rvalue_only<storm::db::sqlite::Connection>());
+
+// update<>() with no member is refused (#902), with or without an auto_update field; nothing() is the no-op.
+template <typename Model, auto Target> constexpr bool on_conflict_refuses_empty_update() {
+    using Proxy = decltype(std::declval<storm::QuerySet<Model>&>()
+                                   .insert(std::declval<const Model&>())
+                                   .template on_conflict<Target>());
+    return !requires(Proxy&& p) { std::move(p).template update<>(); }&&
+        requires(Proxy && p)
+    {
+        std::move(p).nothing();
+    };
+}
+
+static_assert(on_conflict_refuses_empty_update<Person, fields::Person.name>());
+static_assert(on_conflict_refuses_empty_update<TimestampedUpsertRecord, fields::TimestampedUpsertRecord.name>());
 
 // DO NOTHING via the fluent proxy: first insert lands, the conflicting second
 // insert is skipped (no row touched), leaving the original row untouched.
