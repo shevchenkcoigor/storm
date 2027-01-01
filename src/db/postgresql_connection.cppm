@@ -496,7 +496,7 @@ export namespace storm::db::postgresql {
         // Issue #271/#273: L3 cache + mutex + stat counters + capacity in one
         // movable bundle. mutable so const accessors take a shared_lock.
         mutable storm::db::StatementCacheState<Statement> cache_;
-        int                                               stmt_counter_ = 0;
+        std::uint64_t                                     stmt_counter_ = 0; // #892: one per prepare, never wraps
         // Transaction-nesting depth (#415). 0 = autocommit; >0 = inside a guard.
         int txn_depth_ = 0;
     };

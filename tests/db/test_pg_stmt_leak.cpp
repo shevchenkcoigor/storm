@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <meta>
 #include "test_db_helpers.h"
 
 // NOLINTBEGIN(cppcoreguidelines-non-private-member-variables-in-classes,misc-non-private-member-variables-in-classes,readability-identifier-length)
@@ -15,7 +16,7 @@ import std;
 // PostgreSQL must symmetrically DEALLOCATE the server-side `_storm_N` prepared
 // statement, or it accumulates on the backend for the connection's lifetime.
 //
-// This test runs ONLY against a real PostgreSQL server (auto-skips when it is off
+// The leak test runs ONLY against a real PostgreSQL server (auto-skips when it is off
 // or unreachable). It churns far more distinct SQL than the cache holds, then
 // reads pg_prepared_statements to assert the server-side count stays bounded by
 // the cache capacity rather than growing with the churn count.
@@ -33,6 +34,26 @@ namespace {
         EXPECT_TRUE(step.has_value());
         EXPECT_TRUE(step.value());
         return stmt->extract_int64(0);
+    }
+
+    // Issue #892: every cache miss consumes one statement number, so a signed int could
+    // overflow (UB) on a long-lived connection. The overflow is out of a test's reach;
+    // check the type of the counter instead.
+    consteval auto stmt_counter_is_uint64() -> bool {
+        for (const auto member : std::meta::nonstatic_data_members_of(
+                     ^^storm::db::postgresql::BasicConnection<storm::db::postgresql::RealApi>,
+                     std::meta::access_context::unchecked()
+             )) {
+            if (std::meta::has_identifier(member) && std::meta::identifier_of(member) == "stmt_counter_") {
+                const auto type = std::meta::type_of(member);
+                return std::meta::is_unsigned_type(type) && std::meta::size_of(type) == sizeof(std::uint64_t);
+            }
+        }
+        return false;
+    }
+
+    TEST(PgStatementName, CounterIsUnsigned64Bit) {
+        EXPECT_TRUE(stmt_counter_is_uint64());
     }
 
     TEST(PgStatementLeak, CacheEvictionDeallocatesServerSide) {
