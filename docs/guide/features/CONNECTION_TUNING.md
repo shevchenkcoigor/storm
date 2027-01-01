@@ -104,6 +104,12 @@ wait.
   it stays in WAL across reopens until explicitly changed; re-requesting WAL is
   idempotent.
 
+## Pool size (`max_connections`)
+
+`max_connections` is a hard bound on open connections, including those still being opened. A
+checkout that finds every slot open or opening waits up to `checkout_timeout_ms` (with `0` it
+fails at once). If an `open()` fails, its slot goes to a waiter.
+
 ## Pool shutdown (`shutdown_timeout_ms`)
 
 `ConnectionPool::shutdown()` waits for checked-out connections to come back, but
