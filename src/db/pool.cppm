@@ -252,55 +252,33 @@ export namespace storm::db {
                 return nullptr;
             }
 
-            // Called under lock.
+            // Called under lock. A connection still being opened already holds its slot (#883).
             [[nodiscard]] auto at_max() const -> bool {
-                return static_cast<int>(entries_.size()) >= config_.max_connections;
+                return static_cast<int>(entries_.size()) + opening_ >= config_.max_connections;
             }
 
-            // Try to add a new connection to the pool. Releases `lock` while opening
-            // (which can be slow) and re-acquires it before returning.
+            // Try to add a new connection to the pool. Reserves a slot, releases `lock`
+            // while opening (which can be slow) and re-acquires it before returning.
             //
             // Return value semantics:
             //   - has_value() == true  → terminal result: success (ConnType*) OR error
-            //   - has_value() == false → caller should fall through to wait/timeout path
-            //                            (pool was already at max when called, or
-            //                             reached max via another thread during open())
+            //   - has_value() == false → no free slot, fall through to the wait/timeout path
             auto try_grow(std::unique_lock<std::mutex>& lock) -> std::optional<std::expected<ConnType*, Error>> {
                 if (at_max()) {
                     return std::nullopt;
                 }
+                ++opening_;
                 lock.unlock();
                 auto result = ConnType::open(conninfo_, make_conn_config<ConnType>(config_));
                 lock.lock();
+                --opening_;
 
                 if (shutdown_) {
                     return std::expected<ConnType*, Error>{std::unexpected(Error{-1, "Pool is shut down"})};
                 }
                 if (!result) {
+                    cv_.notify_one(); // the slot is free again: let a waiter try it
                     return std::expected<ConnType*, Error>{std::unexpected(result.error())};
-                }
-                // Re-check: another thread may have grown the pool while we were unlocked.
-                //
-                // All arms are race-only, reachable solely when another thread reaches
-                // max_connections during the open() window above. The find_idle() arm is
-                // covered deterministically by MockPoolTest.Checkout_RaceMaxReachedWithIdle
-                // (#544) — before that test existed it was hit only incidentally, by the
-                // 10-thread scramble in Checkout_RaceConditionMaxReached, which made the CI
-                // 100%-line-coverage gate flake at 99.9%. The stale-idle arm (#734) is covered by
-                // MockPoolTest.Checkout_RaceMaxReachedWithStaleIdle. If an arm ever shows up
-                // uncovered again, suspect its test, not a real coverage gap.
-                if (at_max()) {
-                    if (auto* idle = find_idle(); idle != nullptr) {
-                        return std::expected<ConnType*, Error>{idle};
-                    }
-                    // Race-only fall-through: pool hit max during unlock + all slots in
-                    // use. Covered by MockPoolTest.Checkout_RaceMaxReachedNoIdle (#544);
-                    // was LCOV_EXCL_LINE until that test made it deterministic.
-                    // Issue #734: at_max() is checked again because find_idle() may have erased
-                    // stale entries; below max, the connection just opened is kept.
-                    if (at_max()) {
-                        return std::nullopt;
-                    }
                 }
                 auto now = Clock::now();
                 entries_.emplace_back(std::make_unique<ConnType>(std::move(result.value())), true, now, now);
@@ -327,9 +305,6 @@ export namespace storm::db {
                     // Issue #734: the returned connection may have been erased above as expired
                     // or stale, leaving a free slot nobody will notify about.
                     if (auto grown = try_grow(lock); grown.has_value()) {
-                        if (!grown->has_value()) {
-                            cv_.notify_one(); // the slot is still free: let the next waiter try it
-                        }
                         return *grown;
                     }
                 }
@@ -348,6 +323,7 @@ export namespace storm::db {
             std::string                      conninfo_;
             PoolConfig                       config_;
             std::vector<PoolEntry<ConnType>> entries_;
+            int                              opening_ = 0; // open() calls in flight (#883)
             mutable std::mutex               mutex_;
             std::condition_variable          cv_;
             bool                             shutdown_ = false;

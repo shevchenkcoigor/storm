@@ -45,12 +45,8 @@ namespace {
         std::latch*      open_release     = nullptr; // if set, open() blocks on it before returning
         // How many open() calls, counted from the first, the handshake applies to
         // (0 = every call). Needed when a test must let ANOTHER thread open a connection
-        // while the first ones are parked inside open() — see Checkout_RaceMaxReachedWithIdle.
+        // while the first ones are parked inside open() — see Checkout_OpeningConnectionCountsTowardsMax.
         int open_gate_calls = 0;
-        // Counted down when a connection from a gated open() is destroyed. try_grow()
-        // destroys the connection it could not use while still holding the pool lock.
-        // Shared: a connection the pool keeps may outlive the test code that made the latch.
-        std::shared_ptr<std::latch> open_discarded;
         // #1137: runs inside end_open_transaction(), on the thread that returns the connection.
         std::function<void()> on_end_transaction;
     };
@@ -137,14 +133,7 @@ struct MockPoolConnection {
         if (cfg.open_fail_after >= 0 && this_call > cfg.open_fail_after) {
             return std::unexpected(Error{-1, "Mock open failure after threshold"});
         }
-        MockPoolConnection conn;
-        if (gated && cfg.open_discarded != nullptr) {
-            conn.discard_signal_ = std::shared_ptr<std::latch>(
-                    cfg.open_discarded.get(),
-                    [owner = cfg.open_discarded](std::latch* /*latch*/) { owner->count_down(); }
-            );
-        }
-        return conn;
+        return MockPoolConnection{};
     }
 
     [[nodiscard]] auto is_open() const -> bool {
@@ -181,8 +170,7 @@ struct MockPoolConnection {
     bool transaction_ends_ = true;
 
   private:
-    Statement                   cached_stmt_;
-    std::shared_ptr<std::latch> discard_signal_; // its deleter counts down MockConfig::open_discarded
+    Statement cached_stmt_;
 };
 
 // Guard to reset mock config after each test. Field-by-field rather than
@@ -199,7 +187,6 @@ struct MockConfigGuard {
         cfg.open_entered       = nullptr;
         cfg.open_release       = nullptr;
         cfg.open_gate_calls    = 0;
-        cfg.open_discarded     = nullptr;
         cfg.on_end_transaction = nullptr;
     }
     MockConfigGuard() {
@@ -1381,14 +1368,13 @@ TEST_F(MockPoolTest, Checkout_ShutdownDuringGrow) {
     EXPECT_TRUE(checkout_failed);
 }
 
-// Lines 92-97: race condition — pool reached max after relock
+// Concurrent checkouts on a full pool all fail, and the pool does not grow
 TEST_F(MockPoolTest, Checkout_RaceConditionMaxReached) {
     auto pool = ConnectionPool<MockPoolConnection>::create(
             "mock://db", {.min_connections = 0, .max_connections = 2, .checkout_timeout_ms = 0}
     );
     ASSERT_TRUE(pool.has_value());
 
-    // Use threads to trigger the race: both see pool < max, both try to grow
     std::atomic<int>         success_count{0};
     std::atomic<int>         failure_count{0};
     constexpr int            num_threads = 10;
@@ -1427,124 +1413,18 @@ TEST_F(MockPoolTest, Checkout_RaceConditionMaxReached) {
     EXPECT_EQ(pool->size(), 2);
 }
 
-// try_grow re-check: pool hit max during the open() unlock window AND an idle entry
-// exists → the grower adopts that idle entry instead of exceeding max (#544).
+// #883: a connection still being opened holds its slot, so a second caller does not open
+// another one beyond max_connections.
 //
-// This branch used to be covered only incidentally, by the 10-thread scramble in
-// Checkout_RaceConditionMaxReached above, so whether it was hit depended on the
-// scheduler — it made the CI 100%-line-coverage gate flake at 99.9% (see #544, first
-// seen on PR #541, which touched nothing under src/db/). Forced deterministically here:
-//
-//   1. grower calls checkout() on an empty pool → try_grow sees 0 < max, releases the
-//      lock and enters open(), which signals `in_open` and parks on `open_release`.
-//      open_gate_calls = 1 confines that handshake to THIS open() — step 2 must not park.
-//   2. main (lock free) checks out c1 → grows the pool to max_connections = 1, opens
-//      the second connection unimpeded, and releases it, leaving one IDLE entry.
-//   3. open_release lets the grower's open() return. It relocks, sees size() >= max,
-//      and find_idle() hands it the entry main just returned — the branch under test.
-//
-// The grower must therefore SUCCEED, and the pool must never exceed max. Asserting the
-// success (not merely "no crash") is what keeps this test from silently degrading into
-// a no-op if the branch is reordered away.
-TEST_F(MockPoolTest, Checkout_RaceMaxReachedWithIdle) {
+// The grower parks inside open() with the pool lock released, which is when main checks out.
+// open_gate_calls = 1 lets a second open() (the bug) run through instead of hanging the test.
+TEST_F(MockPoolTest, Checkout_OpeningConnectionCountsTowardsMax) {
     std::latch in_open{1};
     std::latch open_release{1};
     auto&      cfg      = mock_config();
     cfg.open_entered    = &in_open;
     cfg.open_release    = &open_release;
-    cfg.open_gate_calls = 1; // only the grower's open() parks
-
-    auto pool = ConnectionPool<MockPoolConnection>::create(
-            "mock://db", {.min_connections = 0, .max_connections = 1, .checkout_timeout_ms = 0}
-    );
-    ASSERT_TRUE(pool.has_value());
-
-    std::atomic<bool>                grower_ok{false};
-    std::atomic<MockPoolConnection*> grower_raw{nullptr};
-    std::thread                      grower([&pool, &grower_ok, &grower_raw] {
-        auto c    = pool->checkout();
-        grower_ok = c.has_value();
-        if (c.has_value()) {
-            grower_raw = c->get();
-        }
-    });
-
-    in_open.wait(); // grower is inside open(), pool lock released
-
-    // NO ASSERT_* between the spawn above and the count_down() below: ASSERT_* returns
-    // from the test body, which would leave the grower parked on open_release forever
-    // and destroy a joinable std::thread (→ std::terminate, and a dangling latch). Use
-    // EXPECT_* here and let the flow reach the release + join.
-    MockPoolConnection* main_raw = nullptr;
-    {
-        auto c1 = pool->checkout(); // grows to max (1) — its own open() is not gated
-        EXPECT_TRUE(c1.has_value());
-        main_raw = c1.has_value() ? c1->get() : nullptr;
-    } // checkin → that entry is now idle, and entries_.size() == max_connections
-
-    open_release.count_down(); // grower relocks, hits the re-check + find_idle() branch
-    grower.join();
-
-    EXPECT_TRUE(grower_ok);                             // adopted the idle entry, not an error
-    EXPECT_EQ(grower_raw.load(), main_raw);             // ...specifically the one main returned
-    EXPECT_EQ(pool->size(), 1);                         // never exceeded max_connections
-    EXPECT_EQ(pool->in_use(), 0);                       // grower's shared_ptr died with its lambda
-    EXPECT_EQ(mock_config().open_call_count.load(), 2); // one open() per thread, no more
-}
-
-// The sibling arm of the same race: pool hit max during the open() unlock window and
-// every slot is IN USE, so there is nothing to adopt. try_grow returns nullopt and the
-// caller falls through to the wait/timeout path (#544).
-//
-// Same handshake as Checkout_RaceMaxReachedWithIdle, except main HOLDS the connection it
-// opens instead of returning it — so find_idle() finds nothing. With checkout_timeout_ms
-// = 0 the grower then fails fast, which is the observable signal that it took this arm.
-TEST_F(MockPoolTest, Checkout_RaceMaxReachedNoIdle) {
-    std::latch in_open{1};
-    std::latch open_release{1};
-    auto&      cfg      = mock_config();
-    cfg.open_entered    = &in_open;
-    cfg.open_release    = &open_release;
-    cfg.open_gate_calls = 1; // only the grower's open() parks
-
-    auto pool = ConnectionPool<MockPoolConnection>::create(
-            "mock://db", {.min_connections = 0, .max_connections = 1, .checkout_timeout_ms = 0}
-    );
-    ASSERT_TRUE(pool.has_value());
-
-    std::atomic<bool> grower_exhausted{false};
-    std::thread       grower([&pool, &grower_exhausted] {
-        auto c           = pool->checkout();
-        grower_exhausted = !c.has_value() && c.error().message().contains("exhausted");
-    });
-
-    in_open.wait(); // grower is inside open(), pool lock released
-
-    // EXPECT_*, not ASSERT_*: see Checkout_RaceMaxReachedWithIdle — an early return here
-    // would strand the grower on open_release and destroy a joinable thread. Worse in
-    // this test, since open_release would then go out of scope under the parked thread.
-    auto c1 = pool->checkout(); // grows to max (1) and KEEPS it — no idle entry
-    EXPECT_TRUE(c1.has_value());
-
-    open_release.count_down(); // grower relocks → size() >= max, find_idle() == nullptr
-    grower.join();
-
-    // Assert the *exhausted* error specifically, not merely "an error": an open()
-    // failure would also return one, silently turning this test into a no-op.
-    EXPECT_TRUE(grower_exhausted);
-    EXPECT_EQ(pool->size(), 1);   // never exceeded max_connections
-    EXPECT_EQ(pool->in_use(), 1); // c1 still held
-}
-
-// Third arm of the race (#734): the only idle entry is stale. find_idle() erases it, so
-// the pool is below max again and the grower keeps the connection it has just opened.
-TEST_F(MockPoolTest, Checkout_RaceMaxReachedWithStaleIdle) {
-    std::latch in_open{1};
-    std::latch open_release{1};
-    auto&      cfg      = mock_config();
-    cfg.open_entered    = &in_open;
-    cfg.open_release    = &open_release;
-    cfg.open_gate_calls = 1; // only the grower's open() parks
+    cfg.open_gate_calls = 1;
 
     auto pool = ConnectionPool<MockPoolConnection>::create(
             "mock://db", {.min_connections = 0, .max_connections = 1, .checkout_timeout_ms = 0}
@@ -1552,28 +1432,20 @@ TEST_F(MockPoolTest, Checkout_RaceMaxReachedWithStaleIdle) {
     ASSERT_TRUE(pool.has_value());
 
     std::atomic<bool> grower_ok{false};
-    std::thread       grower([&pool, &grower_ok] {
-        auto c    = pool->checkout();
-        grower_ok = c.has_value() && (*c)->is_open();
-    });
+    std::thread       grower([&pool, &grower_ok] { grower_ok = pool->checkout().has_value(); });
 
-    in_open.wait(); // grower is inside open(), pool lock released
+    in_open.wait();
 
-    // EXPECT_*, not ASSERT_*: see Checkout_RaceMaxReachedWithIdle.
-    {
-        auto c1 = pool->checkout(); // grows to max (1)
-        EXPECT_TRUE(c1.has_value());
-        if (c1.has_value()) {
-            (*c1)->is_open_ = false;
-        }
-    } // checkin → idle but stale
+    // No ASSERT_* until the join: an early return would strand the grower on open_release.
+    auto second = pool->checkout();
+    EXPECT_EQ(second.has_value() ? "" : second.error().message(), "Pool exhausted (timeout=0)");
+    EXPECT_EQ(mock_config().open_call_count.load(), 1);
 
     open_release.count_down();
     grower.join();
 
     EXPECT_TRUE(grower_ok);
     EXPECT_EQ(pool->size(), 1);
-    EXPECT_EQ(mock_config().open_call_count.load(), 2); // the grower did not open a second time
 }
 
 // #734: a waiter that finds only dead connections must open a new one, not wait on.
@@ -1585,40 +1457,39 @@ class MockPoolWaitTest : public MockPoolTest {
             .min_connections = 0, .max_connections = 1, .checkout_timeout_ms = 5000
     };
 
-    // Blocks `waiters` threads in wait_for_idle() on an empty one-slot pool, lets `spoil`
-    // make the only connection unusable, then returns it. Gives each waiter's checkout
-    // error ("" = success). Every waiter is known to be waiting, without a sleep:
-    //   1. each waiter parks inside its first open(); main then takes the only slot;
-    //   2. released, a waiter relocks, finds the pool full and drops its connection. That
-    //      counts down `discarded` with the pool lock held, and the lock is next released
-    //      by cv_.wait_until — so main's checkin cannot run before the waiter waits.
+    // Nothing signals that a thread is inside cv_.wait_until, so give it time to get there.
+    // A thread that is later than this sees the same results, it only skips the wait path.
+    // `started` leaves thread start-up out of that time.
+    static auto let_waiters_block(std::latch& started) -> void {
+        started.wait();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+
+    static auto checkout_error(Pool& pool) -> std::string {
+        auto c = pool.checkout();
+        return c.has_value() ? "" : std::string(c.error().message());
+    }
+
+    // Takes the only slot, blocks `waiters` threads on the full pool, lets `spoil` make the
+    // connection unusable, then returns it. Gives each waiter's checkout error ("" = success).
     template <typename Spoil>
     static auto run_waiters(Pool& pool, int waiters, Spoil spoil) -> std::vector<std::string> {
-        std::latch in_open{waiters};
-        std::latch open_release{1};
-        auto       discarded = std::make_shared<std::latch>(waiters);
-        auto&      cfg       = mock_config();
-        cfg.open_entered     = &in_open;
-        cfg.open_release     = &open_release;
-        cfg.open_discarded   = discarded;
-        cfg.open_gate_calls  = waiters;
+        auto held = pool.checkout();
+        EXPECT_TRUE(held.has_value());
 
+        std::latch               started{waiters};
         std::vector<std::string> errors(static_cast<std::size_t>(waiters));
         std::vector<std::thread> threads;
         threads.reserve(errors.size());
         for (auto& error : errors) {
-            threads.emplace_back([&pool, &error] {
-                auto c = pool.checkout();
-                error  = c.has_value() ? "" : std::string(c.error().message());
+            threads.emplace_back([&pool, &error, &started] {
+                started.count_down();
+                error = checkout_error(pool);
             });
         }
 
-        in_open.wait();
-        auto held = pool.checkout();
-        EXPECT_TRUE(held.has_value()); // not ASSERT_*: the threads must be released and joined
-        open_release.count_down();
-        if (held.has_value()) { // otherwise a waiter keeps its connection and never discards it
-            discarded->wait();
+        let_waiters_block(started);
+        if (held.has_value()) { // not ASSERT_*: the threads must be joined
             spoil(**held);
             held->reset();
         }
@@ -1637,7 +1508,7 @@ TEST_F(MockPoolWaitTest, RegrowsAfterStaleReturn) {
 
     EXPECT_EQ(errors, std::vector<std::string>{""});
     EXPECT_EQ(pool->size(), 1);
-    EXPECT_EQ(mock_config().open_call_count.load(), 3); // waiter, main, waiter again
+    EXPECT_EQ(mock_config().open_call_count.load(), 2); // main, then the waiter
 }
 
 TEST_F(MockPoolWaitTest, RegrowsAfterExpiredReturn) {
@@ -1652,13 +1523,13 @@ TEST_F(MockPoolWaitTest, RegrowsAfterExpiredReturn) {
     });
 
     EXPECT_EQ(errors, std::vector<std::string>{""});
-    EXPECT_EQ(mock_config().open_call_count.load(), 3);
+    EXPECT_EQ(mock_config().open_call_count.load(), 2);
 }
 
 // open() fails while regrowing: the waiter gets that error at once, and the next waiter is
 // woken to try the still-free slot — nobody else would notify it, since nothing is checked out.
 TEST_F(MockPoolWaitTest, RegrowFailureReachesEveryWaiter) {
-    mock_config().open_fail_after = 3; // two waiters + main succeed, the regrows fail
+    mock_config().open_fail_after = 1; // main succeeds, the regrows fail
     auto pool                     = Pool::create("mock://db", one_slot);
     ASSERT_TRUE(pool.has_value());
 
@@ -1666,7 +1537,40 @@ TEST_F(MockPoolWaitTest, RegrowFailureReachesEveryWaiter) {
 
     EXPECT_EQ(errors, std::vector<std::string>(2, "Mock open failure after threshold"));
     EXPECT_EQ(pool->size(), 0);
-    EXPECT_EQ(mock_config().open_call_count.load(), 5);
+    EXPECT_EQ(mock_config().open_call_count.load(), 3);
+}
+
+// #883: a caller that waits because the last slot is being opened gets that slot when the
+// open() fails. Both fail here; the waiter must fail in open(), not time out.
+TEST_F(MockPoolWaitTest, FailedOpenHandsSlotToWaiter) {
+    std::latch in_open{1};
+    std::latch open_release{1};
+    auto&      cfg       = mock_config();
+    cfg.open_should_fail = true;
+    cfg.open_entered     = &in_open;
+    cfg.open_release     = &open_release;
+    cfg.open_gate_calls  = 1;
+
+    auto pool = Pool::create("mock://db", one_slot);
+    ASSERT_TRUE(pool.has_value());
+
+    std::string grower_error;
+    std::string waiter_error;
+    std::thread grower([&pool, &grower_error] { grower_error = checkout_error(*pool); });
+    in_open.wait();
+    std::latch  waiter_started{1};
+    std::thread waiter([&pool, &waiter_error, &waiter_started] {
+        waiter_started.count_down();
+        waiter_error = checkout_error(*pool);
+    });
+    let_waiters_block(waiter_started);
+    open_release.count_down();
+    grower.join();
+    waiter.join();
+
+    EXPECT_EQ(grower_error, "Mock open failure");
+    EXPECT_EQ(waiter_error, "Mock open failure");
+    EXPECT_EQ(mock_config().open_call_count.load(), 2);
 }
 
 // #1137: a connection whose transaction cannot be ended is closed, and its slot goes to a waiter.
@@ -1678,7 +1582,7 @@ TEST_F(MockPoolWaitTest, RegrowsAfterTransactionCannotBeEnded) {
 
     EXPECT_EQ(errors, std::vector<std::string>{""});
     EXPECT_EQ(pool->size(), 1);
-    EXPECT_EQ(mock_config().open_call_count.load(), 3); // waiter, main, waiter again
+    EXPECT_EQ(mock_config().open_call_count.load(), 2); // main, then the waiter
 }
 
 // #1137: ending a transaction can wait for the server, so it must not hold the pool lock, and
