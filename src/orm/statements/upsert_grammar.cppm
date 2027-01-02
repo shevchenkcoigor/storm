@@ -232,8 +232,10 @@ export namespace storm::orm::statements {
             ((sizeof...(Target) == 1 && (storm::meta::is_unique(Target) && ...)) ||
              target_matches_unique_index<T, Target...>() || target_matches_primary_key<T, Target...>());
 
-    // A valid SET target: a non-static data member of T that is not the PK.
+    // A valid SET list: at least one member, each a non-static data member of T that is not
+    // the PK. An empty list would emit "DO UPDATE SET " (#902); nothing() is the no-op.
     template <typename T, std::meta::info... SetCols>
-    concept UpsertSettable = (UpsertGrammar<T>::template is_settable_member<SetCols>() && ...);
+    concept UpsertSettable =
+            sizeof...(SetCols) > 0 && (UpsertGrammar<T>::template is_settable_member<SetCols>() && ...);
 
 } // namespace storm::orm::statements

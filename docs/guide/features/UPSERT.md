@@ -32,6 +32,10 @@ ON CONFLICT ("email") DO UPDATE SET "name"=excluded."name", "age"=excluded."age"
 RETURNING "id"
 ```
 
+`update<...>()` needs at least one member: `update<>()` is a compile error, also on a
+model with an `auto_update` field. Use `.nothing()` to leave the existing row as it is.
+To refresh only such a timestamp, list it: `update<fields::Model.updated_at>()`.
+
 Only the `update<...>()` members are overwritten. An `auto_update` timestamp is
 also refreshed automatically; listing it in `update<...>()` does not make the
 object's value apply — it is still stamped `now()`. Foreign-key members use their database column
